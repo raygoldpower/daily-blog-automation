@@ -1,3 +1,17 @@
+"""Search Console URL 검사(조회) 스크립트.
+
+중요: 이 스크립트는 색인을 "요청"하지 않습니다.
+Google Search Console의 URL Inspection API
+(``urlInspection/index:inspect``)는 특정 URL의 현재 색인 상태를
+"조회(검사)"만 하는 읽기 전용 API입니다. 색인 생성/재크롤링을 요청하는
+API가 아니므로, 결과는 ``verdict``/``coverageState`` 같은 상태 값으로만
+돌아옵니다.
+
+파일 이름(``request_indexing.py``)과 결과 파일(``indexed_urls.json``)은
+기존 GitHub Actions 워크플로와의 호환을 위해 그대로 두었지만, 실제 동작은
+"블로그 글 URL의 색인 상태를 하루 200개씩 조회해서 기록"하는 것입니다.
+"""
+
 import os
 import requests
 import time
@@ -8,6 +22,9 @@ GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "")
 GOOGLE_REFRESH_TOKEN = os.environ.get("GOOGLE_REFRESH_TOKEN", "")
 BLOG_ID = "4393162034375416055"
 SITE_URL = "https://curiousmantor.blogspot.com"
+
+# URL Inspection API 일일 한도(속성당 2,000건)를 넘지 않도록 한 번에 조회할 개수
+BATCH_SIZE = 200
 
 
 def get_access_token():
@@ -71,8 +88,12 @@ def get_all_post_urls(access_token):
     return urls
 
 
-def request_indexing_via_search_console(access_token, post_url):
-    """Search Console Inspection API로 색인 요청"""
+def inspect_index_status(access_token, post_url):
+    """URL Inspection API로 색인 상태를 '조회'한다 (색인 요청 아님).
+
+    Returns:
+        (status_code, response_json)
+    """
     response = requests.post(
         "https://searchconsole.googleapis.com/v1/urlInspection/index:inspect",
         headers={
@@ -85,11 +106,12 @@ def request_indexing_via_search_console(access_token, post_url):
         },
         timeout=15
     )
-    return response.status_code, response.json() if response.content else {}
+    result = response.json() if response.content else {}
+    return response.status_code, result
 
 
 def load_done_urls():
-    """이미 요청한 URL 목록 로드"""
+    """이미 색인 상태를 조회한 URL 목록 로드"""
     try:
         with open("indexed_urls.json", "r") as f:
             return json.load(f)
@@ -98,7 +120,7 @@ def load_done_urls():
 
 
 def save_done_urls(urls):
-    """요청 완료 URL 저장"""
+    """조회 완료 URL 저장 (파일명은 기존 워크플로 호환용)"""
     try:
         with open("indexed_urls.json", "w") as f:
             json.dump(urls, f, ensure_ascii=False)
@@ -107,10 +129,11 @@ def save_done_urls(urls):
 
 
 def main():
-    print("=" * 50)
-    print("Search Console 색인 자동 요청 스크립트")
+    print("=" * 60)
+    print("Search Console 색인 상태 조회 스크립트")
+    print("(URL Inspection API - 색인 '요청'이 아니라 상태 '조회'입니다)")
     print("블로그1: curiousmantor.blogspot.com")
-    print("=" * 50)
+    print("=" * 60)
 
     access_token = get_access_token()
 
@@ -118,50 +141,53 @@ def main():
     all_urls = get_all_post_urls(access_token)
     print("[완료] 총 " + str(len(all_urls)) + "개 URL 발견\n")
 
-    # 이미 요청한 URL 제외
     done_urls = load_done_urls()
     pending_urls = [u for u in all_urls if u not in done_urls]
-    print("[대기] 색인 요청 대기 중: " + str(len(pending_urls)) + "개")
-    print("[완료] 이미 요청됨: " + str(len(done_urls)) + "개\n")
+    print("[대기] 아직 상태를 조회하지 않은 URL: " + str(len(pending_urls)) + "개")
+    print("[완료] 이미 조회한 URL: " + str(len(done_urls)) + "개\n")
 
     if not pending_urls:
-        print("모든 글 색인 요청 완료! 더 이상 요청할 URL이 없어요.")
+        print("모든 글의 색인 상태를 한 번 이상 조회했습니다. 더 볼 URL이 없어요.")
         return
 
-    # 하루 최대 200개 제한
-    batch = pending_urls[:200]
-    print("[시작] 이번 실행: " + str(len(batch)) + "개 요청\n")
+    batch = pending_urls[:BATCH_SIZE]
+    print("[시작] 이번 실행에서 조회할 URL: " + str(len(batch)) + "개\n")
 
-    success = 0
-    fail = 0
+    inspected = 0
+    failed = 0
     newly_done = list(done_urls)
+    indexed_count = 0
 
     for i, url in enumerate(batch):
-        # 50개마다 토큰 갱신
         if i > 0 and i % 50 == 0:
             print("\n[토큰 갱신] 재발급 중...")
             access_token = get_access_token()
 
-        status_code, result = request_indexing_via_search_console(access_token, url)
+        status_code, result = inspect_index_status(access_token, url)
 
         if status_code == 200:
-            verdict = result.get("inspectionResult", {}).get("indexStatusResult", {}).get("verdict", "")
-            coverage = result.get("inspectionResult", {}).get("indexStatusResult", {}).get("coverageState", "")
-            success += 1
+            status = result.get("inspectionResult", {}).get("indexStatusResult", {})
+            verdict = status.get("verdict", "") or "-"
+            coverage = status.get("coverageState", "") or "-"
+            inspected += 1
+            if verdict == "PASS":
+                indexed_count += 1
             newly_done.append(url)
-            print("[성공] " + str(i+1) + "/" + str(len(batch)) + " | " + verdict + " | " + url[-60:])
+            print("[조회] " + str(i + 1) + "/" + str(len(batch)) + " | 색인상태: " + verdict
+                  + " | " + coverage + " | " + url[-55:])
         else:
-            fail += 1
-            error_msg = str(result)[:80] if result else str(status_code)
-            print("[실패] " + str(i+1) + "/" + str(len(batch)) + " | " + error_msg)
+            failed += 1
+            error_msg = str(result)[:100] if result else str(status_code)
+            print("[실패] " + str(i + 1) + "/" + str(len(batch)) + " | " + error_msg)
 
         save_done_urls(newly_done)
         time.sleep(1)  # API 한도 초과 방지
 
-    print("\n" + "=" * 50)
-    print("완료! 성공: " + str(success) + "개 / 실패: " + str(fail) + "개")
-    print("남은 URL: " + str(len(pending_urls) - len(batch)) + "개 (내일 실행 시 자동 처리)")
-    print("=" * 50)
+    print("\n" + "=" * 60)
+    print("색인 상태 조회 완료 (색인 요청을 보낸 것이 아닙니다)")
+    print("조회 성공: " + str(inspected) + "개 (그중 색인됨 판정: " + str(indexed_count) + "개) / 실패: " + str(failed) + "개")
+    print("남은 URL: " + str(len(pending_urls) - len(batch)) + "개 (다음 실행에서 자동 처리)")
+    print("=" * 60)
 
 
 if __name__ == "__main__":

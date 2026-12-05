@@ -1,4 +1,5 @@
 import os
+import html as html_lib
 import requests
 import random
 from datetime import datetime
@@ -6,7 +7,13 @@ import json
 import re
 
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+GROQ_MODEL = os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
 UNSPLASH_ACCESS_KEY = os.environ.get("UNSPLASH_ACCESS_KEY", "")
+PEXELS_API_KEY = os.environ.get("PEXELS_API_KEY", "")
+PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "")
 GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "")
 GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "")
 GOOGLE_REFRESH_TOKEN = os.environ.get("GOOGLE_REFRESH_TOKEN", "")
@@ -21,141 +28,453 @@ SPORT_EMOJI = {
     "Muscle Science": "💪", "Rehab": "🩺", "Nutrition": "🥗", "Sports Psychology": "🧠",
     "Conditioning": "🔥", "Mobility": "🤸", "Physiology": "🫀", "Physical Therapy": "🏥",
     "Biomechanics": "⚙️", "Anatomy": "🦴", "Body Balance": "⚖️", "Sports Medicine": "🩻",
+    "Cross-Sport": "🌐",
 }
 
-TOPICS = [
-    {"title": "Tight Ankles Are Quietly Killing Your Dribbling Speed... Nobody Tells You This", "keyword": "soccer dribbling ankle mobility", "img_keyword": "soccer dribbling", "sport": "Soccer", "series": "Dribble Mastery", "episode": 1},
-    {"title": "The Acceleration Secret That Even Sprinters Can't Match in Soccer", "keyword": "soccer acceleration sprint training", "img_keyword": "soccer sprint", "sport": "Soccer", "series": "Speed Revolution", "episode": 1},
-    {"title": "Hitting the Ball as Hard as You Can But Still No Goals? Check Your Hips", "keyword": "soccer shooting hip rotation power", "img_keyword": "soccer shooting", "sport": "Soccer", "series": "Shooting Mastery", "episode": 1},
-    {"title": "The Hidden Endurance Training Behind Players Who Sprint in the 90th Minute", "keyword": "soccer endurance 90 minutes stamina", "img_keyword": "soccer endurance", "sport": "Soccer", "series": "Stamina Mastery", "episode": 1},
-    {"title": "Players Who Blow Out Their Knees on the Field All Miss This One Drill", "keyword": "soccer knee injury prevention squat", "img_keyword": "knee injury soccer", "sport": "Soccer", "series": "Injury Prevention", "episode": 1},
-    {"title": "Vertical Jump Isn't Genetic... How I Added 10cm in 3 Months", "keyword": "basketball jump plyometric training", "img_keyword": "basketball jump", "sport": "Basketball", "series": "Jump Revolution", "episode": 1},
-    {"title": "Your Dribbling Isn't Stuck Because of Your Hands... It's Your Brain", "keyword": "basketball dribbling brain hand coordination", "img_keyword": "basketball dribbling", "sport": "Basketball", "series": "Handling Mastery", "episode": 1},
-    {"title": "The Three-Point Secret Pro Players Don't Want You to Know", "keyword": "basketball three point wrist snap shooting", "img_keyword": "basketball shooting", "sport": "Basketball", "series": "Shooting Mastery", "episode": 1},
-    {"title": "If Your Bat Speed Won't Improve, Stop Looking at Your Arms", "keyword": "baseball bat speed hip rotation", "img_keyword": "baseball batting", "sport": "Baseball", "series": "Science of Hitting", "episode": 1},
-    {"title": "4 Warning Signs a Pitcher's Shoulder Is About to Break Down", "keyword": "baseball pitcher rotator cuff injury prevention", "img_keyword": "baseball pitcher shoulder", "sport": "Baseball", "series": "Science of Pitching", "episode": 1},
-    {"title": "Squats Alone Won't Grow Your Quads If You're Missing This Variation", "keyword": "quadriceps squat variation muscle building", "img_keyword": "quadriceps squat", "sport": "Muscle Science", "series": "Muscle Anatomy", "episode": 1},
-    {"title": "Why Only Your Hamstrings Tear During Sprints... Nobody Explains This", "keyword": "hamstring eccentric training injury prevention", "img_keyword": "hamstring exercise", "sport": "Muscle Science", "series": "Muscle Anatomy", "episode": 2},
-    {"title": "Your Lower Back Pain Isn't Coming From Your Back... Meet This Muscle", "keyword": "transverse abdominis core activation back pain", "img_keyword": "core training", "sport": "Muscle Science", "series": "Core Science", "episode": 1},
-    {"title": "You've Been Training Shoulders for Years and One Side Still Won't Grow", "keyword": "deltoid three heads shoulder training", "img_keyword": "shoulder deltoid workout", "sport": "Muscle Science", "series": "Upper Body Anatomy", "episode": 1},
-    {"title": "People Who Keep Spraining Their Ankles All Share One Weak Muscle", "keyword": "calf muscle ankle stability injury prevention", "img_keyword": "calf muscle", "sport": "Muscle Science", "series": "Lower Body Anatomy", "episode": 1},
-    {"title": "The Real Reason Your Muscles Won't Grow No Matter How Hard You Train", "keyword": "muscle protein synthesis hypertrophy", "img_keyword": "muscle growth", "sport": "Muscle Science", "series": "Muscle Growth Science", "episode": 1},
-    {"title": "80% of Shoulder Pain Comes From This Muscle... You've Never Heard of It", "keyword": "serratus anterior weakness shoulder pain", "img_keyword": "shoulder pain", "sport": "Muscle Science", "series": "Upper Body Anatomy", "episode": 2},
-    {"title": "Your Knee Hurts, So a Trainer Tells You to Work Your Glutes? Here's Why", "keyword": "gluteus medius knee pain pelvic balance", "img_keyword": "gluteus medius hip", "sport": "Muscle Science", "series": "Lower Body Anatomy", "episode": 2},
-    {"title": "The Exercise You Must Do Before Your Knee Cartilage Wears Out", "keyword": "patellar tendinitis rehabilitation exercise", "img_keyword": "knee rehabilitation", "sport": "Rehab", "series": "Injury Rehab", "episode": 1},
-    {"title": "3 Exercises You Should Never Do After a Herniated Disc Diagnosis", "keyword": "lumbar disc stabilization exercise", "img_keyword": "lower back pain", "sport": "Rehab", "series": "Injury Rehab", "episode": 2},
-    {"title": "Iced Your Sprained Ankle Right Away? You Did It Wrong", "keyword": "ankle sprain rehabilitation return to sport", "img_keyword": "ankle sprain", "sport": "Rehab", "series": "Injury Rehab", "episode": 3},
-    {"title": "Shoulder Impingement... What to Try at Home Before the Doctor", "keyword": "shoulder impingement home rehabilitation", "img_keyword": "shoulder impingement", "sport": "Rehab", "series": "Injury Rehab", "episode": 4},
-    {"title": "If Your Achilles Hurts, Stretching It Is the Last Thing You Should Do", "keyword": "achilles tendinopathy exercise avoid", "img_keyword": "achilles tendon", "sport": "Rehab", "series": "Injury Rehab", "episode": 5},
-    {"title": "What You Eat Before Training Can Change Your Performance by 50%", "keyword": "pre workout meal carbohydrate timing", "img_keyword": "pre workout meal", "sport": "Nutrition", "series": "Sports Nutrition Science", "episode": 1},
-    {"title": "I Cut Carbs and My Performance Got Worse... Here's Why", "keyword": "carbohydrate glycogen sports performance", "img_keyword": "carbohydrate food", "sport": "Nutrition", "series": "Sports Nutrition Science", "episode": 2},
-    {"title": "The Biggest Mistake People Make When Taking Creatine", "keyword": "creatine dosage timing supplement", "img_keyword": "creatine supplement", "sport": "Nutrition", "series": "Supplement Science", "episode": 1},
-    {"title": "Drinking Only Water During Exercise Can Actually Cause Cramps", "keyword": "hydration during exercise timing amount", "img_keyword": "hydration water sports", "sport": "Nutrition", "series": "Sports Nutrition Science", "episode": 3},
-    {"title": "How Much Protein Do You Really Need? Most Fitness Influencers Get It Wrong", "keyword": "protein daily intake calculation body weight", "img_keyword": "protein food", "sport": "Nutrition", "series": "Sports Nutrition Science", "episode": 4},
-    {"title": "Eating Only Chicken Breast After a Workout Slows Down Your Recovery", "keyword": "post workout recovery nutrition combination", "img_keyword": "post workout nutrition", "sport": "Nutrition", "series": "Sports Nutrition Science", "episode": 5},
-    {"title": "Some Athletes Thrive Under Pressure, Others Collapse... What's the Difference?", "keyword": "pre game routine anxiety control athletes", "img_keyword": "athlete focus", "sport": "Sports Psychology", "series": "Sports Psychology", "episode": 1},
-    {"title": "What People Who Lose Focus Under Pressure All Have in Common", "keyword": "focus under pressure mental training sports", "img_keyword": "mental training", "sport": "Sports Psychology", "series": "Sports Psychology", "episode": 2},
-    {"title": "Working Hard But Not Improving? It Might Be a Slump, Not Lack of Effort", "keyword": "sports slump recovery psychology steps", "img_keyword": "athlete motivation", "sport": "Sports Psychology", "series": "Sports Psychology", "episode": 3},
-    {"title": "Can Mental Rehearsal Alone Actually Improve Your Performance?", "keyword": "mental imagery visualization sports performance", "img_keyword": "visualization meditation", "sport": "Sports Psychology", "series": "Sports Psychology", "episode": 4},
-    {"title": "Why You Get Out of Breath So Fast... Lung Capacity vs Cardio Fitness", "keyword": "VO2max interval training intensity", "img_keyword": "interval running", "sport": "Conditioning", "series": "Conditioning Science", "episode": 1},
-    {"title": "Why Marathon Runners Never Seem to Tire... The Truth About Lactate", "keyword": "lactate threshold training endurance", "img_keyword": "endurance running", "sport": "Conditioning", "series": "Conditioning Science", "episode": 2},
-    {"title": "30 Minutes of HIIT and Still Not Losing Weight? Your Rest Periods Are the Problem", "keyword": "HIIT rest interval optimization fat loss", "img_keyword": "HIIT workout", "sport": "Conditioning", "series": "Cardio Science", "episode": 1},
-    {"title": "Why Training With a Heart Rate Monitor Burns More Fat", "keyword": "heart rate zone exercise intensity training", "img_keyword": "heart rate monitor", "sport": "Conditioning", "series": "Conditioning Science", "episode": 3},
-    {"title": "Is Stretching Before a Workout Actually Causing Your Injuries?", "keyword": "dynamic stretching warm up injury prevention", "img_keyword": "dynamic stretching", "sport": "Mobility", "series": "Mobility Science", "episode": 1},
-    {"title": "Tight Hips Eventually Wreck Your Back, Knees, and Shoulders", "keyword": "hip flexor mobility stretching exercises", "img_keyword": "hip stretching", "sport": "Mobility", "series": "Mobility Revolution", "episode": 1},
-    {"title": "Using a Foam Roller Wrong Can Actually Make Your Muscles Tighter", "keyword": "foam rolling myofascial release technique", "img_keyword": "foam roller", "sport": "Mobility", "series": "Recovery Science", "episode": 1},
-    {"title": "If Your Shoulders Hurt, Your Upper Back Is Probably the Real Problem", "keyword": "thoracic spine mobility shoulder pain", "img_keyword": "spine mobility", "sport": "Mobility", "series": "Mobility Revolution", "episode": 2},
-    {"title": "What Actually Happens Inside Your Muscles When You Work Out", "keyword": "muscle physiology exercise ATP energy", "img_keyword": "muscle exercise", "sport": "Physiology", "series": "Exercise Physiology", "episode": 1},
-    {"title": "30 Minutes of Cardio and Still Not Burning Fat? Here's the Real Reason", "keyword": "fat oxidation aerobic exercise physiology", "img_keyword": "aerobic exercise", "sport": "Physiology", "series": "Exercise Physiology", "episode": 2},
-    {"title": "Is It True That Your Muscles Grow While You Sleep?", "keyword": "growth hormone sleep muscle recovery", "img_keyword": "sleep recovery", "sport": "Physiology", "series": "Exercise Physiology", "episode": 3},
-    {"title": "The Myth That More Soreness Means More Muscle Growth", "keyword": "DOMS delayed onset muscle soreness cause", "img_keyword": "muscle soreness", "sport": "Physiology", "series": "Exercise Physiology", "episode": 4},
-    {"title": "Why an Athlete's Heart Is 50% Bigger Than a Regular Person's", "keyword": "cardiac adaptation exercise athlete heart", "img_keyword": "heart cardio", "sport": "Physiology", "series": "Exercise Physiology", "episode": 5},
-    {"title": "Why High Stress Makes You Gain Fat and Lose Muscle at the Same Time", "keyword": "cortisol muscle loss stress hormone", "img_keyword": "stress cortisol", "sport": "Physiology", "series": "Exercise Physiology", "episode": 6},
-    {"title": "If Your Shoulder Hurts, Why Does a PT Check Your Neck First?", "keyword": "shoulder pain physical therapy assessment", "img_keyword": "shoulder physical therapy", "sport": "Physical Therapy", "series": "PT Guide", "episode": 1},
-    {"title": "Knee Pain: Signs That Mean See a Doctor vs Signs You Can Fix at Home", "keyword": "knee pain self diagnosis when to see doctor", "img_keyword": "knee pain", "sport": "Physical Therapy", "series": "PT Guide", "episode": 2},
-    {"title": "You Don't Even Play Tennis, So Why Do You Have Tennis Elbow?", "keyword": "tennis elbow treatment home exercise", "img_keyword": "tennis elbow", "sport": "Physical Therapy", "series": "PT Guide", "episode": 3},
-    {"title": "If Your Heels Hurt Every Morning, You're Missing This One Thing", "keyword": "plantar fasciitis morning stretching routine", "img_keyword": "plantar fasciitis foot", "sport": "Physical Therapy", "series": "PT Guide", "episode": 4},
-    {"title": "Can 5 Minutes a Day Really Fix Forward Head Posture?", "keyword": "forward head posture correction exercise", "img_keyword": "neck posture", "sport": "Physical Therapy", "series": "PT Guide", "episode": 5},
-    {"title": "If Your Knees Hurt When Running, You're Probably Making This Form Mistake", "keyword": "running biomechanics knee impact reduction", "img_keyword": "running form", "sport": "Biomechanics", "series": "Sports Biomechanics", "episode": 1},
-    {"title": "Your Knees Cave In During Squats... It's Not Actually Your Knees' Fault", "keyword": "squat knee valgus cause biomechanics", "img_keyword": "squat form", "sport": "Biomechanics", "series": "Sports Biomechanics", "episode": 2},
-    {"title": "People Who Hurt Their Back Deadlifting Never Understood Neutral Spine", "keyword": "deadlift spine neutral position injury prevention", "img_keyword": "deadlift", "sport": "Biomechanics", "series": "Sports Biomechanics", "episode": 3},
-    {"title": "0.1 Seconds of Landing Decides Whether Your ACL Tears", "keyword": "landing mechanics ACL injury prevention", "img_keyword": "jump landing", "sport": "Biomechanics", "series": "Sports Biomechanics", "episode": 4},
-    {"title": "Why Your Knees Get Injured So Often... It's Built Into the Structure", "keyword": "knee joint anatomy structure injury", "img_keyword": "knee joint", "sport": "Anatomy", "series": "Sports Anatomy", "episode": 1},
-    {"title": "Your Shoulder Can Rotate 360 Degrees... and That's Exactly the Problem", "keyword": "shoulder joint anatomy mobility instability", "img_keyword": "shoulder joint", "sport": "Anatomy", "series": "Sports Anatomy", "episode": 2},
-    {"title": "When Your Foot Arch Collapses, It Drags Down Your Knees, Back, and Neck Too", "keyword": "foot arch structure running performance", "img_keyword": "foot arch", "sport": "Anatomy", "series": "Sports Anatomy", "episode": 3},
-    {"title": "One Sitting Posture Can Triple the Pressure on Your Spinal Discs", "keyword": "spinal disc anatomy pressure posture", "img_keyword": "spine disc", "sport": "Anatomy", "series": "Sports Anatomy", "episode": 4},
-    {"title": "One Shoulder Lower Than the Other? Here's What Happens If You Ignore It", "keyword": "pelvic tilt imbalance lower back knee pain", "img_keyword": "pelvic posture", "sport": "Body Balance", "series": "Posture Correction", "episode": 1},
-    {"title": "Scoliosis: A 5-Minute Self-Check You Can Do at Home", "keyword": "shoulder uneven scoliosis self check", "img_keyword": "scoliosis posture", "sport": "Body Balance", "series": "Posture Correction", "episode": 2},
-    {"title": "What People With Flat Feet Need to Know Before They Train", "keyword": "flat feet sports performance correction", "img_keyword": "flat feet", "sport": "Body Balance", "series": "Posture Correction", "episode": 3},
-    {"title": "Your Knees Hurt Because of Knock Knees, But You're Just Squatting Anyway?", "keyword": "knock knees correction gluteus medius", "img_keyword": "knock knees legs", "sport": "Body Balance", "series": "Posture Correction", "episode": 4},
-    {"title": "Does Heavy Training in Youth Really Stunt a Child's Growth?", "keyword": "youth athlete growth plate safe training", "img_keyword": "youth sports training", "sport": "Sports Medicine", "series": "Sports Medicine Guide", "episode": 1},
-    {"title": "The Warning Signs Before You Collapse From Heat During Summer Workouts", "keyword": "heat stroke warning signs summer exercise", "img_keyword": "heat stroke summer", "sport": "Sports Medicine", "series": "Sports Medicine Guide", "episode": 2},
-    {"title": "Why Do You Suddenly Get Cramps During Exercise? It's Not Just Dehydration", "keyword": "exercise cramp cause prevention electrolyte", "img_keyword": "muscle cramp", "sport": "Sports Medicine", "series": "Sports Medicine Guide", "episode": 3},
-    {"title": "Training Hard but Feeling Worse? The Signs of Overtraining", "keyword": "overtraining syndrome self check recovery", "img_keyword": "overtraining fatigue", "sport": "Sports Medicine", "series": "Sports Medicine Guide", "episode": 4},
-    {"title": "Is It True That 7 Hours of Sleep Builds More Muscle?", "keyword": "sleep 7 hours muscle growth performance", "img_keyword": "sleep recovery", "sport": "General", "series": "Recovery Science", "episode": 1},
-    {"title": "Is Losing Muscle With Age Really Unavoidable?", "keyword": "sarcopenia aging muscle loss prevention", "img_keyword": "aging fitness", "sport": "General", "series": "Senior Fitness", "episode": 1},
-    {"title": "What Happens If Kids Start Serious Training Too Early?", "keyword": "youth sports age appropriate training", "img_keyword": "kids sports", "sport": "General", "series": "Youth Development", "episode": 1},
-    {"title": "What People Who Quit Working Out After One Month All Have in Common", "keyword": "beginner exercise first month principles", "img_keyword": "beginner workout", "sport": "General", "series": "Fitness Foundations", "episode": 1},
-    {"title": "Is It Actually Possible to Lose Fat and Gain Muscle at the Same Time?", "keyword": "body recomposition fat loss muscle gain", "img_keyword": "body recomposition", "sport": "General", "series": "Fitness Foundations", "episode": 2},
-    {"title": "Tight Ankles Eventually Wreck Your Knees Too... Here's the Chain Reaction", "keyword": "soccer ankle mobility knee injury prevention", "img_keyword": "ankle mobility", "sport": "Soccer", "series": "Mobility Chain", "episode": 1},
-    {"title": "Why Your Back Exercises Don't Work If Your Pelvis Is Tilted", "keyword": "pelvic tilt lumbar stabilization biomechanics", "img_keyword": "pelvic balance", "sport": "Body Balance", "series": "Mobility Chain", "episode": 2},
-    {"title": "Bench Press Shoulder Pain Comes From a Stiff Upper Back, Not the Shoulder", "keyword": "thoracic mobility shoulder impingement bench press", "img_keyword": "bench press shoulder", "sport": "Mobility", "series": "Mobility Chain", "episode": 3},
-    {"title": "Why Pitchers Lose Velocity When Their Hips Stop Rotating", "keyword": "hip rotation baseball pitching velocity anatomy", "img_keyword": "hip rotation pitcher", "sport": "Baseball", "series": "Mobility Chain", "episode": 4},
-    {"title": "How a Collapsed Foot Arch Throws Off Your Entire Upper Body Balance", "keyword": "foot arch collapse upper body balance chain", "img_keyword": "foot arch balance", "sport": "Anatomy", "series": "Mobility Chain", "episode": 5},
-    {"title": "Why the First Minute of HIIT Always Feels the Hardest", "keyword": "ATP-PC system lactate threshold HIIT physiology", "img_keyword": "HIIT training", "sport": "Physiology", "series": "Energy Science", "episode": 1},
-    {"title": "Can Eating More Carbs the Night Before Really Make You Run Faster?", "keyword": "carbohydrate loading glycogen VO2max performance", "img_keyword": "carbohydrate loading", "sport": "Nutrition", "series": "Energy Science", "episode": 2},
-    {"title": "The Worse the Soreness, the More Sleep You Actually Need", "keyword": "DOMS growth hormone sleep muscle protein synthesis", "img_keyword": "muscle recovery sleep", "sport": "Physiology", "series": "Energy Science", "episode": 3},
-    {"title": "Is There Really a Heart Rate Zone Where Fat Burns Best?", "keyword": "fat oxidation aerobic heart rate zone science", "img_keyword": "fat burning cardio", "sport": "Conditioning", "series": "Energy Science", "episode": 4},
-    {"title": "Why Working Out Doesn't Help When You're Already Stressed Out", "keyword": "cortisol muscle loss exercise slump physiology", "img_keyword": "stress hormone", "sport": "Physiology", "series": "Energy Science", "episode": 5},
-    {"title": "Why Your Hamstring Only Tears While Sprinting... The Shocking Truth", "keyword": "hamstring eccentric contraction running biomechanics", "img_keyword": "hamstring running", "sport": "Rehab", "series": "Injury Chronicles", "episode": 1},
-    {"title": "0.1 Seconds of Landing Mechanics That Tear Your ACL", "keyword": "ACL injury landing mechanics gluteus medius", "img_keyword": "ACL knee injury", "sport": "Biomechanics", "series": "Injury Chronicles", "episode": 2},
-    {"title": "Morning Heel Pain Isn't About Your Foot... It's Your Calf", "keyword": "plantar fasciitis achilles tendinopathy connection", "img_keyword": "plantar fasciitis", "sport": "Physical Therapy", "series": "Injury Chronicles", "episode": 3},
-    {"title": "Fixing Tennis Elbow Starts With Your Shoulder Blade, Not Your Wrist", "keyword": "tennis elbow scapular stability physical therapy", "img_keyword": "tennis elbow", "sport": "Physical Therapy", "series": "Injury Chronicles", "episode": 4},
-    {"title": "Movements You Should Never Do While Recovering From a Herniated Disc", "keyword": "lumbar disc rehabilitation avoid movements", "img_keyword": "lumbar disc", "sport": "Rehab", "series": "Injury Chronicles", "episode": 5},
-    {"title": "Sitting 8 Hours a Day Raises Injury Risk Even for Trained Athletes", "keyword": "forward head posture rotator cuff injury pitcher", "img_keyword": "neck posture office", "sport": "Body Balance", "series": "Office Athlete", "episode": 1},
-    {"title": "Why Office Workers Hurt Their Back Squatting After Sitting All Day", "keyword": "transverse abdominis core squat back pain", "img_keyword": "core squat", "sport": "Muscle Science", "series": "Office Athlete", "episode": 2},
-    {"title": "Sitting Too Long Can Make Your Glutes 'Forget' How to Work", "keyword": "psoas muscle gluteal amnesia reciprocal inhibition", "img_keyword": "hip flexor psoas", "sport": "Muscle Science", "series": "Office Athlete", "episode": 3},
-    {"title": "The Real Reason Sitting 8 Hours a Day Tightens Your Hamstrings", "keyword": "sitting posture hamstring flexibility physiology", "img_keyword": "sitting hamstring", "sport": "Mobility", "series": "Office Athlete", "episode": 4},
-    {"title": "What Separates Athletes Who Focus Better Under Pressure", "keyword": "focus under pressure attentional focus brain waves", "img_keyword": "athlete concentration", "sport": "Sports Psychology", "series": "Elite Mindset", "episode": 1},
-    {"title": "Can Just Visualizing Movement Actually Activate Your Muscles?", "keyword": "mental imagery mirror neurons neuromuscular activation", "img_keyword": "mental visualization", "sport": "Sports Psychology", "series": "Elite Mindset", "episode": 2},
-    {"title": "Trying to Calm Pre-Game Nerves Makes Them Worse... Here's Why", "keyword": "pre-game anxiety cognitive reappraisal sports", "img_keyword": "athlete pregame", "sport": "Sports Psychology", "series": "Elite Mindset", "episode": 3},
-    {"title": "The One Mistake That Keeps Athletes Stuck in a Slump", "keyword": "sports slump recovery 3 steps psychology", "img_keyword": "sports motivation", "sport": "Sports Psychology", "series": "Elite Mindset", "episode": 4},
-    {"title": "The Dangerous Signal Exercise Addicts Miss... When Dopamine Turns on You", "keyword": "exercise intensity dopamine overtraining mental", "img_keyword": "overtraining fatigue", "sport": "Sports Medicine", "series": "Elite Mindset", "episode": 5},
-    {"title": "What Physical Therapists Won't Tell You First About Shoulder Pain", "keyword": "shoulder pain serratus anterior weakness", "img_keyword": "shoulder pain relief", "sport": "Physical Therapy", "series": "Pain Care", "episode": 1},
-    {"title": "Sharp Pain in Front of Your Knee Going Down Stairs? Check This First", "keyword": "knee pain stairs patellar tendinitis", "img_keyword": "knee pain", "sport": "Physical Therapy", "series": "Pain Care", "episode": 2},
-    {"title": "People Who Keep Spraining Their Ankles Are All Missing This One Sense", "keyword": "ankle sprain proprioception training", "img_keyword": "ankle stability", "sport": "Physical Therapy", "series": "Pain Care", "episode": 3},
-    {"title": "Numb Arm but No Neck Disc Problem? You Might Have This Syndrome", "keyword": "thoracic outlet syndrome arm numbness", "img_keyword": "neck shoulder pain", "sport": "Physical Therapy", "series": "Pain Care", "episode": 4},
-    {"title": "Stretches That Actually Make Lower Back Pain Worse", "keyword": "lower back pain stretching avoid", "img_keyword": "lower back pain", "sport": "Physical Therapy", "series": "Pain Care", "episode": 5},
-    {"title": "Why Sitting 8 Hours a Day Tightens Your Hip Flexors... and What It Leads To", "keyword": "hip flexor tightness sitting office worker", "img_keyword": "office posture hip", "sport": "Body Balance", "series": "Desk Posture", "episode": 1},
-    {"title": "Nobody Realizes Monitor Height Alone Can Cause Neck Pain", "keyword": "monitor height neck pain desk setup ergonomics", "img_keyword": "desk ergonomics monitor", "sport": "Body Balance", "series": "Desk Posture", "episode": 2},
-    {"title": "One Sitting Adjustment That Cuts Lower Back Pain by Half", "keyword": "sitting posture lower back pain office chair", "img_keyword": "sitting posture office", "sport": "Body Balance", "series": "Desk Posture", "episode": 3},
-    {"title": "The Common Mistake Behind Worsening Neck and Shoulder Pain From WFH", "keyword": "work from home neck shoulder stretch routine", "img_keyword": "neck stretch office", "sport": "Body Balance", "series": "Desk Posture", "episode": 4},
-    {"title": "What People With Pain-Free Wrists Do Differently While Typing All Day", "keyword": "wrist pain typing keyboard ergonomics", "img_keyword": "wrist pain keyboard", "sport": "Physical Therapy", "series": "Desk Posture", "episode": 5},
-    {"title": "Planking Every Day but Still Have Back Pain? It's Your Breathing", "keyword": "core weakness back pain transverse abdominis multifidus", "img_keyword": "core strength back", "sport": "Muscle Science", "series": "Core Strength", "episode": 1},
-    {"title": "What People Who Get No Results From Core Workouts Are Missing", "keyword": "plank core activation breathing technique", "img_keyword": "plank exercise core", "sport": "Muscle Science", "series": "Core Strength", "episode": 2},
-    {"title": "Where Should Someone With Belly Fat Start With Core Training?", "keyword": "belly fat core training beginner progression", "img_keyword": "core workout beginner", "sport": "Muscle Science", "series": "Core Strength", "episode": 3},
-    {"title": "Why Dead Bugs Are One of the Best Exercises for Back Rehab", "keyword": "dead bug exercise lumbar rehabilitation core", "img_keyword": "dead bug core exercise", "sport": "Rehab", "series": "Core Strength", "episode": 4},
-    {"title": "What Happens to Your Back and Knees If You Squat Without Core Stability", "keyword": "core stability squat lower back knee pain", "img_keyword": "squat core stability", "sport": "Muscle Science", "series": "Core Strength", "episode": 5},
-    {"title": "Can't Stand on a Balance Pad for 10 Seconds? You Need This Now", "keyword": "balance pad ankle knee hip stability training", "img_keyword": "balance pad training", "sport": "Conditioning", "series": "Balance Tools", "episode": 1},
-    {"title": "There's One Spot You Should Never Roll With a Foam Roller", "keyword": "foam roller technique correct usage avoid areas", "img_keyword": "foam roller technique", "sport": "Mobility", "series": "Balance Tools", "episode": 2},
-    {"title": "Bosu Ball Training Isn't Just About Balance... Here's the Science", "keyword": "bosu ball core balance science effectiveness", "img_keyword": "bosu ball exercise", "sport": "Conditioning", "series": "Balance Tools", "episode": 3},
-    {"title": "5 Stability Ball Exercises That Go From Rehab to Real Strength", "keyword": "stability ball back strengthening exercise rehabilitation", "img_keyword": "stability ball back exercise", "sport": "Rehab", "series": "Balance Tools", "episode": 4},
-    {"title": "A Sliding Disc Routine That Hits Your Core and Lower Body Together", "keyword": "sliding disc core lower body exercise routine", "img_keyword": "sliding disc exercise", "sport": "Conditioning", "series": "Balance Tools", "episode": 5},
-    {"title": "Choosing the Wrong Knee Brace Can Weaken Your Muscles Over Time", "keyword": "knee brace selection pain type guide", "img_keyword": "knee brace support", "sport": "Sports Medicine", "series": "Joint Protection", "episode": 1},
-    {"title": "An Ankle Brace Can Actually Hurt Certain People... Are You One of Them?", "keyword": "ankle brace when to use avoid muscle weakness", "img_keyword": "ankle brace support", "sport": "Sports Medicine", "series": "Joint Protection", "episode": 2},
-    {"title": "Wearing a Wrist Brace Alone Can Make Your Wrist Weaker", "keyword": "wrist support brace strengthening exercise", "img_keyword": "wrist support exercise", "sport": "Sports Medicine", "series": "Joint Protection", "episode": 3},
-    {"title": "Taping vs Bracing... When You Should Actually Use Each", "keyword": "taping vs brace difference when to use sports", "img_keyword": "sports taping", "sport": "Sports Medicine", "series": "Joint Protection", "episode": 4},
-    {"title": "A 30-Minute No-Equipment Routine That Beats the Gym", "keyword": "home workout no equipment full body strength routine", "img_keyword": "home workout", "sport": "General", "series": "Home Workout Solutions", "episode": 1},
-    {"title": "How People Fixed Their Lower Back Pain With Just a Yoga Mat", "keyword": "yoga mat lower back pain relief routine", "img_keyword": "yoga mat back exercise", "sport": "Rehab", "series": "Home Workout Solutions", "episode": 2},
-    {"title": "6 Resistance Band Exercises for Shoulders and Back When You Skip the Gym", "keyword": "resistance band upper body shoulder back exercise", "img_keyword": "resistance band exercise", "sport": "Muscle Science", "series": "Home Workout Solutions", "episode": 3},
-    {"title": "Why 10 Minutes in the Morning Changes Your Posture for the Whole Day", "keyword": "morning routine posture improvement daily habit", "img_keyword": "morning stretch routine", "sport": "Body Balance", "series": "Home Workout Solutions", "episode": 4},
-    {"title": "A 15-Minute Evening Routine to Undo a Whole Day of Tightness", "keyword": "foam roller massage ball recovery evening routine", "img_keyword": "foam roller recovery", "sport": "Mobility", "series": "Home Workout Solutions", "episode": 5},
-    {"title": "The Real Cause of Bow Legs Isn't Your Legs... It's Your Glutes", "keyword": "bow legs hip external rotation correction cause", "img_keyword": "bow legs correction", "sport": "Body Balance", "series": "Advanced Posture Correction", "episode": 1},
-    {"title": "Trying to Force Your Back Straight Can Make Rounded Shoulders Worse", "keyword": "kyphosis correction thoracic spine pectoral stretch", "img_keyword": "posture correction back", "sport": "Body Balance", "series": "Advanced Posture Correction", "episode": 2},
-    {"title": "What Standing on One Leg for Years Does to Your Spine", "keyword": "weight shifting habit pelvic imbalance spine", "img_keyword": "posture balance standing", "sport": "Body Balance", "series": "Advanced Posture Correction", "episode": 3},
-    {"title": "Is It True That Your Foot Shape Determines Your Whole Posture?", "keyword": "overpronation supination foot correction posture", "img_keyword": "foot pronation correction", "sport": "Body Balance", "series": "Advanced Posture Correction", "episode": 4},
-    {"title": "Why an Anteriorly Tilted Pelvis Gives You a Permanent Belly Pooch", "keyword": "anterior pelvic tilt correction psoas abdominal", "img_keyword": "pelvic tilt exercise", "sport": "Body Balance", "series": "Advanced Posture Correction", "episode": 5},
+# ---------------------------------------------------------------------------
+# Cross-sport topic system
+#
+# Every topic links one shared movement / posture principle across two or more
+# sports to the anatomy that pays for it, the injury it causes, and a short
+# rehab plan.  "Chains" hold the shared science; "seeds" hold the sport pairing,
+# the hook, and three concrete image search queries:
+#   1) the problem scene, 2) the anatomy or movement, 3) the rehab exercise.
+# Topics are never recycled: pick_topic() filters them against the live Blogger
+# post list and used_topics.json, and asks the LLM for a brand-new topic once the
+# seed pool runs out.
+# ---------------------------------------------------------------------------
+
+CHAINS = {
+    "rotation": {
+        "series": "Rotation Science",
+        "principle": "Rotational sports load the mid-back and hips like a wound spring, then release that energy into the arms, the bat or the club.",
+        "anatomy": "thoracic spine rotation, hip internal and external rotators, obliques",
+        "injury": "lumbar facet irritation and rotator-cuff overload",
+        "rehab": "open-book thoracic rotations, half-kneeling Pallof press, 90/90 hip switches",
+        "terms": ["rotation", "thoracic", "spine", "hip", "oblique", "swing", "serve", "trunk"],
+    },
+    "overhead": {
+        "series": "Overhead Science",
+        "principle": "An arm only reaches overhead as freely as the shoulder blade and mid-back beneath it allow.",
+        "anatomy": "scapular upward rotation, serratus anterior, lower trapezius, rotator cuff",
+        "injury": "subacromial impingement and biceps tendon irritation",
+        "rehab": "wall slides, banded serratus punches, prone Y-raises",
+        "terms": ["overhead", "shoulder", "scapula", "rotator", "cuff", "impingement", "arm"],
+    },
+    "landing": {
+        "series": "Landing Science",
+        "principle": "Every jump ends in a landing, and the knee pays whenever the hips and ankles refuse to share the load.",
+        "anatomy": "gluteus medius, hip adductors, ankle dorsiflexors, quadriceps",
+        "injury": "ACL strain and patellofemoral pain",
+        "rehab": "lateral band walks, split squats, drop landings with knee tracking",
+        "terms": ["landing", "knee", "jump", "glute", "acl", "quad", "hip"],
+    },
+    "sprint": {
+        "series": "Sprint Science",
+        "principle": "Top speed is produced at the hip, which is exactly where the hamstring tears when the tissue is not ready for it.",
+        "anatomy": "biceps femoris, gluteus maximus, adductor magnus",
+        "injury": "hamstring strain and proximal hamstring tendon pain",
+        "rehab": "Nordic hamstring curls, hip hinges, progressive sprint drills",
+        "terms": ["sprint", "hamstring", "hip", "speed", "running", "thigh", "stride"],
+    },
+    "pushoff": {
+        "series": "Calf and Achilles",
+        "principle": "Every push-off rolls through the calf and Achilles, a spring that stiffens with each unsupported step.",
+        "anatomy": "gastrocnemius, soleus, Achilles tendon, foot arch",
+        "injury": "Achilles tendinopathy and plantar heel pain",
+        "rehab": "slow heel raises, bent-knee soleus raises, calf stretches off a step",
+        "terms": ["calf", "achilles", "ankle", "heel", "push", "foot"],
+    },
+    "cutting": {
+        "series": "Change of Direction",
+        "principle": "Stopping and cutting is a hip-and-ankle job; when either gives out, the groin or the ankle sprains.",
+        "anatomy": "hip abductors and adductors, peroneals, gluteus medius",
+        "injury": "groin strain and lateral ankle sprain",
+        "rehab": "side shuffles, Copenhagen adductor drills, single-leg hop-and-stick",
+        "terms": ["cut", "ankle", "groin", "adductor", "hip", "lunge", "sprain"],
+    },
+    "hinge": {
+        "series": "Hip Hinge",
+        "principle": "Bending from the hips protects the back; bending from the back is what overloads discs and spinal joints.",
+        "anatomy": "gluteus maximus, hamstrings, lumbar erectors, deep core",
+        "injury": "disc irritation and low-back strain",
+        "rehab": "dowel hip hinges, Romanian deadlifts, cat-camel",
+        "terms": ["hinge", "back", "hip", "deadlift", "spine", "glute", "posture"],
+    },
+    "bracing": {
+        "series": "Breathing and Bracing",
+        "principle": "Pressure management, not a visible six-pack, is what keeps the spine still under load.",
+        "anatomy": "diaphragm, transversus abdominis, pelvic floor, multifidus",
+        "injury": "rib-flare pain, low-back strain and leaking under load",
+        "rehab": "90/90 breathing, dead bugs, suitcase carries",
+        "terms": ["breathing", "core", "bracing", "diaphragm", "spine", "rib", "pressure"],
+    },
+    "elbow": {
+        "series": "Elbow and Grip",
+        "principle": "The elbow is the middleman: it fails when the shoulder and grip stop sharing the load.",
+        "anatomy": "wrist extensors, forearm flexors, rotator cuff, scapular stabilizers",
+        "injury": "tennis elbow, golfer's elbow and wrist tendinopathy",
+        "rehab": "eccentric wrist extension, grip carries, banded scapular rows",
+        "terms": ["elbow", "wrist", "grip", "forearm", "tendon", "tennis", "shoulder"],
+    },
+    "dorsiflexion": {
+        "series": "Ankle Mobility",
+        "principle": "A stiff ankle sends the knee inward and the heel up early, in every sport that runs, jumps or squats.",
+        "anatomy": "soleus, gastrocnemius, ankle joint capsule, foot arch",
+        "injury": "patellar tendon pain and Achilles overload",
+        "rehab": "knee-to-wall ankle drills, heel-elevated squats, soleus stretches",
+        "terms": ["ankle", "dorsiflexion", "knee", "calf", "squat", "heel"],
+    },
+    "balance": {
+        "series": "Single-Leg Balance",
+        "principle": "Balance is a skill stored in the ankle, the hip and the brain, and it fades when it is never trained.",
+        "anatomy": "peroneals, gluteus medius, ankle proprioceptors",
+        "injury": "recurrent ankle sprains and knee instability",
+        "rehab": "single-leg balance reaches, eyes-closed balance, hop-and-stick",
+        "terms": ["balance", "ankle", "sprain", "single", "leg", "stability", "knee"],
+    },
+    "neck": {
+        "series": "Head and Neck",
+        "principle": "Where the head goes, the neck and shoulder follow, whether the load is a barbell, a bike or a desk.",
+        "anatomy": "deep neck flexors, upper trapezius, thoracic extensors",
+        "injury": "neck strain, cervicogenic headache and referred shoulder pain",
+        "rehab": "chin tucks, thoracic extension over a chair, prone Y-raises",
+        "terms": ["neck", "head", "posture", "trapezius", "shoulder", "desk", "spine"],
+    },
+}
+
+TOPIC_SEEDS = [
+    # ---------------- rotation ----------------
+    {
+        "chain": "rotation",
+        "title": "Golf and Baseball Both Blame the Lower Back. The Real Culprit Is Your Mid-Back",
+        "keyword": "golf baseball thoracic rotation back pain",
+        "sports": "golf and baseball",
+        "focus": "the golf swing and the baseball swing both lose separation between hips and shoulders, so the lower back absorbs the rotation instead",
+        "image_queries": ["golfer back pain swing", "thoracic spine anatomy muscles", "open book thoracic rotation exercise"],
+    },
+    {
+        "chain": "rotation",
+        "title": "Tennis Serves and Volleyball Spikes Break the Same Shoulder",
+        "keyword": "tennis serve volleyball spike shoulder impingement",
+        "sports": "tennis and volleyball",
+        "focus": "both motions need shoulder external rotation plus upward rotation of the shoulder blade, and when the blade stops moving the front of the shoulder gets pinched",
+        "image_queries": ["tennis serve shoulder", "shoulder rotator cuff anatomy", "band external rotation exercise"],
+    },
+    {
+        "chain": "rotation",
+        "title": "A Badminton Smash and a Fastball Live or Die on the Same Twenty Degrees",
+        "keyword": "badminton smash baseball pitching shoulder rotation",
+        "sports": "badminton and baseball",
+        "focus": "the smash and the pitch both whip the arm through a small arc of shoulder external rotation built on trunk sequencing",
+        "image_queries": ["badminton smash player", "shoulder joint anatomy", "banded shoulder throw exercise"],
+    },
+    {
+        "chain": "rotation",
+        "title": "Golfers and Lifters Both Need to Stop Rotation, Not Add More of It",
+        "keyword": "anti rotation core golf weightlifting",
+        "sports": "golf and weightlifting",
+        "focus": "the golfer's back and the lifter's back both fail when the trunk cannot resist rotation while the hips move",
+        "image_queries": ["golf swing core stability", "obliques torso anatomy", "pallof press exercise"],
+    },
+    # ---------------- overhead ----------------
+    {
+        "chain": "overhead",
+        "title": "Two Overhead Athletes, One Stiff Shoulder Blade: Volleyball and Swimming",
+        "keyword": "volleyball spike swimming freestyle shoulder mobility",
+        "sports": "volleyball and swimming",
+        "focus": "the spike and the freestyle pull both stall when the shoulder blade stops rotating upward with the arm",
+        "image_queries": ["volleyball spike jump", "scapula shoulder blade anatomy", "wall slide shoulder exercise"],
+    },
+    {
+        "chain": "overhead",
+        "title": "Your Overhead Press Stalls Exactly Where Your Tennis Serve Hurts",
+        "keyword": "overhead press tennis serve shoulder mobility",
+        "sports": "weightlifting and tennis",
+        "focus": "a rack position and a serve both demand full overhead reach, and both compensate through the lower back when the shoulder cannot get there",
+        "image_queries": ["overhead press barbell", "shoulder range of motion anatomy", "serratus anterior wall slide"],
+    },
+    {
+        "chain": "overhead",
+        "title": "Badminton Clears and Pitching Both Start in the Mid-Back, Not the Arm",
+        "keyword": "badminton clear baseball pitching thoracic extension",
+        "sports": "badminton and baseball",
+        "focus": "an overhead clear and a pitch both need thoracic extension before the arm can go up, so a rounded mid-back turns into shoulder pain",
+        "image_queries": ["badminton overhead shot", "thoracic spine extension anatomy", "foam roller thoracic extension"],
+    },
+    # ---------------- landing ----------------
+    {
+        "chain": "landing",
+        "title": "Basketball and Volleyball Knees Fail on the Way Down, Not the Way Up",
+        "keyword": "basketball volleyball landing knee pain",
+        "sports": "basketball and volleyball",
+        "focus": "rebounding and blocking both end in a one-leg landing where the knee drifts inward if the glutes and ankle do not hold",
+        "image_queries": ["basketball rebound landing", "gluteus medius hip anatomy", "lateral band walk exercise"],
+    },
+    {
+        "chain": "landing",
+        "title": "Soccer Headers and Badminton Lunges Share a Knee-Wrecking Habit",
+        "keyword": "soccer header badminton lunge knee",
+        "sports": "soccer and badminton",
+        "focus": "the jump header and the deep lunge both load a bent knee that is already drifting toward the midline",
+        "image_queries": ["soccer header jump", "knee joint anatomy cartilage", "split squat knee tracking exercise"],
+    },
+    {
+        "chain": "landing",
+        "title": "Trail Running Descents and Basketball Landings Hammer the Same Knee",
+        "keyword": "trail running downhill basketball landing knee",
+        "sports": "running and basketball",
+        "focus": "downhill running and rebounding both turn gravity into a knee load that the quadriceps must absorb eccentrically",
+        "image_queries": ["trail running downhill", "quadriceps muscle anatomy", "drop landing exercise"],
+    },
+    # ---------------- sprint ----------------
+    {
+        "chain": "sprint",
+        "title": "Runners and Soccer Players Tear the Same Hamstring at Full Speed",
+        "keyword": "running soccer hamstring strain sprint",
+        "sports": "running and soccer",
+        "focus": "the last stride before top speed stretches the hamstring while it is still contracting, and that is where the strain happens",
+        "image_queries": ["sprinter running stride", "hamstring muscle anatomy thigh", "nordic hamstring curl exercise"],
+    },
+    {
+        "chain": "sprint",
+        "title": "The First Three Steps Are Where Baseball and Tennis Hamstrings Go",
+        "keyword": "baseball baserunning tennis first step hamstring",
+        "sports": "baseball and tennis",
+        "focus": "a stolen base and a split-step recovery both explode out of a hip hinge, loading the hamstring before it warms up",
+        "image_queries": ["baseball player running bases", "hamstring tendon anatomy", "hip hinge sprint drill"],
+    },
+    {
+        "chain": "sprint",
+        "title": "Basketball Fast Breaks and 100-Meter Starts Fail in the Same Place",
+        "keyword": "basketball fast break sprint start hamstring",
+        "sports": "basketball and running",
+        "focus": "a fast break and a block start both ask for a long, aggressive first push the hamstring rarely trains for",
+        "image_queries": ["basketball fast break dribble", "gluteus maximus anatomy", "sprint start drill"],
+    },
+    # ---------------- pushoff ----------------
+    {
+        "chain": "pushoff",
+        "title": "Badminton Footwork and Long Runs Share the Same Achilles Risk",
+        "keyword": "badminton footwork running achilles tendon",
+        "sports": "badminton and running",
+        "focus": "repeated push-offs with a nearly straight knee load the Achilles in the same narrow band in both sports",
+        "image_queries": ["badminton footwork lunge", "achilles tendon anatomy calf", "slow heel raise exercise"],
+    },
+    {
+        "chain": "pushoff",
+        "title": "Volleyball Approach Jumps and Hill Sprints Load the Calf the Same Way",
+        "keyword": "volleyball jump running calf strain",
+        "sports": "volleyball and running",
+        "focus": "the last two steps of a volleyball approach and a hill sprint both ask the calf to store and return energy at speed",
+        "image_queries": ["volleyball approach jump", "calf muscle anatomy", "bent knee soleus raise"],
+    },
+    {
+        "chain": "pushoff",
+        "title": "The Split Step: Why Tennis and Sprinters Load the Calf Identically",
+        "keyword": "tennis split step sprint calf Achilles",
+        "sports": "tennis and running",
+        "focus": "the split step and the sprint start both land on the forefoot and push off before the heel ever settles",
+        "image_queries": ["tennis split step ready position", "foot arch anatomy", "calf stretch step exercise"],
+    },
+    # ---------------- cutting ----------------
+    {
+        "chain": "cutting",
+        "title": "Soccer Cuts and Basketball Drives Sprain the Same Ankle",
+        "keyword": "soccer cutting basketball ankle sprain",
+        "sports": "soccer and basketball",
+        "focus": "planting to cut and planting to drive both roll the ankle over the outside edge when the hip cannot control the leg",
+        "image_queries": ["soccer player cutting direction", "ankle ligaments anatomy", "side shuffle exercise"],
+    },
+    {
+        "chain": "cutting",
+        "title": "Tennis and Badminton Groins Fail on the Same Push",
+        "keyword": "tennis badminton groin strain adductor",
+        "sports": "tennis and badminton",
+        "focus": "the wide lateral lunge in both sports stretches the adductors while they are braking hard",
+        "image_queries": ["tennis lateral lunge shot", "adductor muscle anatomy groin", "copenhagen adductor exercise"],
+    },
+    {
+        "chain": "cutting",
+        "title": "Base Stealing and a Soccer Turn Need the Same Hip Control",
+        "keyword": "baseball baserunning soccer turn hip stability",
+        "sports": "baseball and soccer",
+        "focus": "an explosive first move and a sharp turn both depend on a hip that can hold the pelvis steady while the leg swings",
+        "image_queries": ["baseball player stealing base", "hip stability anatomy", "single leg hop stick exercise"],
+    },
+    # ---------------- hinge ----------------
+    {
+        "chain": "hinge",
+        "title": "The Deadlift and the Golf Address Position Ask the Same Thing of Your Back",
+        "keyword": "deadlift golf setup hip hinge back pain",
+        "sports": "weightlifting and golf",
+        "focus": "a heavy pull and a golf setup both start from a hip hinge, and both punish a spine that rounds to get there",
+        "image_queries": ["barbell deadlift setup", "hip hinge anatomy back muscles", "dowel hip hinge drill"],
+    },
+    {
+        "chain": "hinge",
+        "title": "Defensive Slides and Deadlifts Both Break When You Round Your Back",
+        "keyword": "basketball defensive stance deadlift back",
+        "sports": "basketball and weightlifting",
+        "focus": "a low defensive stance and a heavy pull both need a long neutral spine held against gravity",
+        "image_queries": ["basketball defensive stance", "lumbar spine anatomy", "romanian deadlift exercise"],
+    },
+    {
+        "chain": "hinge",
+        "title": "Cleaning a Barbell and Digging a Badminton Shot Use One Hip Hinge",
+        "keyword": "weightlifting clean badminton low shot hip hinge",
+        "sports": "weightlifting and badminton",
+        "focus": "the bottom of a clean and a low net shot both come from hips pushed back, not from the lower back folding",
+        "image_queries": ["barbell clean weightlifting", "gluteus maximus hamstring anatomy", "cat camel back exercise"],
+    },
+    # ---------------- bracing ----------------
+    {
+        "chain": "bracing",
+        "title": "Holding Your Breath Wrong Wrecks Lifts and Swim Sets Alike",
+        "keyword": "breathing squat swimming bracing core pressure",
+        "sports": "weightlifting and swimming",
+        "focus": "a heavy squat and a hard swim interval both need pressure managed against the spine instead of breath held in the chest",
+        "image_queries": ["barbell squat weightlifting", "diaphragm core anatomy", "90 90 breathing exercise"],
+    },
+    {
+        "chain": "bracing",
+        "title": "Golfers and Runners Both Lose Power When They Breathe Upward",
+        "keyword": "golf breathing running rib flare core",
+        "sports": "golf and running",
+        "focus": "a golf backswing and a hard run both push the ribs up and the pelvis forward when the diaphragm stops working as a brake",
+        "image_queries": ["golfer breathing swing", "rib cage diaphragm anatomy", "dead bug core exercise"],
+    },
+    {
+        "chain": "bracing",
+        "title": "Climbing Out of the Saddle and Front Squats Need the Same Brace",
+        "keyword": "cycling climbing front squat bracing core",
+        "sports": "cycling and weightlifting",
+        "focus": "a standing climb and a front squat both load a spine that has to stay stacked while the hips drive",
+        "image_queries": ["cyclist climbing standing", "transversus abdominis anatomy", "suitcase carry exercise"],
+    },
+    # ---------------- elbow ----------------
+    {
+        "chain": "elbow",
+        "title": "Tennis Elbow and Golfer's Elbow Are the Same Load Problem",
+        "keyword": "tennis elbow golfer elbow forearm tendinopathy",
+        "sports": "tennis and golf",
+        "focus": "the backhand and the golf grip both overload a forearm that is already compensating for a quiet shoulder and trunk",
+        "image_queries": ["tennis backhand grip", "forearm muscle anatomy elbow", "eccentric wrist extension exercise"],
+    },
+    {
+        "chain": "elbow",
+        "title": "Badminton Grip Pressure and Baseball Throws Wear the Same Elbow",
+        "keyword": "badminton grip baseball throwing elbow pain",
+        "sports": "badminton and baseball",
+        "focus": "a tight grip and a hard throw both send force through an elbow that the shoulder failed to absorb",
+        "image_queries": ["badminton racket grip", "elbow joint anatomy tendons", "grip carry exercise"],
+    },
+    {
+        "chain": "elbow",
+        "title": "Handlebar Grip and Front Rack Wrist Pain Share One Cause",
+        "keyword": "cycling handlebar front rack wrist pain",
+        "sports": "cycling and weightlifting",
+        "focus": "both positions lock the wrist in extension and blame the forearm for a shoulder that cannot rotate",
+        "image_queries": ["cyclist handlebar grip", "wrist anatomy tendons", "scapular row exercise band"],
+    },
+    # ---------------- dorsiflexion ----------------
+    {
+        "chain": "dorsiflexion",
+        "title": "Squatters and Runners Hit the Same Wall: An Ankle That Will Not Bend",
+        "keyword": "squat running ankle dorsiflexion knee",
+        "sports": "weightlifting and running",
+        "focus": "a deep squat and a running stride both need the knee to travel over the toes, which a stiff ankle refuses",
+        "image_queries": ["barbell squat depth", "ankle joint anatomy", "knee to wall ankle drill"],
+    },
+    {
+        "chain": "dorsiflexion",
+        "title": "Tennis and Badminton Players Lose Their Knees to a Stiff Ankle",
+        "keyword": "tennis badminton ankle mobility knee pain",
+        "sports": "tennis and badminton",
+        "focus": "lunging and split-stepping on a stiff ankle turns the knee inward on every wide ball",
+        "image_queries": ["badminton lunging player", "calf soleus anatomy", "heel elevated squat exercise"],
+    },
+    {
+        "chain": "dorsiflexion",
+        "title": "Cycling Cleats and Volleyball Blocks Both Punish a Stiff Ankle",
+        "keyword": "cycling cleat volleyball block ankle mobility",
+        "sports": "cycling and volleyball",
+        "focus": "a fixed cleat and a landing block both take the ankle's natural give away, so the knee takes it instead",
+        "image_queries": ["cycling shoe cleat pedal", "ankle dorsiflexion anatomy", "soleus stretch wall exercise"],
+    },
+    # ---------------- balance ----------------
+    {
+        "chain": "balance",
+        "title": "Soccer and Basketball Ankles Roll Because Balance Was Never Trained",
+        "keyword": "soccer basketball ankle sprain balance training",
+        "sports": "soccer and basketball",
+        "focus": "both sports land on one leg in traffic, and the ankle only holds if the balance system has rehearsed it",
+        "image_queries": ["soccer player balancing ball", "ankle proprioception anatomy", "single leg balance reach exercise"],
+    },
+    {
+        "chain": "balance",
+        "title": "Trail Runners and Tennis Players Share the Same Wobble",
+        "keyword": "trail running tennis balance ankle stability",
+        "sports": "running and tennis",
+        "focus": "roots, rocks and wide balls all demand a fast one-leg correction that a stable ankle makes automatic",
+        "image_queries": ["trail runner rocky path", "gluteus medius balance anatomy", "single leg hop stick exercise"],
+    },
+    {
+        "chain": "balance",
+        "title": "Volleyball Blocks and Badminton Lunges Need a One-Leg Brain",
+        "keyword": "volleyball badminton single leg balance knee",
+        "sports": "volleyball and badminton",
+        "focus": "a block landing and a deep lunge both leave the body on one leg with no time to think",
+        "image_queries": ["volleyball block net", "peroneal muscle anatomy ankle", "eyes closed balance exercise"],
+    },
+    # ---------------- neck ----------------
+    {
+        "chain": "neck",
+        "title": "Cyclists and Swimmers Both Crank Their Necks Into Extension",
+        "keyword": "cycling swimming neck pain posture",
+        "sports": "cycling and swimming",
+        "focus": "an aero position and a breathing turn both hold the neck in extension for minutes at a time, and the upper traps pay",
+        "image_queries": ["cyclist aero position neck", "cervical spine neck anatomy", "chin tuck exercise"],
+    },
+    {
+        "chain": "neck",
+        "title": "Looking Up to Rebound and Down to Hit Loads the Same Neck",
+        "keyword": "basketball rebounding baseball batting neck pain",
+        "sports": "basketball and baseball",
+        "focus": "one athlete stares at the rim, the other at the ball, and both hold the neck still while the trunk moves underneath",
+        "image_queries": ["basketball player looking up rebound", "neck muscle anatomy", "thoracic extension chair exercise"],
+    },
+    {
+        "chain": "neck",
+        "title": "Golfers Who Sit All Day Lose the Neck Rotation Their Swing Needs",
+        "keyword": "golf desk posture neck rotation thoracic",
+        "sports": "golf and desk work",
+        "focus": "eight hours of screen time stiffens the upper back and neck, so the swing finds rotation somewhere it should not",
+        "image_queries": ["office worker neck posture desk", "upper back neck anatomy", "prone y raise exercise"],
+    },
 ]
+
+
+def _build_topics():
+    series_counter = {}
+    topics = []
+    for seed in TOPIC_SEEDS:
+        chain = CHAINS[seed["chain"]]
+        series = chain["series"]
+        series_counter[series] = series_counter.get(series, 0) + 1
+        episode = series_counter[series]
+        topic = dict(seed)
+        topic.setdefault("sport", "Cross-Sport")
+        topic["series"] = series
+        topic["episode"] = episode
+        topic["topic_id"] = seed["chain"] + "-" + str(episode)
+        for key in ("principle", "anatomy", "injury", "rehab", "terms"):
+            topic.setdefault(key, chain[key])
+        topics.append(topic)
+    return topics
+
+
+TOPICS = _build_topics()
 
 USED_TOPICS_FILE = "used_topics.json"
 SERIES_LINKS_FILE = "series_links.json"
@@ -224,40 +543,155 @@ def get_series_nav_html(topic):
     return html
 
 
+DEDUPE_THRESHOLD = 0.6
+MAX_POST_TITLE_LOOKUP = 300
+MAX_USED_TOPICS = 600
+
+STOPWORDS = {
+    "the", "a", "an", "and", "or", "of", "to", "in", "on", "for", "with", "your", "you",
+    "is", "are", "it", "that", "this", "when", "why", "how", "not", "no", "but", "at",
+    "from", "by", "as", "be", "its", "they", "their", "same", "one", "two", "all", "more",
+    "than", "both", "can", "into", "out", "up", "down", "get", "got", "have", "has", "was",
+    "were", "will", "would", "could", "should", "there", "these", "those", "about", "over",
+}
+
+
+def normalize_text(value):
+    value = (value or "").lower()
+    value = re.sub(r"[^a-z0-9\s]", " ", value)
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def title_tokens(value):
+    return {t for t in normalize_text(value).split() if len(t) > 2 and t not in STOPWORDS}
+
+
+def title_similarity(a, b):
+    ta, tb = title_tokens(a), title_tokens(b)
+    if not ta or not tb:
+        return 0.0
+    return len(ta & tb) / float(len(ta | tb))
+
+
+def is_duplicate_title(title, existing_titles, threshold=DEDUPE_THRESHOLD):
+    """True if the title is the same topic as anything already published/queued."""
+    norm = normalize_text(title)
+    if not norm:
+        return True
+    for existing in existing_titles or []:
+        other = normalize_text(existing)
+        if not other:
+            continue
+        if norm == other:
+            return True
+        if len(norm) > 25 and len(other) > 25 and (norm in other or other in norm):
+            return True
+        if title_similarity(title, existing) >= threshold:
+            return True
+    return False
+
+
 def load_used_topics():
     try:
         with open(USED_TOPICS_FILE, "r") as f:
-            return json.load(f)
+            data = json.load(f)
+        if isinstance(data, list):
+            return [str(item) for item in data if item]
     except Exception:
-        return []
+        pass
+    return []
 
 
 def save_used_topic(title):
+    title = (title or "").strip()
+    if not title:
+        return
     used = load_used_topics()
-    used.append(title)
-    if len(used) > 80:
-        used = used[-80:]
+    if title not in used:
+        used.append(title)
+    if len(used) > MAX_USED_TOPICS:
+        used = used[-MAX_USED_TOPICS:]
     try:
         with open(USED_TOPICS_FILE, "w") as f:
-            json.dump(used, f, ensure_ascii=False)
+            json.dump(used, f, ensure_ascii=False, indent=1)
     except Exception as e:
         print("[Dedup] Save failed: " + str(e))
 
 
-def pick_topic():
-    used = load_used_topics()
-    available = [t for t in TOPICS if t["title"] not in used]
-    if not available:
-        print("[Dedup] All topics used, resetting.")
-        available = TOPICS
+def get_blogger_post_titles(max_titles=MAX_POST_TITLE_LOOKUP):
+    """Look up titles of posts already live on Blogger (dedupe safety net).
+
+    Falls back to an empty list on any failure so the run still dedupes
+    against used_topics.json and never dies because of this lookup.
+    """
+    if not (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET and GOOGLE_REFRESH_TOKEN):
+        print("[Dedup] Google OAuth env missing - using used_topics.json only")
+        return []
+    try:
+        access_token = get_access_token()
+    except Exception as e:
+        print("[Dedup] Blogger title lookup skipped: " + str(e))
+        return []
+
+    titles = []
+    page_token = None
+    url = "https://www.googleapis.com/blogger/v3/blogs/" + BLOG_ID + "/posts"
+    while len(titles) < max_titles:
+        params = {
+            "maxResults": min(150, max_titles - len(titles)),
+            "status": "live",
+            "fields": "items(title),nextPageToken",
+        }
+        if page_token:
+            params["pageToken"] = page_token
         try:
-            with open(USED_TOPICS_FILE, "w") as f:
-                json.dump([], f)
-        except Exception:
-            pass
-    topic = random.choice(available)
-    save_used_topic(topic["title"])
-    return topic
+            response = requests.get(
+                url,
+                headers={"Authorization": "Bearer " + access_token},
+                params=params,
+                timeout=20,
+            )
+        except Exception as e:
+            print("[Dedup] Blogger title lookup failed: " + str(e))
+            break
+        if response.status_code != 200:
+            print("[Dedup] Blogger title lookup failed: HTTP " + str(response.status_code))
+            break
+        data = response.json()
+        for item in data.get("items", []):
+            post_title = (item.get("title") or "").strip()
+            if post_title:
+                titles.append(post_title)
+        page_token = data.get("nextPageToken")
+        if not page_token:
+            break
+
+    print("[Dedup] Loaded " + str(len(titles)) + " published titles from Blogger")
+    return titles
+
+
+def choose_topic(existing_titles=None):
+    """Pick a cross-sport topic that has never been published.
+
+    Order: unused seed topic -> fresh LLM-generated topic -> error (never repeat).
+    """
+    blocked = [t for t in (list(existing_titles or []) + load_used_topics()) if t]
+    candidates = [t for t in TOPICS if not is_duplicate_title(t["title"], blocked)]
+    random.shuffle(candidates)
+    if candidates:
+        print("[Dedup] " + str(len(candidates)) + " unused seed topics available")
+        return candidates[0]
+
+    print("[Dedup] All seed topics used - asking the LLM for a new topic")
+    generated = generate_topic_with_llm(blocked)
+    if generated:
+        return generated
+    raise Exception("No unused topic left and LLM topic generation failed")
+
+
+# kept as an alias so older callers/tests keep working
+def pick_topic(existing_titles=None):
+    return choose_topic(existing_titles)
 
 
 def get_access_token():
@@ -278,7 +712,7 @@ def get_access_token():
     return response.json()["access_token"]
 
 
-def generate_with_claude(prompt):
+def generate_with_claude(prompt, max_tokens=4000, temperature=0.7):
     print("[AI] Calling Claude...")
     response = requests.post(
         "https://api.anthropic.com/v1/messages",
@@ -289,7 +723,8 @@ def generate_with_claude(prompt):
         },
         json={
             "model": "claude-sonnet-4-6",
-            "max_tokens": 6000,
+            "max_tokens": max_tokens,
+            "temperature": temperature,
             "messages": [{"role": "user", "content": prompt}]
         },
         timeout=300
@@ -299,93 +734,310 @@ def generate_with_claude(prompt):
     return response.json()["content"][0]["text"]
 
 
-def generate_post():
-    topic = pick_topic()
-    print("[Generate] Topic: " + topic["title"])
+def generate_with_gemini(prompt, max_tokens=4000, temperature=0.7):
+    print("[AI] Calling Gemini...")
+    response = requests.post(
+        "https://generativelanguage.googleapis.com/v1beta/models/" + GEMINI_MODEL + ":generateContent",
+        params={"key": GEMINI_API_KEY},
+        json={
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"maxOutputTokens": max_tokens, "temperature": temperature},
+        },
+        timeout=300
+    )
+    if response.status_code != 200:
+        raise Exception("Gemini error: " + str(response.status_code) + " " + response.text[:200])
+    candidates = response.json().get("candidates", [])
+    if not candidates:
+        raise Exception("Gemini returned no candidates")
+    parts = candidates[0].get("content", {}).get("parts", [])
+    text_value = "".join(p.get("text", "") for p in parts)
+    if not text_value.strip():
+        raise Exception("Gemini returned empty text")
+    return text_value
 
-    # ✅ 수정1: 등장인물 이름 랜덤화 (Marcus 고정 제거)
-    client_names = ["Jake", "Sarah", "Tom", "David", "Elena", "James", "Nina", "Carlos", "Mia", "Ryan"]
-    client_name = random.choice(client_names)
 
+def generate_with_groq(prompt, max_tokens=4000, temperature=0.7):
+    print("[AI] Calling Groq...")
+    response = requests.post(
+        "https://api.groq.com/openai/v1/chat/completions",
+        headers={"Authorization": "Bearer " + GROQ_API_KEY, "Content-Type": "application/json"},
+        json={
+            "model": GROQ_MODEL,
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+            "messages": [{"role": "user", "content": prompt}],
+        },
+        timeout=180
+    )
+    if response.status_code != 200:
+        raise Exception("Groq error: " + str(response.status_code) + " " + response.text[:200])
+    return response.json()["choices"][0]["message"]["content"]
+
+
+def generate_text(prompt, max_tokens=4000, temperature=0.7):
+    """Generate text with the first provider that answers (Claude, Gemini, Groq)."""
+    errors = []
+    providers = []
+    if ANTHROPIC_API_KEY:
+        providers.append(("Claude", generate_with_claude))
+    if GEMINI_API_KEY:
+        providers.append(("Gemini", generate_with_gemini))
+    if GROQ_API_KEY:
+        providers.append(("Groq", generate_with_groq))
+    if not providers:
+        raise Exception("No LLM API key set (ANTHROPIC_API_KEY / GEMINI_API_KEY / GROQ_API_KEY)")
+    for name, handler in providers:
+        try:
+            return handler(prompt, max_tokens=max_tokens, temperature=temperature)
+        except Exception as e:
+            errors.append(name + ": " + str(e))
+            print("[AI] " + name + " failed: " + str(e)[:160])
+    raise Exception("All LLM providers failed: " + " | ".join(errors)[:400])
+
+
+def extract_json_object(raw):
+    if not raw:
+        return None
+    match = re.search(r"\{.*\}", raw, re.DOTALL)
+    if not match:
+        return None
+    try:
+        return json.loads(match.group(0))
+    except Exception:
+        return None
+
+
+def generate_topic_with_llm(existing_titles):
+    """Ask the LLM for one brand-new cross-sport topic (used once seeds run out)."""
+    recent = [t for t in existing_titles if t][:60]
+    existing_block = "\n".join("- " + t for t in recent) if recent else "(none)"
+    prompt = (
+        "You plan articles for a sports rehabilitation blog.\n"
+        "Write only in English.\n\n"
+        "Invent ONE new article topic that connects a movement or posture principle shared by two or more "
+        "different sports (baseball, golf, tennis, soccer, basketball, running, swimming, badminton, "
+        "volleyball, cycling, weightlifting, desk work), then links it to muscle anatomy, the injury mechanism, "
+        "and a short rehab protocol.\n\n"
+        "Title style: curiosity hook with a clear claim, max 70 characters. No emoji.\n"
+        "image_queries: exactly 3 short English stock-photo search phrases, in this order:\n"
+        "  1) the problem scene or posture in real sport (e.g. 'golfer back pain swing')\n"
+        "  2) the anatomy or movement close-up (e.g. 'thoracic spine anatomy')\n"
+        "  3) the rehab or corrective exercise (e.g. 'open book thoracic rotation exercise')\n\n"
+        "Do not reuse or lightly reword any of these already published topics:\n"
+        + existing_block + "\n\n"
+        "Return ONLY a JSON object, no markdown fence, with these keys:\n"
+        '{"title": "...", "keyword": "3-5 search words", "sports": "sport A and sport B", '
+        '"series": "short series name", "principle": "one sentence", "anatomy": "muscles and joints", '
+        '"injury": "injury or pain pattern", "rehab": "2-3 exercises", "focus": "one sentence on the shared cause", '
+        '"image_queries": ["problem scene", "anatomy shot", "rehab exercise"]}'
+    )
+    try:
+        raw = generate_text(prompt, max_tokens=1200, temperature=0.9)
+    except Exception as e:
+        print("[Topic] LLM generation failed: " + str(e))
+        return None
+
+    data = extract_json_object(raw)
+    if not isinstance(data, dict):
+        print("[Topic] LLM response was not valid JSON")
+        return None
+
+    title = str(data.get("title", "")).strip()
+    keyword = str(data.get("keyword", "")).strip()
+    focus = str(data.get("focus", "")).strip()
+    anatomy = str(data.get("anatomy", "")).strip()
+    injury = str(data.get("injury", "")).strip()
+    rehab = str(data.get("rehab", "")).strip()
+    queries = [q.strip() for q in data.get("image_queries", []) if isinstance(q, str) and q.strip()]
+    if not title or is_duplicate_title(title, existing_titles):
+        print("[Topic] LLM topic rejected (empty or duplicate)")
+        return None
+    if len(queries) < 2 or not (focus and anatomy and rehab):
+        print("[Topic] LLM topic rejected (missing focus/anatomy/rehab/image queries)")
+        return None
+
+    topic = {
+        "title": title,
+        "keyword": keyword or title,
+        "sport": "Cross-Sport",
+        "series": str(data.get("series", "") or "Cross-Sport Science").strip(),
+        "episode": 1,
+        "sports": str(data.get("sports", "") or "two sports").strip(),
+        "focus": focus,
+        "principle": str(data.get("principle", "") or focus).strip(),
+        "anatomy": anatomy,
+        "injury": injury,
+        "rehab": rehab,
+        "image_queries": queries[:3],
+        "terms": sorted(title_tokens(keyword + " " + title)),
+        "topic_id": "llm-" + datetime.now().strftime("%Y%m%d"),
+    }
+    print("[Topic] LLM generated: " + title)
+    return topic
+
+
+BODY_MIN_CHARS = 1800
+BODY_MAX_CHARS = 2600
+BODY_HARD_LIMIT = 2800
+
+
+def build_article_prompt(topic):
+    """Prompt for one short, mobile-first cross-sport rehab article."""
     series_info = ""
-    if topic["episode"] > 1:
+    if topic.get("episode", 1) > 1:
         series_info = (
-            "This article is episode " + str(topic["episode"]) + " of the '" + topic["series"] + "' series. "
-            + "Make it more advanced than the previous episode.\n\n"
+            "This is part " + str(topic["episode"]) + " of the '" + topic["series"]
+            + "' series. Go one level deeper than the earlier parts.\n\n"
         )
 
-    prompt = (
-        "You are a sports trainer and blogger with 10 years of hands-on experience.\n"
-        "You explain complex sports science in a way anyone can understand,\n"
-        "drawing on real stories from the gym floor and the field.\n"
-        "Write only in English. Do not use any other language.\n"
-        # ✅ 수정2: 이름 랜덤 지시
-        "Use the client name \"" + client_name + "\" in your opening story, not always the same name.\n\n"
+    return (
+        "You are a sports physical therapist and strength coach writing for everyday athletes.\n"
+        "Write only in English.\n\n"
+        "## The angle\n"
+        "Show how " + topic.get("sports", "two sports") + " share one movement or posture principle, then explain the anatomy, "
+        "how the injury happens, and a short rehab plan.\n"
+        "Shared movement principle: " + topic.get("principle", "") + "\n"
+        "Shared cause in this pairing: " + topic.get("focus", "") + "\n"
+        "Anatomy focus: " + topic.get("anatomy", "") + "\n"
+        "Injury focus: " + topic.get("injury", "") + "\n"
+        "Rehab focus: " + topic.get("rehab", "") + "\n\n"
         + series_info
-        + "## How to use the title\n"
-        "The given title is a hook designed to spark curiosity.\n"
-        "Your article must fully deliver on that hook - answer the question or claim in the title clearly within the body.\n\n"
-        "## Core writing principles\n"
-        "1. Open with a real scene from the gym or clinic - a story, not a definition.\n"
-        "2. Structure it as a reveal: something the reader (or you) believed was wrong, and what's actually true.\n"
-        "3. Explain technical concepts with everyday analogies. Example: 'Fascia is like the plastic wrap around your muscles.'\n"
-        "4. For each subheading, follow this order: setup, then the science, then a real example, then what to do about it.\n"
-        "5. End with one specific, concrete action the reader can try tomorrow.\n\n"
-        "## Paragraph rules\n"
-        "Each paragraph must be a dense block of 4-6+ sentences on one sub-idea.\n"
-        "Never write one or two sentences and break the line. Only break paragraphs between sub-ideas.\n\n"
-        "## Subheading rules\n"
-        "Subheadings must use the format [emoji Subheading text], with exactly ONE emoji at the front only.\n"
-        "Every subheading must include a specific number or data point.\n"
-        "Good example: [\U0001f9b4 A 1-Degree Pelvic Tilt Triples the Pressure on Your Lower Back]\n"
-        "Bad example: [\U0001f9b4 The Science of the Pelvis \U0001f9b4] (two emojis, no number)\n\n"
-        "## Required elements\n"
-        "Key concept: wrap one core concept in ##keyword## format and unpack it.\n"
-        "Subheadings: at least 4, following the rules above.\n"
-        "Training table: place between [TABLE_START] and [TABLE_END].\n"
-        "Format: Exercise|Sets|Reps|Rest|Muscles Worked|Benefit\n"
-        "[TABLE_START]\n"
-        "Exercise|Sets|Reps|Rest|Muscles Worked|Benefit\n"
-        "Example|3|12 reps|60 sec|Quadriceps|Lower body strength\n"
-        "[TABLE_END]\n"
-        "Summary: 3 lines with numbers, between [SUMMARY_START] and [SUMMARY_END].\n\n"
-        "Length: 4000-6000 characters. Go deep, don't pad with filler.\n"
-        "Avoid generic AI-sounding phrasing. Friendly but knowledgeable tone - like a trainer talking to a client.\n\n"
-        "Category: " + topic["sport"] + "\n"
+        + "## Opening (no invented stories)\n"
+        "Start with the reader's own problem or question in one or two short sentences.\n"
+        "Never invent a client, a name, a clinic scene, or a quote. No 'James walked into my clinic'.\n\n"
+        "## Length and readability (strict)\n"
+        "- Whole body: 1800-2600 characters (about 300-450 words, a 2-3 minute read).\n"
+        "- Paragraphs: at most 2-3 short sentences, then a line break. Never a 4+ sentence block.\n"
+        "- Prefer short bullet lists and a 3-step checklist over prose. Sentences under ~20 words.\n"
+        "- No filler intros, no summaries of what you are about to say, no 'in today's world'.\n\n"
+        "## Structure (use these headings, in order)\n"
+        "1. Two or three short opening sentences - the shared problem the reader feels.\n"
+        "2. ## Same Movement, Two Sports\n"
+        "   Three bullets describing what both sports ask of the body.\n"
+        "3. ## The Anatomy That Pays for It\n"
+        "   Short explanation, then the core principle on its own line as [KEY]one-sentence anatomy principle[/KEY]\n"
+        "4. ## How the Injury Happens\n"
+        "   Two or three short bullets: mechanism, first warning sign, who is at risk.\n"
+        "5. ## 3-Step Movement Check\n"
+        "   Exactly three lines, each starting with '☐ '. One test per line, 12 words max.\n"
+        "6. ## Rehab Plan\n"
+        "   One short line, then a table between [TABLE_START] and [TABLE_END]:\n"
+        "   [TABLE_START]\n"
+        "   Exercise|Dose|Target muscle|Why it works\n"
+        "   (three rows, short cell text)\n"
+        "   [TABLE_END]\n"
+        "7. [SUMMARY_START] three short lines (under 90 characters each), then [SUMMARY_END]\n\n"
+        "## Rules\n"
+        "- Subheadings are markdown: a line that starts with '## '. No emoji anywhere, no numbered headings, "
+        "no '[🦴 ...]' brackets.\n"
+        "- Use [KEY]...[/KEY] exactly once, and [TABLE_START]/[TABLE_END] and [SUMMARY_START]/[SUMMARY_END] exactly once.\n"
+        "- Put the main search phrase (" + topic.get("keyword", "") + ") naturally in the first 60 words and in one subheading line.\n"
+        "- Explain one technical term with an everyday comparison, in one sentence.\n"
+        "- Be honest about red flags: tell the reader to see a professional for sharp pain, numbness, or swelling that worsens.\n"
+        "- Do not describe or request images; images are added separately.\n"
+        "- No medical diagnosis, no fake credentials, no promises of a cure.\n\n"
+        "Category: " + topic.get("sport", "Cross-Sport") + "\n"
         "Topic title: " + topic["title"] + "\n\n"
-        "Output format:\n"
-        "Title: (a sharpened, even more compelling version of the topic title)\n"
+        "Output format (exactly):\n"
+        "Title: (search-friendly version of the topic title, max 70 characters)\n"
         "---\n"
         "(article body)"
     )
 
-    full_text = generate_with_claude(prompt)
 
-    lines = full_text.strip().split("\n")
+def parse_generated_post(full_text, topic):
+    lines = (full_text or "").strip().split("\n")
     title = ""
     body_lines = []
     separator_found = False
-
     for line in lines:
-        if line.startswith("Title:"):
-            title = line.replace("Title:", "").strip()
+        if not separator_found and line.lower().startswith("title:"):
+            title = line.split(":", 1)[1].strip()
         elif line.strip() == "---":
             separator_found = True
         elif separator_found:
             body_lines.append(line)
-
     body = "\n".join(body_lines).strip()
     if not title:
         title = topic["title"]
     if not body:
-        body = full_text
+        body = (full_text or "").strip()
+    return title, body
+
+
+def enforce_length(body, topic):
+    """Ask for a tighter rewrite when the model overshoots the short format."""
+    if len(body) <= BODY_HARD_LIMIT:
+        return body
+    print("[Length] Body is " + str(len(body)) + " chars - requesting a tighter rewrite")
+    prompt = (
+        "Rewrite the article below as a tight " + str(BODY_MIN_CHARS) + "-" + str(BODY_MAX_CHARS)
+        + " character version (300-450 words).\n"
+        "Keep the same title-free body only: short paragraphs of 2-3 sentences, bullets, the 3-step '☐' checklist, "
+        "the [TABLE_START]...[TABLE_END] table with three rows, the [KEY]...[/KEY] line, and the "
+        "[SUMMARY_START]...[SUMMARY_END] three lines. No emoji, no invented people, no new sections.\n"
+        "Return only the rewritten body.\n\n"
+        "ARTICLE:\n" + body
+    )
+    try:
+        shortened = generate_text(prompt, max_tokens=2000, temperature=0.4)
+    except Exception as e:
+        print("[Length] Rewrite failed, keeping original: " + str(e)[:160])
+        return body
+    shortened = (shortened or "").strip()
+    if shortened.lower().startswith("title:"):
+        shortened = shortened.split("---", 1)[-1].strip()
+    if len(shortened) < 1200 or "[SUMMARY_START]" not in shortened:
+        print("[Length] Rewrite rejected (too short or missing markers)")
+        return body
+    print("[Length] Rewritten to " + str(len(shortened)) + " chars")
+    return shortened
+
+
+def generate_post(existing_titles=None):
+    topic = choose_topic(existing_titles)
+    print("[Generate] Topic: " + topic["title"])
+
+    prompt = build_article_prompt(topic)
+    full_text = generate_text(prompt, max_tokens=3000, temperature=0.7)
+
+    title, body = parse_generated_post(full_text, topic)
+    body = enforce_length(body, topic)
+
+    if len(title) > 110:
+        title = title[:107].rstrip() + "..."
 
     print("[Done] Title: " + title)
     print("[Done] Length: " + str(len(body)) + " chars")
     return {"title": title, "body": body, "topic": topic}
 
 
-def get_images_unsplash(keyword, count=3):
+IMAGE_POOL_SIZE = 8
+IMAGE_NEUTRAL_TERMS = {
+    "exercise", "training", "workout", "muscle", "pain", "stretch", "injury",
+    "anatomy", "athlete", "sport", "rehab", "posture", "strength",
+}
+
+
+def _image_match_text(img):
+    parts = [img.get("alt") or "", img.get("description") or ""]
+    parts.extend(img.get("tags") or [])
+    return " ".join(parts).lower()
+
+
+def score_image_relevance(img, terms):
+    """How well an image's alt/description/tags match the topic keywords."""
+    text = _image_match_text(img)
+    if not text.strip():
+        return 0
+    score = sum(1 for term in terms if term and term in text)
+    if img.get("alt"):
+        score += 1
+    return score
+
+
+def get_images_unsplash(keyword, count=IMAGE_POOL_SIZE):
     if not UNSPLASH_ACCESS_KEY:
         return []
     try:
@@ -393,47 +1045,52 @@ def get_images_unsplash(keyword, count=3):
             "https://api.unsplash.com/search/photos",
             params={
                 "query": keyword,
-                "per_page": 10,
-                "page": random.randint(1, 3),
+                "per_page": count,
                 "orientation": "landscape",
                 "client_id": UNSPLASH_ACCESS_KEY
             },
-            timeout=10
+            timeout=15
         )
         if response.status_code == 200:
             images = []
             for photo in response.json().get("results", []):
+                tags = []
+                for tag in photo.get("tags", []) or []:
+                    if isinstance(tag, dict) and tag.get("title"):
+                        tags.append(tag["title"])
                 images.append({
                     "url": photo["urls"]["regular"],
-                    "alt": photo.get("alt_description", keyword) or keyword,
+                    "alt": photo.get("alt_description") or photo.get("description") or keyword,
+                    "description": photo.get("description") or "",
+                    "tags": tags,
                     "author": photo["user"]["name"],
                     "author_url": photo["user"]["links"]["html"],
                     "source": "Unsplash"
                 })
-            random.shuffle(images)
-            return images[:count]
+            return images
     except Exception as e:
         print("[Unsplash error] " + str(e))
     return []
 
 
-def get_images_pexels(keyword, count=3):
-    pexels_key = os.environ.get("PEXELS_API_KEY", "")
-    if not pexels_key:
+def get_images_pexels(keyword, count=IMAGE_POOL_SIZE):
+    if not PEXELS_API_KEY:
         return []
     try:
         response = requests.get(
             "https://api.pexels.com/v1/search",
-            headers={"Authorization": pexels_key},
+            headers={"Authorization": PEXELS_API_KEY},
             params={"query": keyword, "per_page": count, "orientation": "landscape"},
-            timeout=10
+            timeout=15
         )
         if response.status_code == 200:
             images = []
             for photo in response.json().get("photos", []):
                 images.append({
                     "url": photo["src"]["large"],
-                    "alt": photo.get("alt", keyword) or keyword,
+                    "alt": photo.get("alt") or keyword,
+                    "description": photo.get("alt") or "",
+                    "tags": [],
                     "author": photo["photographer"],
                     "author_url": photo["photographer_url"],
                     "source": "Pexels"
@@ -444,22 +1101,21 @@ def get_images_pexels(keyword, count=3):
     return []
 
 
-def get_images_pixabay(keyword, count=3):
-    pixabay_key = os.environ.get("PIXABAY_API_KEY", "")
-    if not pixabay_key:
+def get_images_pixabay(keyword, count=IMAGE_POOL_SIZE):
+    if not PIXABAY_API_KEY:
         return []
     try:
         response = requests.get(
             "https://pixabay.com/api/",
             params={
-                "key": pixabay_key,
+                "key": PIXABAY_API_KEY,
                 "q": keyword,
                 "image_type": "photo",
                 "orientation": "horizontal",
                 "per_page": count,
                 "safesearch": "true"
             },
-            timeout=10
+            timeout=15
         )
         if response.status_code == 200:
             images = []
@@ -467,6 +1123,8 @@ def get_images_pixabay(keyword, count=3):
                 images.append({
                     "url": hit["webformatURL"],
                     "alt": keyword,
+                    "description": hit.get("tags", ""),
+                    "tags": [t.strip() for t in (hit.get("tags", "") or "").split(",") if t.strip()],
                     "author": hit["user"],
                     "author_url": "https://pixabay.com/users/" + hit["user"] + "-" + str(hit["user_id"]),
                     "source": "Pixabay"
@@ -477,22 +1135,114 @@ def get_images_pixabay(keyword, count=3):
     return []
 
 
-def get_images(keyword, count=3):
-    print("[Image search] keyword: " + keyword)
-    images = get_images_unsplash(keyword, count)
-    if images:
-        print("[Image] Unsplash " + str(len(images)) + " photos")
-        return images
-    images = get_images_pexels(keyword, count)
-    if images:
-        print("[Image] Pexels " + str(len(images)) + " photos")
-        return images
-    images = get_images_pixabay(keyword, count)
-    if images:
-        print("[Image] Pixabay " + str(len(images)) + " photos")
-        return images
-    print("[Image] All sources failed")
+def get_image_candidates(keyword, count=IMAGE_POOL_SIZE):
+    """Return one candidate pool from the first image source that answers."""
+    for name, fetcher in (
+        ("Unsplash", get_images_unsplash),
+        ("Pexels", get_images_pexels),
+        ("Pixabay", get_images_pixabay),
+    ):
+        images = fetcher(keyword, count)
+        if images:
+            print("[Image] " + name + " returned " + str(len(images)) + " for '" + keyword + "'")
+            return images
+    print("[Image] All sources failed for '" + keyword + "'")
     return []
+
+
+def pick_best_image(query, terms):
+    """Pick the candidate whose alt/description actually matches the topic."""
+    pool = get_image_candidates(query)
+    if not pool:
+        return None
+    scored = sorted(pool, key=lambda img: score_image_relevance(img, terms), reverse=True)
+    best_score = score_image_relevance(scored[0], terms)
+    top = [img for img in scored if score_image_relevance(img, terms) == best_score][:3]
+    chosen = dict(random.choice(top))
+    chosen["query"] = query
+    return chosen
+
+
+def get_images_for_topic(topic, limit=2):
+    """One image per role: intro (problem scene) and rehab (corrective exercise).
+
+    image_queries order is [problem scene, anatomy/movement, rehab exercise],
+    and each query gets its own single image. The intro query is searched first,
+    then the rehab query; the anatomy query is only a fallback when a slot is
+    empty, so we never waste an extra search or blur the two roles.
+    """
+    queries = [q for q in (topic.get("image_queries") or []) if q][:3]
+    if not queries:
+        queries = [topic.get("keyword") or topic.get("title", "")]
+    terms = set(title_tokens(" ".join([
+        topic.get("keyword", ""), topic.get("sports", ""), topic.get("focus", ""),
+        " ".join(topic.get("terms", []) or []),
+    ]))) | IMAGE_NEUTRAL_TERMS
+
+    slots = [(0, "intro")]
+    if len(queries) >= 3:
+        slots.append((2, "rehab"))
+        fallback_index = 1
+    elif len(queries) == 2:
+        slots.append((1, "rehab"))
+        fallback_index = None
+    else:
+        fallback_index = None
+
+    found = []
+    seen_urls = set()
+    for index, role in slots:
+        if index >= len(queries):
+            continue
+        image = pick_best_image(queries[index], terms)
+        if not image or image["url"] in seen_urls:
+            continue
+        seen_urls.add(image["url"])
+        image["role"] = role
+        found.append(image)
+
+    if len(found) < limit and fallback_index is not None and fallback_index < len(queries):
+        image = pick_best_image(queries[fallback_index], terms)
+        if image and image["url"] not in seen_urls:
+            seen_urls.add(image["url"])
+            image["role"] = "fallback"
+            found.append(image)
+            print("[Image] fallback used for the missing slot")
+
+    chosen = found[:limit]
+    for index, image in enumerate(chosen):
+        image["role"] = "intro" if index == 0 else "rehab"
+        print("[Image] " + image["role"] + " = " + image.get("query", "") + " (" + image.get("source", "") + ")")
+    return chosen
+
+
+def get_images(keyword, count=3):
+    """Kept for compatibility: first relevant images for one keyword."""
+    terms = set(title_tokens(keyword)) | IMAGE_NEUTRAL_TERMS
+    pool = get_image_candidates(keyword, max(count, IMAGE_POOL_SIZE))
+    pool.sort(key=lambda img: score_image_relevance(img, terms), reverse=True)
+    return pool[:count]
+
+
+def render_inline(text):
+    """Escape a text fragment, then apply the light inline formatting we allow."""
+    text = html_lib.escape((text or "").strip(), quote=False)
+    text = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", text)
+    text = re.sub(
+        r"##([^#\n]{2,60})##",
+        r'<strong style="color:#1565c0;">\1</strong>',
+        text,
+    )
+    text = re.sub(r"\[KEY\](.*?)\[/KEY\]", r"<strong>\1</strong>", text)
+    return text
+
+
+def clean_image_alt(img):
+    alt = (img.get("alt") or img.get("query") or "Sports rehab exercise").strip()
+    alt = re.sub(r"\s+", " ", alt).replace('"', "'")
+    if len(alt) > 120:
+        alt = alt[:117].rstrip() + "..."
+    return alt
 
 
 def make_table_html(table_text):
@@ -505,11 +1255,12 @@ def make_table_html(table_text):
         cols = row.split("|")
         html += "<tr>"
         for col in cols:
+            cell = render_inline(col)
             if i == 0:
-                html += '<th style="background:#1565c0;color:#fff;padding:10px 14px;text-align:center;border:1px solid #1565c0;">' + col.strip() + "</th>"
+                html += '<th style="background:#1565c0;color:#fff;padding:10px 12px;text-align:left;border:1px solid #1565c0;">' + cell + "</th>"
             else:
-                bg = "#f5f8ff" if i % 2 == 0 else "#ffffff"
-                html += '<td style="padding:9px 14px;text-align:center;border:1px solid #dde3f0;background:' + bg + ';">' + col.strip() + "</td>"
+                bg = "#fafbfe" if i % 2 == 0 else "#ffffff"
+                html += '<td style="padding:9px 12px;text-align:left;border:1px solid #dde3f0;background:' + bg + ';">' + cell + "</td>"
         html += "</tr>"
     html += "</table></div>\n"
     return html
@@ -517,128 +1268,188 @@ def make_table_html(table_text):
 
 def make_summary_html(summary_text):
     lines = [l.strip() for l in summary_text.strip().split("\n") if l.strip()]
-    html = '<div style="background:#e8f4fd;border-left:5px solid #1565c0;border-radius:8px;padding:20px 24px;margin:28px 0;">'
-    html += '<p style="font-weight:700;font-size:17px;color:#1565c0;margin-bottom:12px;">📌 Key Takeaways</p>'
+    html = '<div style="background:#eef5fd;border-left:5px solid #1565c0;border-radius:0 10px 10px 0;padding:18px 22px;margin:28px 0;">'
+    html += '<p style="font-weight:700;font-size:16px;color:#1565c0;margin:0 0 10px 0;">Key Takeaways</p>'
     for line in lines:
-        html += '<p style="margin:6px 0;font-size:15px;color:#333;">✅ ' + line + "</p>"
+        html += '<p style="margin:6px 0;font-size:15px;line-height:1.7;color:#333;">&bull; ' + render_inline(line) + "</p>"
     html += "</div>\n"
     return html
 
 
+def make_key_html(key_text):
+    return (
+        '<div style="background:#f4f7ff;border-left:5px solid #1565c0;border-radius:0 8px 8px 0;'
+        'padding:16px 20px;margin:24px 0;">'
+        '<p style="margin:0;font-size:16px;line-height:1.8;color:#1a1a2e;font-weight:600;">'
+        + render_inline(key_text) + "</p></div>\n"
+    )
+
+
 def make_image_html(img, margin_top="0"):
-    source = img.get("source", "Unsplash")
-    html = '<div style="text-align:center;margin:30px 0;margin-top:' + margin_top + ';">'
-    html += '<img src="' + img["url"] + '" alt="' + img["alt"] + '" style="max-width:100%;border-radius:10px;box-shadow:0 4px 12px rgba(0,0,0,0.12);"/>'
-    html += '<p style="font-size:12px;color:#999;margin-top:8px;">Photo by <a href="' + img["author_url"] + '" style="color:#999;">' + img["author"] + '</a> on ' + source + '</p>'
+    """Image block with a clean alt attribute and no visible credit line.
+
+    Attribution stays in an HTML comment only, so the credit is recorded without
+    a 'Photo by ...' line breaking up the article.
+    """
+    alt = clean_image_alt(img)
+    html = '<div style="margin:28px 0;margin-top:' + margin_top + ';">'
+    html += ('<img src="' + html_lib.escape(img["url"], quote=True) + '" alt="' + alt + '"'
+             ' loading="lazy" style="width:100%;height:auto;border-radius:10px;display:block;"/>')
+    credit = " ".join(x for x in [img.get("source", ""), img.get("author", ""), img.get("author_url", "")] if x)
+    if credit:
+        html += "<!-- image credit: " + credit.replace("--", "-") + " -->"
     html += "</div>\n"
     return html
 
 
 def body_to_html(body, images, topic):
-    sport_emoji = SPORT_EMOJI.get(topic["sport"], "🏆")
+    sport_emoji = SPORT_EMOJI.get(topic.get("sport", ""), "🏆")
 
     series_badge = ""
     if topic.get("series"):
         series_badge = (
             '<div style="display:inline-block;background:#1565c0;color:#fff;'
-            'font-size:13px;padding:5px 14px;border-radius:20px;margin-bottom:20px;font-weight:600;">'
-            + sport_emoji + " " + topic["series"] + " - Part " + str(topic["episode"]) + "</div>\n"
+            'font-size:13px;padding:5px 14px;border-radius:20px;margin-bottom:18px;font-weight:600;">'
+            + sport_emoji + " " + html_lib.escape(topic["series"]) + " - Part " + str(topic.get("episode", 1)) + "</div>\n"
         )
 
+    intro_image = images[0] if images else None
+    rehab_image = images[1] if len(images) > 1 else None
+    rehab_image_used = False
+
     html = series_badge
+    if intro_image:
+        html += make_image_html(intro_image)
 
-    if len(images) >= 1:
-        html += make_image_html(images[0])
-
-    table_pattern = re.compile(r'\[TABLE_START\](.*?)\[TABLE_END\]', re.DOTALL)
-    summary_pattern = re.compile(r'\[SUMMARY_START\](.*?)\[SUMMARY_END\]', re.DOTALL)
+    table_pattern = re.compile(r"\[TABLE_START\](.*?)\[TABLE_END\]", re.DOTALL)
+    summary_pattern = re.compile(r"\[SUMMARY_START\](.*?)\[SUMMARY_END\]", re.DOTALL)
+    key_pattern = re.compile(r"\[KEY\](.*?)\[/KEY\]", re.DOTALL)
 
     table_match = table_pattern.search(body)
     summary_match = summary_pattern.search(body)
+    key_match = key_pattern.search(body)
 
     table_html = make_table_html(table_match.group(1)) if table_match else ""
     summary_html = make_summary_html(summary_match.group(1)) if summary_match else ""
+    key_html = make_key_html(key_match.group(1)) if key_match else ""
 
-    clean_body = table_pattern.sub("[TABLE_PLACEHOLDER]", body)
-    clean_body = summary_pattern.sub("[SUMMARY_PLACEHOLDER]", clean_body)
+    clean_body = table_pattern.sub("\n[TABLE_PLACEHOLDER]\n", body)
+    clean_body = summary_pattern.sub("\n[SUMMARY_PLACEHOLDER]\n", clean_body)
+    clean_body = key_pattern.sub("\n[KEY_PLACEHOLDER]\n", clean_body)
 
-    headings = re.findall(r'\[([^\]]+)\]', clean_body)
-    headings = [h for h in headings if h not in ["TABLE_PLACEHOLDER", "SUMMARY_PLACEHOLDER"]]
-    if headings:
-        toc = '<div style="background:#f8f9ff;border:1px solid #dde3f0;border-radius:10px;padding:20px 24px;margin:24px 0;">'
-        toc += '<p style="font-weight:700;font-size:15px;color:#1565c0;margin-bottom:12px;">📋 Table of Contents</p>'
-        toc += '<ol style="margin:0;padding-left:20px;">'
-        for h in headings:
-            clean_h = re.sub(r'^[^\w]+', '', h).strip()
-            toc += '<li style="margin:6px 0;font-size:15px;color:#444;line-height:1.6;">' + clean_h + '</li>'
-        toc += '</ol></div>\n'
+    headings = [h.strip() for h in re.findall(r"(?m)^#{2,3}\s+(.+)$", clean_body) if h.strip()]
+    if len(headings) >= 8:
+        toc = ('<div style="background:#f8f9ff;border:1px solid #dde3f0;border-radius:10px;'
+               'padding:16px 22px;margin:22px 0;">'
+               '<p style="font-weight:700;font-size:15px;color:#1565c0;margin:0 0 10px 0;">In this article</p><ol style="margin:0;padding-left:20px;">')
+        for heading in headings:
+            toc += '<li style="margin:5px 0;font-size:15px;color:#444;">' + render_inline(heading) + "</li>"
+        toc += "</ol></div>\n"
         html += toc
 
-    keyword_pattern = re.compile(r'##(.+?)##')
-    def replace_keyword(m):
-        return (
-            '<span style="display:inline-block;font-size:28px;font-weight:900;'
-            'color:#1565c0;letter-spacing:-0.5px;margin:20px 0 8px 0;'
-            'border-bottom:3px solid #1565c0;padding-bottom:4px;">'
-            + m.group(1) + '</span>'
-        )
+    out = []
+    bullets = []
+    checks = []
+    paragraph_count = 0
 
-    paragraphs = clean_body.split("\n")
-    mid = len(paragraphs) // 2
-    image2_inserted = False
-    para_count = 0
+    def flush_lists():
+        nonlocal bullets, checks
+        if bullets:
+            out.append(
+                '<ul style="margin:0 0 18px 0;padding-left:22px;">'
+                + "".join('<li style="margin:6px 0;font-size:16px;line-height:1.7;color:#333;">'
+                          + render_inline(item) + "</li>" for item in bullets)
+                + "</ul>\n"
+            )
+            bullets = []
+        if checks:
+            out.append(
+                '<div style="background:#f7f9ff;border-radius:10px;padding:14px 18px;margin:0 0 20px 0;">'
+                + "".join('<p style="margin:8px 0;font-size:16px;line-height:1.7;color:#1a1a2e;">'
+                          '<span style="color:#1565c0;font-weight:700;margin-right:8px;">&#9744;</span>'
+                          + render_inline(item) + "</p>" for item in checks)
+                + "</div>\n"
+            )
+            checks = []
 
-    for i, para in enumerate(paragraphs):
-        if not para.strip():
+    for raw_line in clean_body.split("\n"):
+        line = raw_line.strip()
+        if not line:
             continue
-        if para.strip() == "[TABLE_PLACEHOLDER]":
-            html += table_html
+
+        if line == "[TABLE_PLACEHOLDER]":
+            flush_lists()
+            if rehab_image and not rehab_image_used:
+                out.append(make_image_html(rehab_image))
+                rehab_image_used = True
+            out.append(table_html)
             continue
-        if para.strip() == "[SUMMARY_PLACEHOLDER]":
-            html += summary_html
+
+        if line == "[SUMMARY_PLACEHOLDER]":
+            flush_lists()
+            if rehab_image and not rehab_image_used:
+                out.append(make_image_html(rehab_image))
+                rehab_image_used = True
+            out.append(summary_html)
             continue
-        if para.startswith("[") and "]" in para:
-            heading = para.strip("[]").strip()
-            html += (
-                '<h2 style="margin-top:48px;margin-bottom:16px;font-size:22px;font-weight:700;'
-                'background:linear-gradient(90deg,#1565c0,#1976d2);'
-                'color:#fff;padding:12px 20px;border-radius:8px;">'
-                + heading + "</h2>\n"
+
+        if line == "[KEY_PLACEHOLDER]":
+            flush_lists()
+            out.append(key_html)
+            continue
+
+        heading_match = re.match(r"^(#{2,3})\s+(.+)$", line)
+        if heading_match:
+            flush_lists()
+            tag = "h2" if len(heading_match.group(1)) == 2 else "h3"
+            out.append(
+                '<' + tag + ' style="margin:34px 0 12px 0;font-size:21px;font-weight:700;color:#1565c0;'
+                'border-left:5px solid #1565c0;padding:2px 0 2px 12px;line-height:1.35;">'
+                + render_inline(heading_match.group(2)) + "</" + tag + ">\n"
             )
             continue
-        if len(para.strip()) > 1 and para.strip()[0].isdigit() and para.strip()[1] in [".", ")"]:
-            html += (
-                '<div style="display:flex;align-items:flex-start;margin:10px 0;padding:12px 16px;'
-                'background:#f5f8ff;border-radius:8px;">'
-                '<span style="color:#1565c0;font-weight:700;margin-right:12px;font-size:16px;">'
-                + para.strip()[0] + '.</span>'
-                '<span style="color:#333;font-size:16px;line-height:1.8;">'
-                + para.strip()[2:].strip() + '</span></div>\n'
+
+        # legacy [emoji Heading] format from older drafts
+        if line.startswith("[") and line.endswith("]") and len(line) > 3:
+            flush_lists()
+            heading = re.sub(r"^[^\w]+", "", line.strip("[]").strip())
+            out.append(
+                '<h2 style="margin:34px 0 12px 0;font-size:21px;font-weight:700;color:#1565c0;'
+                'border-left:5px solid #1565c0;padding:2px 0 2px 12px;line-height:1.35;">'
+                + render_inline(heading) + "</h2>\n"
             )
             continue
-        para_count += 1
-        processed = keyword_pattern.sub(replace_keyword, para.strip())
-        if processed != para.strip():
-            html += '<div style="margin:28px 0 12px 0;">' + processed + '</div>\n'
-        elif para_count % 4 == 0 and len(para.strip()) > 30:
-            html += (
-                '<div style="border-left:4px solid #1565c0;padding:14px 20px;margin:20px 0;'
-                'background:#f0f4ff;border-radius:0 8px 8px 0;">'
-                '<p style="margin:0;font-size:16px;line-height:1.9;color:#1a1a2e;font-weight:500;">'
-                + para.strip() + '</p></div>\n'
-            )
+
+        check_match = re.match(r"^(?:\u2610|\[ ?\]) ?(.+)$", line)
+        if check_match:
+            if bullets:
+                flush_lists()
+            checks.append(check_match.group(1).strip())
+            continue
+
+        bullet_match = re.match(r"^[-*\u2022]\s+(.+)$", line)
+        if bullet_match:
+            if checks:
+                flush_lists()
+            bullets.append(bullet_match.group(1).strip())
+            continue
+
+        flush_lists()
+        para_count = paragraph_count + 1
+        paragraph_count = para_count
+        rendered = render_inline(line)
+        if paragraph_count == 1 and len(line) > 40:
+            out.append('<p style="margin:0 0 18px 0;font-size:17px;line-height:1.85;color:#1a1a2e;font-weight:500;">'
+                       + rendered + "</p>\n")
         else:
-            html += (
-                '<p style="margin:0 0 20px 0;line-height:2.0;font-size:16px;color:#333;text-align:justify;">'
-                + para.strip() + '</p>\n'
-            )
-        if i >= mid and not image2_inserted and len(images) >= 2:
-            html += make_image_html(images[1], margin_top="20px")
-            image2_inserted = True
+            out.append('<p style="margin:0 0 18px 0;font-size:16px;line-height:1.85;color:#333;">'
+                       + rendered + "</p>\n")
 
-    if len(images) >= 3:
-        html += make_image_html(images[2], margin_top="20px")
+    flush_lists()
+    if rehab_image and not rehab_image_used:
+        out.append(make_image_html(rehab_image))
 
+    html += "".join(out)
     html += get_series_nav_html(topic)
     return html
 
@@ -772,8 +1583,13 @@ def send_instagram(title, post_url, image_url, topic):
 def post_to_blogger(post_data, images, retry=2):
     print("\n[Blogger] Starting post...")
     topic = post_data["topic"]
-    # ✅ 수정3: 시리즈 태그 제거, 카테고리만 유지
-    labels = [topic["sport"]]
+    # Cross-sport posts carry one broad label plus the two sports involved.
+    labels = [topic.get("sport", "Cross-Sport")]
+    for sport_name in re.split(r",|\band\b|/|&|\+|×", topic.get("sports", "")):
+        clean_sport = sport_name.strip().title()
+        if clean_sport and clean_sport not in labels and len(clean_sport) < 20:
+            labels.append(clean_sport)
+    labels = labels[:5]
 
     for attempt in range(1, retry + 2):
         try:
@@ -819,14 +1635,23 @@ def post_to_blogger(post_data, images, retry=2):
 
 if __name__ == "__main__":
     print("=" * 50)
-    print("AutoBlog Sports Publisher - Claude Edition (English)")
+    print("AutoBlog Sports Publisher - Cross-Sport Rehab Edition (English)")
     print("Run time: " + datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
     print("=" * 50)
     try:
-        post = generate_post()
-        images = get_images(post["topic"].get("img_keyword", post["topic"]["keyword"]), count=3)
-        post_to_blogger(post, images)
-        print("\nAll done!")
+        # 1) look at what is already live so the same topic never ships twice
+        existing_titles = get_blogger_post_titles()
+        post = generate_post(existing_titles)
+        # 2) two images only: the problem scene, then the rehab movement
+        images = get_images_for_topic(post["topic"], limit=2)
+        if post_to_blogger(post, images):
+            # 3) remember both the published title and the seed idea
+            save_used_topic(post["title"])
+            save_used_topic(post["topic"].get("title", ""))
+            print("\nAll done!")
+        else:
+            print("\nPublishing failed - topic left unused for the next run")
+            exit(1)
     except Exception as e:
         print("\nError: " + str(e))
         import traceback
