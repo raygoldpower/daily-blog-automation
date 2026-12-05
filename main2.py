@@ -881,6 +881,13 @@ if __name__ == "__main__":
     print("실행 시각: " + datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
     print("=" * 50)
 
+    # 일회성 유지보수: 요청 파일이 저장소에 있으면 기존 글 이미지·출처 복구만 수행하고 종료
+    if os.path.exists("backfill2_request.json"):
+        from backfill2 import run_backfill
+        run_backfill("backfill2_request.json")
+        print("[종료] 소급 복구 작업 완료")
+        exit(0)
+
     if not GEMINI_API_KEY:
         print("[오류] GEMINI_API_KEY 없음")
         exit(1)
