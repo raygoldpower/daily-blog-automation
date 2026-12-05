@@ -2,7 +2,7 @@ import os
 import html as html_lib
 import requests
 import random
-from datetime import datetime
+from datetime import datetime, timedelta
 import time
 import json
 import re
@@ -338,11 +338,43 @@ def extract_body_images(body_html):
     return unique
 
 
+# 언론사가 기사에 붙인 섹션명 → 블로그 라벨
+SECTION_LABEL_MAP = {
+    "경제": "경제", "증권": "경제", "금융": "경제", "부동산": "경제", "산업": "경제", "기업": "경제",
+    "사회": "사회이슈", "사건": "사회이슈", "사고": "사회이슈", "전국": "사회이슈", "법원": "사회이슈",
+    "연예": "연예", "방송": "연예", "엔터": "연예", "문화": "연예", "공연": "연예",
+    "스포츠": "스포츠", "축구": "스포츠", "야구": "스포츠",
+    "IT": "IT과학", "과학": "IT과학", "테크": "IT과학", "기술": "IT과학", "게임": "IT과학",
+}
+
+
+def extract_section(html):
+    """기사 페이지에서 언론사가 분류한 섹션명을 읽습니다(예: '경제', '생활')."""
+    matched = re.search(
+        r'<em[^>]*class="[^"]*media_end_categorize_item[^"]*"[^>]*>\s*([^<]{1,20})\s*</em>',
+        html or "",
+    )
+    return html_lib.unescape(matched.group(1)).strip() if matched else ""
+
+
+def category_label(section):
+    """언론사 섹션명을 블로그 라벨로 바꿉니다. 사전에 없으면 섹션명을 그대로 씁니다."""
+    section = (section or "").strip()
+    if not section:
+        return ""
+    if section in SECTION_LABEL_MAP:
+        return SECTION_LABEL_MAP[section]
+    for key, label in SECTION_LABEL_MAP.items():
+        if key in section:
+            return label
+    return section[:12]
+
+
 def crawl_naver_article(article_url):
     """기사 원문 본문·이미지·캡션·언론사를 크롤링합니다."""
     headers = dict(UA_HEADERS)
     headers["Referer"] = "https://news.naver.com"
-    result = {"image_url": "", "images": [], "image_items": [], "image_source": "", "body": "", "publisher": ""}
+    result = {"image_url": "", "images": [], "image_items": [], "image_source": "", "body": "", "publisher": "", "section": ""}
     try:
         # 짧은 간격으로 몰아 칠 때 네이버가 429를 주므로 간격을 두고 한 번 재시도한다
         time.sleep(1.5)
@@ -357,6 +389,7 @@ def crawl_naver_article(article_url):
         html = response.text
 
         result["publisher"] = extract_publisher(html, article_url)
+        result["section"] = extract_section(html)
 
         body_patterns = [
             r'<article[^>]*class="[^"]*go_trans[^"]*"[^>]*>(.*?)</article>',
@@ -411,46 +444,118 @@ def crawl_naver_article(article_url):
         return result
 
 
-def get_naver_top_news():
-    print("[네이버 많이 본 뉴스] 수집 시작...")
-    today_str = datetime.now().strftime("%Y%m%d")
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Accept-Language": "ko-KR,ko;q=0.9",
-    }
-    all_results = []
+CATEGORY_QUERY = {
+    "사회이슈": "사회 이슈",
+    "경제": "경제",
+    "연예": "연예",
+    "스포츠": "스포츠",
+    "IT과학": "IT 과학",
+}
 
-    for category, section_id in NAVER_SECTION_MAP.items():
-        url = (
-            "https://news.naver.com/main/ranking/popularDay.naver"
-            "?rankingType=popular_day&sectionId=" + section_id + "&date=" + today_str
-        )
+
+RANKING_URL = (
+    "https://news.naver.com/main/ranking/popularDay.naver"
+    "?rankingType=popular_day&date="
+)
+
+# 언론사별 '많이 본 뉴스' 카드: 순위 + 기사 링크 + 제목
+RANKING_ITEM_RE = re.compile(
+    r'<em class="list_ranking_num">\s*(\d+)(?:<span[^>]*>[^<]*</span>)?\s*</em>'
+    r'.{0,600}?'
+    r'<a href="(https://n\.news\.naver\.com/[^"]+)" class="list_title[^"]*"[^>]*>\s*([^<]+?)\s*</a>',
+    re.DOTALL,
+)
+
+
+def parse_ranking_html(html, limit=40):
+    """랭킹 페이지에서 기사를 뽑아 여러 언론사에서 많이 본 순으로 정렬합니다.
+
+    네이버 랭킹 페이지는 언론사별 카드마다 1~5위를 싣습니다. 같은 기사가 여러 카드에
+    나오면 점수를 더해 전체 인기순으로 다시 세우고, 카테고리는 비워 둡니다
+    (페이지에 기사별 섹션 정보가 없으므로 라벨은 기사 페이지에서 따로 읽습니다).
+    """
+    scores = {}
+    best = {}
+    first_seen = {}
+    for rank_text, url, raw_title in RANKING_ITEM_RE.findall(html or ""):
+        title = html_lib.unescape(raw_title).strip()
+        if len(title) <= 7:
+            continue
         try:
-            response = requests.get(url, headers=headers, timeout=10)
-            if response.status_code == 200:
-                html = response.text
-                links = re.findall(
-                    r'<a[^>]+href="(https://n\.news\.naver\.com/[^"]+)"[^>]*>\s*([^<]{8,80})\s*</a>',
-                    html
-                )
-                seen_titles = set()
-                for link_url, title in links:
-                    title = title.strip()
-                    if len(title) > 7 and title not in seen_titles:
-                        seen_titles.add(title)
-                        all_results.append({
-                            "category": category,
-                            "title": title,
-                            "url": link_url
-                        })
-                        print("[" + category + "] " + title[:45])
-                        if len([r for r in all_results if r["category"] == category]) >= 5:
-                            break
-        except Exception as e:
-            print("[랭킹 오류] " + category + ": " + str(e))
+            rank = int(rank_text)
+        except ValueError:
+            rank = 5
+        key = article_key(url)
+        scores[key] = scores.get(key, 0) + max(1, 6 - rank)
+        if key not in best or rank < best[key]["rank"]:
+            best[key] = {
+                "category": "",
+                "title": title,
+                "url": canonical_article_url(url),
+                "rank": rank,
+            }
+        first_seen.setdefault(key, len(first_seen))
 
-    print("[수집 완료] 총 " + str(len(all_results)) + "개")
-    return all_results
+    ordered = sorted(best, key=lambda k: (-scores[k], best[k]["rank"], first_seen[k]))
+    return [best[key] for key in ordered[:limit]]
+
+
+def get_naver_ranking_for_date(date_str):
+    """네이버 '많이 본 뉴스'를 하루치 수집합니다.
+
+    자정 직후처럼 해당 날짜 자료가 아직 없으면 빈 리스트를 돌려줍니다.
+    """
+    print("[네이버 많이 본 뉴스] 수집 시작... (" + date_str + ")")
+    try:
+        response = requests.get(RANKING_URL + date_str, headers=UA_HEADERS, timeout=15)
+        if response.status_code != 200:
+            print("[랭킹] HTTP " + str(response.status_code))
+            return []
+        items = parse_ranking_html(response.text)
+        print("[수집 완료] 인기 기사 " + str(len(items)) + "건")
+        return items
+    except Exception as e:
+        print("[랭킹 오류] " + str(e))
+        return []
+
+
+def get_naver_top_news(date_str=None):
+    return get_naver_ranking_for_date(date_str or datetime.now().strftime("%Y%m%d"))
+
+
+def get_naver_search_fallback(limit_per_category=5):
+    """랭킹이 비었을 때 네이버 뉴스 검색 API로 카테고리별 최신 기사를 모읍니다."""
+    if not NAVER_CLIENT_ID or not NAVER_CLIENT_SECRET:
+        print("[폴백] 네이버 검색 API 키가 없어 폴백을 건너뜁니다")
+        return []
+    items = []
+    for category in NAVER_SECTION_MAP:
+        query = CATEGORY_QUERY.get(category, category)
+        results = get_naver_news_with_url(query, category)
+        for result in results[:limit_per_category]:
+            title = (result.get("title") or "").strip()
+            url = result.get("url") or result.get("original_url") or ""
+            if len(title) > 7 and url:
+                items.append({"category": category, "title": title, "url": url})
+    print("[폴백] 네이버 뉴스 검색 API 수집: " + str(len(items)) + "개")
+    return items
+
+
+def get_ranking_news():
+    """오늘 랭킹 → 어제 랭킹 → 검색 API 순으로 폴백하며 후보를 확보합니다."""
+    for days_back in (0, 1):
+        date_str = (datetime.now() - timedelta(days=days_back)).strftime("%Y%m%d")
+        if days_back:
+            print("[폴백] 오늘 랭킹이 비어 어제(" + date_str + ") 랭킹을 사용합니다")
+        items = get_naver_ranking_for_date(date_str)
+        if items:
+            return items, "ranking:" + date_str
+    items = get_naver_search_fallback()
+    if items:
+        return items, "search_api"
+    print("[경고] 랭킹·검색 API 모두에서 뉴스 후보를 얻지 못했습니다")
+    return [], "none"
+
 
 def get_naver_news_with_url(keyword, category):
     if not NAVER_CLIENT_ID or not NAVER_CLIENT_SECRET:
@@ -511,6 +616,9 @@ def select_best_topic(ranking_news, trending_keywords):
     ]
     if not filtered:
         filtered = ranking_news
+    if not filtered:
+        print("[선택] 후보 뉴스가 없습니다")
+        return None
 
     if trending_keywords:
         for item in filtered:
@@ -519,10 +627,18 @@ def select_best_topic(ranking_news, trending_keywords):
                     print("[선택] 트렌드 매칭: " + item["title"][:40])
                     return item
 
-    top = filtered[:5] if len(filtered) >= 5 else filtered
-    selected = random.choice(top)
+    # 상위 10건 안에서 고른다. 라벨은 선택된 기사의 언론사 섹션에서 따로 정해진다.
+    pool = filtered[:10] if len(filtered) >= 10 else filtered
+    selected = random.choice(pool)
     print("[선택] 랭킹 뉴스 선택: " + selected["title"][:40])
     return selected
+
+
+def build_labels(category):
+    """블로그 라벨: 뽑힌 기사의 섹션을 그대로 써서 글마다 라벨이 달라지게 합니다."""
+    category = (category or "").strip()
+    return [category] if category else ["뉴스"]
+
 
 def call_gemini(prompt, max_tokens=8000):
     if not GEMINI_API_KEY:
@@ -564,13 +680,14 @@ def call_gemini(prompt, max_tokens=8000):
 
 def generate_post():
     print("\n[1단계] 네이버 많이 본 뉴스 수집...")
-    ranking_news = get_naver_top_news()
+    ranking_news, news_source = get_ranking_news()
+    print("[수집 경로] " + news_source)
 
     print("\n[2단계] 구글 트렌드 수집...")
     trending_keywords = get_google_trends()
 
     if not ranking_news:
-        print("[경고] 랭킹 뉴스 수집 실패")
+        print("[경고] 뉴스 후보 수집 실패 (랭킹·검색 폴백 모두 0건)")
         return None
 
     # 실행 간 중복 방지: 이미 발행한 기사 URL·제목은 후보에서 먼저 제외
@@ -583,11 +700,14 @@ def generate_post():
         ranking_news = fresh_news
 
     selected = select_best_topic(ranking_news, trending_keywords)
-    category = selected["category"]
+    if selected is None:
+        print("[경고] 발행할 이슈를 고르지 못했습니다")
+        return None
+    category = selected.get("category") or ""
     hot_title = selected["title"]
     hot_url = selected.get("url", "")
 
-    print("\n[선택된 이슈] " + hot_title + " (" + category + ")")
+    print("\n[선택된 이슈] " + hot_title + " (" + (category or "섹션 미상") + ")")
 
     article_data = {
         "image_url": "",
@@ -596,6 +716,7 @@ def generate_post():
         "image_source": "",
         "body": "",
         "publisher": "",
+        "section": "",
         "url": canonical_article_url(hot_url),
     }
     related_articles = get_naver_news_with_url(hot_title[:15], category)
@@ -632,6 +753,7 @@ def generate_post():
         elif crawled["body"] and not article_data["body"]:
             article_data["body"] = crawled["body"]
             article_data["publisher"] = crawled["publisher"]
+            article_data["section"] = crawled.get("section", "")
             article_data["url"] = canonical_article_url(target["url"])
 
     if not article_data["publisher"]:
@@ -641,6 +763,10 @@ def generate_post():
         # 기사 본문 없이 제목만으로 글을 쓰면 얇은 콘텐츠가 되므로 발행하지 않는다
         print("[경고] 기사 본문을 가져오지 못해 발행을 건너뜁니다: " + hot_url)
         return None
+
+    # 라벨은 고정값이 아니라 실제 기사에 붙은 언론사 섹션을 따른다 (→ 라벨 고정 문제 해결)
+    label = category_label(article_data.get("section", "")) or category or "뉴스"
+    print("[분류] 언론사 섹션: " + (article_data.get("section") or "미상") + " → 라벨: " + label)
 
     news_context = "=== 기사 원문 내용 ===\n" + (article_data["body"] if article_data["body"] else hot_title) + "\n"
 
@@ -701,7 +827,7 @@ def generate_post():
     return {
         "title": title,
         "body": body,
-        "category": category,
+        "category": label,
         "article_images": article_data.get("images", []),
         "article_image_items": article_data.get("image_items", []),
         "article_publisher": article_data.get("publisher", ""),
@@ -841,7 +967,7 @@ def send_facebook(title, post_url, category):
 def post_to_blogger(post_data, retry=2):
     print("\n[Blogger] 블로그 포스팅 시작...")
     category = post_data["category"]
-    labels = [category]
+    labels = build_labels(category)
 
     for attempt in range(1, retry + 2):
         try:
@@ -856,6 +982,7 @@ def post_to_blogger(post_data, retry=2):
                 "labels": labels,
                 "status": "LIVE"
             }
+            print("[라벨] " + ", ".join(labels))
             print("[시도 " + str(attempt) + "] " + post_data["title"])
             response = requests.post(url, headers=headers, json=payload, timeout=30)
             if response.status_code == 200:
@@ -877,7 +1004,7 @@ def post_to_blogger(post_data, retry=2):
 
 if __name__ == "__main__":
     print("=" * 50)
-    print("블로그 자동 포스팅 엔진 (다중 이미지 + 가독성 최적화 v13)")
+    print("블로그 자동 포스팅 엔진 (다중 이미지 + 가독성 최적화 v14)")
     print("실행 시각: " + datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
     print("=" * 50)
 

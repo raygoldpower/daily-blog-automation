@@ -3,6 +3,7 @@
 실행: python3 -m unittest discover -s tests -v
 """
 
+import datetime as dt
 import os
 import sys
 import unittest
@@ -229,6 +230,213 @@ class DedupeTest(unittest.TestCase):
     def test_new_article_is_not_duplicate(self):
         self.assertFalse(main2.is_duplicate_article(
             "완전히 새로운 사건이 터졌습니다", "https://n.news.naver.com/mnews/article/081/1111111111", self.history))
+
+
+RANKING_HTML = """
+<li><em class="list_ranking_num">1<span class="blind">위</span></em>
+<div class="list_content"><a href="https://n.news.naver.com/article/001/0000000001?ntype=RANKING" class="list_title nclicks('RBP.rnknws')">첫 번째 인기 기사 제목입니다</a><span class="list_time ">5시간전</span></div></li>
+<li><em class="list_ranking_num">2<span class="blind">위</span></em>
+<div class="list_content"><a href="https://n.news.naver.com/article/001/0000000002?ntype=RANKING" class="list_title nclicks('RBP.rnknws')">두 번째 인기 기사 제목입니다</a></div></li>
+<li><em class="list_ranking_num">1<span class="blind">위</span></em>
+<div class="list_content"><a href="https://n.news.naver.com/article/001/0000000001?ntype=RANKING" class="list_title nclicks('RBP.rnknws')">첫 번째 인기 기사 제목입니다</a></div></li>
+"""
+
+ARTICLE_WITH_SECTION = NAVER_HTML.replace(
+    "</article>",
+    '</article><div class="media_end_categorize">'
+    '<a href="#" class="media_end_categorize_link"><em class="media_end_categorize_item">경제</em> 섹션으로 분류했습니다.</a></div>',
+)
+
+
+class RankingParseTest(unittest.TestCase):
+    """랭킹 페이지 파싱: 언론사 카드 중복 제거·인기순 정렬·라벨 미부여."""
+
+    def test_dedupes_same_article_across_press_cards(self):
+        items = main2.parse_ranking_html(RANKING_HTML)
+        self.assertEqual(len(items), 2)
+        self.assertTrue(items[0]["url"].endswith("/001/0000000001"))
+
+    def test_most_repeated_top_rank_comes_first(self):
+        items = main2.parse_ranking_html(RANKING_HTML)
+        self.assertIn("첫 번째", items[0]["title"])
+
+    def test_category_is_not_faked_from_page(self):
+        for item in main2.parse_ranking_html(RANKING_HTML):
+            self.assertEqual(item["category"], "")
+
+    def test_limit(self):
+        self.assertEqual(len(main2.parse_ranking_html(RANKING_HTML, limit=1)), 1)
+
+    def test_empty_html(self):
+        self.assertEqual(main2.parse_ranking_html(""), [])
+
+
+class SectionLabelTest(unittest.TestCase):
+    """라벨은 고정값이 아니라 기사에 붙은 언론사 섹션을 따른다."""
+
+    def test_extract_section(self):
+        self.assertEqual(main2.extract_section(ARTICLE_WITH_SECTION), "경제")
+
+    def test_extract_section_missing(self):
+        self.assertEqual(main2.extract_section(NAVER_HTML), "")
+
+    def test_category_label_mapping(self):
+        self.assertEqual(main2.category_label("경제"), "경제")
+        self.assertEqual(main2.category_label("증권"), "경제")
+        self.assertEqual(main2.category_label("사회"), "사회이슈")
+        self.assertEqual(main2.category_label("연예"), "연예")
+        self.assertEqual(main2.category_label("스포츠"), "스포츠")
+        self.assertEqual(main2.category_label("IT"), "IT과학")
+
+    def test_category_label_keeps_unknown_section(self):
+        self.assertEqual(main2.category_label("생활"), "생활")
+        self.assertEqual(main2.category_label("국제"), "국제")
+
+    def test_category_label_empty(self):
+        self.assertEqual(main2.category_label(""), "")
+
+    def test_crawl_reads_section(self):
+        class FakeResponse:
+            status_code = 200
+            text = ARTICLE_WITH_SECTION
+
+        original = main2.requests.get
+        main2.requests.get = lambda *a, **k: FakeResponse()
+        try:
+            result = main2.crawl_naver_article("https://n.news.naver.com/mnews/article/081/0003570334")
+        finally:
+            main2.requests.get = original
+        self.assertEqual(result["section"], "경제")
+
+
+class SelectTopicTest(unittest.TestCase):
+    def _news(self):
+        return [
+            {"category": "", "title": "경제 뉴스 제목 하나입니다", "url": "https://n.news.naver.com/article/001/0000000011"},
+            {"category": "", "title": "연예인 뉴스 제목 둘입니다", "url": "https://n.news.naver.com/article/001/0000000012"},
+        ]
+
+    def test_returns_one_of_candidates(self):
+        news = self._news()
+        selected = main2.select_best_topic(news, [])
+        self.assertIn(selected, news)
+
+    def test_trending_match_still_wins(self):
+        news = self._news()
+        selected = main2.select_best_topic(news, ["연예인"])
+        self.assertIn("연예인", selected["title"])
+
+    def test_empty_news_returns_none(self):
+        self.assertIsNone(main2.select_best_topic([], []))
+
+    def test_build_labels_uses_category(self):
+        self.assertEqual(main2.build_labels("경제"), ["경제"])
+        self.assertEqual(main2.build_labels("생활"), ["생활"])
+        self.assertEqual(main2.build_labels(""), ["뉴스"])
+
+
+class RankingFallbackTest(unittest.TestCase):
+    """랭킹 0건(자정 직후 등) 시 어제 랭킹 → 검색 API 폴백 검증."""
+
+    def test_uses_yesterday_when_today_empty(self):
+        today = main2.datetime.now().strftime("%Y%m%d")
+        yesterday = (main2.datetime.now() - main2.timedelta(days=1)).strftime("%Y%m%d")
+        calls = []
+
+        def fake_ranking(date_str):
+            calls.append(date_str)
+            if date_str == today:
+                return []
+            return [{"category": "", "title": "어제 인기 기사 제목입니다", "url": "https://n.news.naver.com/article/001/0000000021"}]
+
+        original = main2.get_naver_ranking_for_date
+        main2.get_naver_ranking_for_date = fake_ranking
+        try:
+            items, source = main2.get_ranking_news()
+        finally:
+            main2.get_naver_ranking_for_date = original
+
+        self.assertEqual(calls, [today, yesterday])
+        self.assertEqual(source, "ranking:" + yesterday)
+        self.assertEqual(len(items), 1)
+
+    def test_search_api_fallback_when_ranking_empty(self):
+        original_ranking = main2.get_naver_ranking_for_date
+        original_search = main2.get_naver_search_fallback
+        main2.get_naver_ranking_for_date = lambda date_str: []
+        main2.get_naver_search_fallback = lambda: [
+            {"category": "연예", "title": "검색 폴백 기사 제목입니다", "url": "https://n.news.naver.com/article/001/0000000022"}
+        ]
+        try:
+            items, source = main2.get_ranking_news()
+        finally:
+            main2.get_naver_ranking_for_date = original_ranking
+            main2.get_naver_search_fallback = original_search
+
+        self.assertEqual(source, "search_api")
+        self.assertEqual(items[0]["category"], "연예")
+
+    def test_reports_none_when_every_source_empty(self):
+        original_ranking = main2.get_naver_ranking_for_date
+        original_search = main2.get_naver_search_fallback
+        main2.get_naver_ranking_for_date = lambda date_str: []
+        main2.get_naver_search_fallback = lambda: []
+        try:
+            items, source = main2.get_ranking_news()
+        finally:
+            main2.get_naver_ranking_for_date = original_ranking
+            main2.get_naver_search_fallback = original_search
+
+        self.assertEqual(items, [])
+        self.assertEqual(source, "none")
+
+    def test_ranking_network_error_returns_empty(self):
+        original = main2.requests.get
+
+        def boom(*args, **kwargs):
+            raise main2.requests.exceptions.ConnectTimeout("boom")
+
+        main2.requests.get = boom
+        try:
+            self.assertEqual(main2.get_naver_ranking_for_date("20261206"), [])
+        finally:
+            main2.requests.get = original
+
+    def test_ranking_http_error_returns_empty(self):
+        class FakeResponse:
+            status_code = 500
+            text = ""
+
+        original = main2.requests.get
+        main2.requests.get = lambda *a, **k: FakeResponse()
+        try:
+            self.assertEqual(main2.get_naver_ranking_for_date("20261206"), [])
+        finally:
+            main2.requests.get = original
+
+    def test_ranking_fetch_parses_items(self):
+        class FakeResponse:
+            status_code = 200
+            text = RANKING_HTML
+
+        original = main2.requests.get
+        main2.requests.get = lambda *a, **k: FakeResponse()
+        try:
+            items = main2.get_naver_ranking_for_date("20261206")
+        finally:
+            main2.requests.get = original
+
+        self.assertEqual(len(items), 2)
+
+    def test_search_fallback_without_api_key_returns_empty(self):
+        original_id, original_secret = main2.NAVER_CLIENT_ID, main2.NAVER_CLIENT_SECRET
+        main2.NAVER_CLIENT_ID = ""
+        main2.NAVER_CLIENT_SECRET = ""
+        try:
+            self.assertEqual(main2.get_naver_search_fallback(), [])
+        finally:
+            main2.NAVER_CLIENT_ID = original_id
+            main2.NAVER_CLIENT_SECRET = original_secret
 
 
 if __name__ == "__main__":
