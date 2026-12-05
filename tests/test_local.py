@@ -227,6 +227,18 @@ class BloggerTitleTests(unittest.TestCase):
         self.assertEqual(getter.call_count, 2)
         self.assertEqual(getter.call_args_list[0].kwargs["params"]["status"], "live")
 
+    def test_page_size_and_endless_token_guard(self):
+        empty_page = mock.Mock(status_code=200)
+        empty_page.json.return_value = {"items": [], "nextPageToken": "endless"}
+        with mock.patch.object(main, "GOOGLE_CLIENT_ID", "id"), \
+                mock.patch.object(main, "GOOGLE_CLIENT_SECRET", "secret"), \
+                mock.patch.object(main, "GOOGLE_REFRESH_TOKEN", "refresh"), \
+                mock.patch.object(main, "get_access_token", return_value="token"), \
+                mock.patch.object(main.requests, "get", return_value=empty_page) as getter:
+            main.get_blogger_post_titles()
+        self.assertLessEqual(getter.call_count, 25)
+        self.assertEqual(getter.call_args.kwargs["params"]["maxResults"], 100)
+
     def test_http_error_returns_partial_result(self):
         page_one = mock.Mock(status_code=200)
         page_one.json.return_value = {"items": [{"title": "Good"}], "nextPageToken": "p2"}

@@ -636,10 +636,13 @@ def get_blogger_post_titles(max_titles=MAX_POST_TITLE_LOOKUP):
 
     titles = []
     page_token = None
+    pages = 0
     url = "https://www.googleapis.com/blogger/v3/blogs/" + BLOG_ID + "/posts"
-    while len(titles) < max_titles:
+    # Blogger returns at most 150 posts per page; 100 is safe on every API version.
+    while len(titles) < max_titles and pages < 25:
+        pages += 1
         params = {
-            "maxResults": min(150, max_titles - len(titles)),
+            "maxResults": min(100, max_titles - len(titles)),
             "status": "live",
             "fields": "items(title),nextPageToken",
         }
