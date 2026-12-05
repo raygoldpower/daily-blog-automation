@@ -195,6 +195,12 @@ class ChooseTopicTests(TempFileMixin):
             with self.assertRaises(Exception):
                 main.choose_topic(blocked)
 
+    def test_topic_id_blocks_a_seed_even_with_a_new_title(self):
+        blocked_id = main.TOPICS[0]["topic_id"]
+        with mock.patch.object(main, "generate_topic_with_llm", return_value=None):
+            topic = main.choose_topic([], {blocked_id})
+        self.assertNotEqual(topic["topic_id"], blocked_id)
+
     def test_used_topics_file_is_respected(self):
         self.write_used([t["title"] for t in main.TOPICS[:-1]])
         topic = main.choose_topic([])
@@ -249,6 +255,37 @@ class BloggerTitleTests(unittest.TestCase):
                 mock.patch.object(main, "get_access_token", return_value="token"), \
                 mock.patch.object(main.requests, "get", side_effect=[page_one, page_two]):
             self.assertEqual(main.get_blogger_post_titles(), ["Good"])
+
+
+class TopicIdTests(unittest.TestCase):
+    def test_extract_topic_id_from_hidden_marker(self):
+        html = '<div>intro</div>\n<!-- topic-id: rotation-3 -->\n<p>x</p>'
+        self.assertEqual(main.extract_topic_id(html), "rotation-3")
+        self.assertEqual(main.extract_topic_id("<p>no marker</p>"), "")
+        self.assertEqual(main.extract_topic_id(None), "")
+
+    def test_body_to_html_embeds_marker(self):
+        topic = dict(main.TOPICS[0])
+        html = main.body_to_html(SAMPLE_BODY, [], topic)
+        self.assertEqual(main.extract_topic_id(html), topic["topic_id"])
+
+    def test_topic_id_lookup_reads_content(self):
+        page = mock.Mock(status_code=200)
+        page.json.return_value = {
+            "items": [{"content": "<!-- topic-id: rotation-1 --><p>a</p>"},
+                      {"content": "<!-- topic-id: sprint-2 --><p>b</p>"}],
+            "nextPageToken": None,
+        }
+        with mock.patch.object(main, "GOOGLE_CLIENT_ID", "id"), \
+                mock.patch.object(main, "GOOGLE_CLIENT_SECRET", "secret"), \
+                mock.patch.object(main, "GOOGLE_REFRESH_TOKEN", "refresh"), \
+                mock.patch.object(main, "get_access_token", return_value="token"), \
+                mock.patch.object(main.requests, "get", return_value=page):
+            ids = main.get_blogger_topic_ids()
+        self.assertEqual(ids, {"rotation-1", "sprint-2"})
+
+    def test_topic_id_lookup_falls_back_to_empty(self):
+        self.assertEqual(main.get_blogger_topic_ids(), set())
 
 
 class ImageTests(unittest.TestCase):

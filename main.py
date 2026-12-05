@@ -674,13 +674,77 @@ def get_blogger_post_titles(max_titles=MAX_POST_TITLE_LOOKUP):
     return titles
 
 
-def choose_topic(existing_titles=None):
+TOPIC_ID_MARKER = "topic-id:"
+
+
+def extract_topic_id(post_html):
+    """Read the hidden topic id that every generated post carries."""
+    match = re.search(r"<!--\s*" + TOPIC_ID_MARKER + r"\s*([A-Za-z0-9_.-]+)\s*-->", post_html or "")
+    return match.group(1) if match else ""
+
+
+def get_blogger_topic_ids(max_posts=200):
+    """Topic ids of recently published posts (survives a lost used_topics.json)."""
+    if not (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET and GOOGLE_REFRESH_TOKEN):
+        return set()
+    try:
+        access_token = get_access_token()
+    except Exception as e:
+        print("[Dedup] Topic id lookup skipped: " + str(e))
+        return set()
+
+    ids = set()
+    page_token = None
+    fetched = 0
+    url = "https://www.googleapis.com/blogger/v3/blogs/" + BLOG_ID + "/posts"
+    while fetched < max_posts:
+        params = {
+            "maxResults": min(100, max_posts - fetched),
+            "status": "live",
+            "fetchBodies": "true",
+            "fields": "items(content),nextPageToken",
+        }
+        if page_token:
+            params["pageToken"] = page_token
+        try:
+            response = requests.get(
+                url,
+                headers={"Authorization": "Bearer " + access_token},
+                params=params,
+                timeout=30,
+            )
+        except Exception as e:
+            print("[Dedup] Topic id lookup failed: " + str(e))
+            break
+        if response.status_code != 200:
+            print("[Dedup] Topic id lookup failed: HTTP " + str(response.status_code))
+            break
+        data = response.json()
+        items = data.get("items", [])
+        fetched += len(items)
+        for item in items:
+            topic_id = extract_topic_id(item.get("content", ""))
+            if topic_id:
+                ids.add(topic_id)
+        page_token = data.get("nextPageToken")
+        if not page_token or not items:
+            break
+
+    print("[Dedup] Found " + str(len(ids)) + " published topic ids in the last " + str(fetched) + " posts")
+    return ids
+
+
+def choose_topic(existing_titles=None, existing_topic_ids=None):
     """Pick a cross-sport topic that has never been published.
 
     Order: unused seed topic -> fresh LLM-generated topic -> error (never repeat).
     """
     blocked = [t for t in (list(existing_titles or []) + load_used_topics()) if t]
-    candidates = [t for t in TOPICS if not is_duplicate_title(t["title"], blocked)]
+    used_ids = set(existing_topic_ids or [])
+    candidates = [
+        t for t in TOPICS
+        if t.get("topic_id") not in used_ids and not is_duplicate_title(t["title"], blocked)
+    ]
     random.shuffle(candidates)
     if candidates:
         print("[Dedup] " + str(len(candidates)) + " unused seed topics available")
@@ -694,8 +758,8 @@ def choose_topic(existing_titles=None):
 
 
 # kept as an alias so older callers/tests keep working
-def pick_topic(existing_titles=None):
-    return choose_topic(existing_titles)
+def pick_topic(existing_titles=None, existing_topic_ids=None):
+    return choose_topic(existing_titles, existing_topic_ids)
 
 
 def get_access_token():
@@ -999,8 +1063,8 @@ def enforce_length(body, topic):
     return shortened
 
 
-def generate_post(existing_titles=None):
-    topic = choose_topic(existing_titles)
+def generate_post(existing_titles=None, existing_topic_ids=None):
+    topic = choose_topic(existing_titles, existing_topic_ids)
     print("[Generate] Topic: " + topic["title"])
 
     prompt = build_article_prompt(topic)
@@ -1322,6 +1386,10 @@ def body_to_html(body, images, topic):
     rehab_image_used = False
 
     html = series_badge
+    topic_id = topic.get("topic_id")
+    if topic_id:
+        # hidden marker: lets the next run recognise this topic even without used_topics.json
+        html += "<!-- topic-id: " + str(topic_id) + " -->\n"
     if intro_image:
         html += make_image_html(intro_image)
 
@@ -1645,7 +1713,8 @@ if __name__ == "__main__":
     try:
         # 1) look at what is already live so the same topic never ships twice
         existing_titles = get_blogger_post_titles()
-        post = generate_post(existing_titles)
+        existing_topic_ids = get_blogger_topic_ids()
+        post = generate_post(existing_titles, existing_topic_ids)
         # 2) two images only: the problem scene, then the rehab movement
         images = get_images_for_topic(post["topic"], limit=2)
         if post_to_blogger(post, images):
