@@ -1,10 +1,12 @@
 import os
+import html as html_lib
 import requests
 import random
 from datetime import datetime
 import time
 import json
 import re
+from urllib.parse import urlparse
 
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "")
@@ -31,6 +33,31 @@ CATEGORY_EMOJI = {
 
 USED_TITLES_FILE = "used_titles2.json"
 USED_IMAGES_FILE = "used_images2.json"
+
+# 발행 이력 대조용 공개 피드 (실행 간 중복 기사/제목 방지)
+BLOG_FEED_URL = "https://insaplayer.blogspot.com/feeds/posts/default"
+HISTORY_MAX_POSTS = 450
+HISTORY_CACHE = {"loaded": False, "titles": [], "title_norms": [], "source_keys": []}
+
+# 기사당 삽입 이미지 최대 장수 (과도한 복제 방지 → 저작권 방어)
+MAX_IMAGES_PER_POST = 2
+
+# 네이버 기사 본문에서 로고·아이콘·QR 등 본문과 무관한 이미지 제외
+IMAGE_SKIP_TOKENS = ("logo", "/icon", "QRCODE", "type=nf", "type=m", "spacer", "blank.gif", "btn_")
+
+UA_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "Accept-Language": "ko-KR,ko;q=0.9",
+}
+
+EMOJI_RE = re.compile(
+    "["
+    "\U0001F000-\U0001FAFF"
+    "\U00002600-\U000027BF"
+    "\U00002B00-\U00002BFF"
+    "\U0000FE0F\U0000200D"
+    "]"
+)
 
 NAVER_SECTION_MAP = {
     "사회이슈": "102",
@@ -87,59 +114,302 @@ def save_used_image(url):
     except Exception:
         pass
 
+def strip_tags(text):
+    """HTML 조각에서 태그를 지우고 공백을 정리한 순수 텍스트를 돌려줍니다."""
+    if not text:
+        return ""
+    text = re.sub(r"<br\s*/?>", " ", text)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = html_lib.unescape(text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def clean_title(title):
+    """제목에 섞여 들어온 마크다운 기호·이모지·머리말을 정리합니다."""
+    if not title:
+        return ""
+    text = html_lib.unescape(title)
+    text = re.sub(r"(\*\*|__|##|```|`)", "", text)
+    text = EMOJI_RE.sub("", text)
+    text = re.sub(r"^\s*(?:제목|title)\s*[:：]\s*", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\s{2,}", " ", text)
+    return text.strip(" -·|~_*")
+
+
+def clean_paragraph(text):
+    """본문 한 문단에서 마크다운·이모지 잔재를 정리합니다."""
+    if not text:
+        return ""
+    text = re.sub(r"(\*\*|__|##|```|`)", "", text)
+    text = re.sub(r"^\s*[-•*]\s+", "", text)
+    return text.strip()
+
+
+def canonical_article_url(url):
+    """네이버 뉴스 URL에서 추적·랭킹 파라미터를 떼어낸 표준 주소를 돌려줍니다."""
+    url = clean_url(url or "")
+    parsed = urlparse(url)
+    if "news.naver.com" in parsed.netloc:
+        return parsed.scheme + "://" + parsed.netloc + parsed.path
+    return url
+
+
+def article_key(url):
+    """같은 기사인지 비교할 수 있도록 URL을 표준 키로 바꿉니다."""
+    url = canonical_article_url(url)
+    parsed = urlparse(url)
+    host = parsed.netloc.lower()
+    if host.startswith("www."):
+        host = host[4:]
+    if "news.naver.com" in host:
+        matched = re.search(r"/(\d{3})/(\d{8,12})", parsed.path)
+        if matched:
+            return "naver:" + matched.group(1) + ":" + matched.group(2)
+    path = parsed.path.rstrip("/")
+    return host + path
+
+
+def normalize_title(title):
+    """제목 비교용 정규화 (공백·기호·따옴표 제거)."""
+    text = clean_title(title or "")
+    return re.sub(r"[^0-9A-Za-z가-힣]", "", text).lower()
+
+
+def load_published_history(max_posts=HISTORY_MAX_POSTS, force=False):
+    """블로그 공개 피드에서 최근 발행 제목과 본문의 source-url 마커를 모읍니다."""
+    if HISTORY_CACHE["loaded"] and not force:
+        return HISTORY_CACHE
+    titles = []
+    source_keys = []
+    start_index = 1
+    errors = 0
+    while len(titles) < max_posts and errors < 2:
+        try:
+            response = requests.get(
+                BLOG_FEED_URL,
+                params={
+                    "alt": "json",
+                    "max-results": min(150, max_posts - len(titles)),
+                    "start-index": start_index,
+                },
+                headers=UA_HEADERS,
+                timeout=20,
+            )
+            if response.status_code != 200:
+                errors += 1
+                print("[중복방지] 피드 조회 실패: HTTP " + str(response.status_code))
+                break
+            entries = response.json().get("feed", {}).get("entry", []) or []
+        except Exception as e:
+            errors += 1
+            print("[중복방지] 피드 조회 오류: " + str(e))
+            break
+        if not entries:
+            break
+        for entry in entries:
+            titles.append((entry.get("title", {}) or {}).get("$t", ""))
+            content = (entry.get("content", {}) or {}).get("$t", "") or ""
+            for marker in re.finditer(r"<!--\s*source-url:\s*([^\s>]+)\s*-->", content):
+                source_keys.append(article_key(marker.group(1)))
+        start_index += len(entries)
+
+    HISTORY_CACHE["titles"] = titles
+    HISTORY_CACHE["title_norms"] = [normalize_title(t) for t in titles if t]
+    HISTORY_CACHE["source_keys"] = [k for k in source_keys if k]
+    HISTORY_CACHE["loaded"] = True
+    print("[중복방지] 발행 이력 " + str(len(titles)) + "건 / 기사 출처 마커 " + str(len(source_keys)) + "건 로드")
+    return HISTORY_CACHE
+
+
+def is_duplicate_article(title, url, history=None):
+    """이미 발행된 기사(URL)이거나 제목이 사실상 같은지 확인합니다."""
+    history = history or load_published_history()
+    key = article_key(url)
+    if key and key in history["source_keys"]:
+        print("[중복] 이미 발행한 기사 URL: " + key)
+        return True
+
+    norm = normalize_title(title)
+    if not norm:
+        return False
+    if norm in history["title_norms"]:
+        print("[중복] 이미 발행한 제목: " + title)
+        return True
+    if len(norm) >= 12:
+        head = norm[:15]
+        for published in history["title_norms"]:
+            if len(published) >= 12 and (head in published or published[:15] in norm):
+                print("[중복] 비슷한 제목 존재: " + title)
+                return True
+
+    for used in load_used_titles():
+        used_norm = normalize_title(used)
+        if used_norm and len(used_norm) >= 10 and (used_norm[:12] in norm or norm[:12] in used_norm):
+            return True
+    return False
+
+
+def extract_publisher(html, article_url=""):
+    """기사 HTML에서 언론사명을 뽑습니다 (네이버 로고 alt → author → creator → site_name → 도메인)."""
+    patterns = [
+        r'<span[^>]*class="[^"]*media_end_head_top_press[^"]*"[^>]*>([^<]{2,40})</span>',
+        r'<img[^>]*class="[^"]*media_end_head_top_img[^"]*"[^>]*alt="([^"]{2,40})"',
+        r'<img[^>]+alt="([^"]{2,40})"[^>]*class="[^"]*media_end_head_top_img',
+        r'<meta[^>]+property=["\']og:article:author["\'][^>]+content=["\']([^"\']+)["\']',
+        r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:article:author["\']',
+        r'<meta[^>]+name=["\']twitter:creator["\'][^>]+content=["\']([^"\']+)["\']',
+        r'<meta[^>]+property=["\']og:site_name["\'][^>]+content=["\']([^"\']+)["\']',
+    ]
+    for pattern in patterns:
+        matched = re.search(pattern, html)
+        if not matched:
+            continue
+        name = strip_tags(matched.group(1))
+        name = re.sub(r"\s*\|\s*네이버\s*$", "", name)
+        name = re.sub(r"\s*[-|:]\s*네이버\s*$", "", name)
+        name = re.sub(r"네이버\s*뉴스", "", name)
+        name = name.replace("네이버", "").strip(" -|·")
+        if name and len(name) <= 30:
+            return name
+
+    host = urlparse(article_url or "").netloc.lower()
+    if host.startswith("www."):
+        host = host[4:]
+    if host and "naver.com" not in host:
+        return host
+    return ""
+
+
+def extract_body_images(body_html):
+    """본문 HTML에서 이미지·캡션·사진 크레딧을 순서대로 뽑습니다."""
+    items = []
+    img_positions = [m.start() for m in re.finditer(r"<img\b", body_html)]
+    for index, matched in enumerate(re.finditer(r"<img\b[^>]*>", body_html)):
+        tag = matched.group(0)
+        url = ""
+        for attr in ("data-src", "src"):
+            attr_matched = re.search(attr + r'=["\']([^"\']+)["\']', tag)
+            if attr_matched:
+                candidate = html_lib.unescape(attr_matched.group(1)).strip()
+                if candidate.startswith("http"):
+                    url = candidate
+                    break
+        if not url:
+            continue
+        if any(token in url for token in IMAGE_SKIP_TOKENS):
+            continue
+
+        alt_matched = re.search(r'alt=["\']([^"\']*)["\']', tag)
+        alt_text = strip_tags(alt_matched.group(1)) if alt_matched else ""
+
+        next_start = img_positions[index + 1] if index + 1 < len(img_positions) else len(body_html)
+        window = body_html[matched.end(): min(next_start, matched.end() + 1500)]
+        caption = ""
+        caption_matched = re.search(
+            r'<(?:em|span|div|p)[^>]*class="[^"]*(?:img_desc|img_caption|photo_caption|end_photo_org)[^"]*"[^>]*>(.*?)</(?:em|span|div|p)>',
+            window,
+            re.DOTALL,
+        )
+        if caption_matched:
+            caption = strip_tags(caption_matched.group(1))
+        if not caption:
+            figcaption_matched = re.search(r"<figcaption[^>]*>(.*?)</figcaption>", window, re.DOTALL)
+            if figcaption_matched:
+                caption = strip_tags(figcaption_matched.group(1))
+        if not caption:
+            caption = alt_text
+
+        credit = ""
+        credit_matched = re.search(r"[\[\(（]\s*([^\[\]\(\)（）]{2,20})\s*[\]\)）]\s*$", caption)
+        if credit_matched:
+            credit = credit_matched.group(1).strip()
+
+        items.append({"url": url, "caption": caption, "credit": credit})
+
+    # 같은 사진(파라미터만 다른 경우 포함) 중복 제거
+    unique = []
+    seen = set()
+    for item in items:
+        base = item["url"].split("?")[0]
+        if base in seen:
+            continue
+        seen.add(base)
+        unique.append(item)
+    return unique
+
+
 def crawl_naver_article(article_url):
-    """기사 원문 본문 및 다중 이미지(최대 3개) 크롤링"""
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Referer": "https://news.naver.com",
-        "Accept-Language": "ko-KR,ko;q=0.9",
-    }
-    result = {"image_url": "", "images": [], "image_source": "", "body": "", "publisher": ""}
+    """기사 원문 본문·이미지·캡션·언론사를 크롤링합니다."""
+    headers = dict(UA_HEADERS)
+    headers["Referer"] = "https://news.naver.com"
+    result = {"image_url": "", "images": [], "image_items": [], "image_source": "", "body": "", "publisher": ""}
     try:
-        response = requests.get(article_url, headers=headers, timeout=10)
+        # 짧은 간격으로 몰아 칠 때 네이버가 429를 주므로 간격을 두고 한 번 재시도한다
+        time.sleep(1.5)
+        response = requests.get(article_url, headers=headers, timeout=15)
+        if response.status_code == 429:
+            print("[크롤링] 429 요청 제한 → 8초 후 재시도")
+            time.sleep(8)
+            response = requests.get(article_url, headers=headers, timeout=15)
         if response.status_code != 200:
+            print("[크롤링] HTTP " + str(response.status_code) + " → " + article_url)
             return result
         html = response.text
 
-        publisher = re.search(r'<meta[^>]+property=["\']og:site_name["\'][^>]+content=["\']([^"\']+)["\']', html)
-        if publisher:
-            result["publisher"] = publisher.group(1).strip()
+        result["publisher"] = extract_publisher(html, article_url)
 
         body_patterns = [
             r'<article[^>]*class="[^"]*go_trans[^"]*"[^>]*>(.*?)</article>',
+            r'<article[^>]*id="dic_area"[^>]*>(.*?)</article>',
             r'<div[^>]*id="dic_area"[^>]*>(.*?)</div>',
             r'<div[^>]*class="[^"]*article_body[^"]*"[^>]*>(.*?)</div>',
         ]
         for pattern in body_patterns:
             body_match = re.search(pattern, html, re.DOTALL)
-            if body_match:
-                body_html = body_match.group(1)
-                
-                # 본문 내 이미지 태그 추출 (최대 3개)
-                img_urls = re.findall(r'<img[^>]+src=["\']([^"\']+)["\']', body_html)
-                clean_imgs = []
-                for img in img_urls:
-                    if img.startswith("http") and "static" not in img and "icon" not in img:
-                        if img not in clean_imgs:
-                            clean_imgs.append(img)
-                result["images"] = clean_imgs[:3]
+            if not body_match:
+                continue
+            body_html = body_match.group(1)
 
-                # 본문 순수 텍스트 정제
-                body_text = re.sub(r'<[^>]+>', ' ', body_html)
-                body_text = re.sub(r'\s+', ' ', body_text).strip()
-                result["body"] = body_text[:2000]
-                break
+            # 본문 이미지: 지연 로딩(data-src)까지 읽고 로고·아이콘만 제외
+            image_items = extract_body_images(body_html)
+            if image_items:
+                result["image_items"] = image_items
+                result["images"] = [item["url"] for item in image_items]
+
+            # 본문 순수 텍스트 정제 (캡션 문구는 본문에서 제외)
+            text_html = re.sub(
+                r'<(?:span|em|div|p)[^>]*class="[^"]*(?:img_desc|img_caption|photo_caption|end_photo_org)[^"]*"[^>]*>.*?</(?:span|em|div|p)>',
+                " ",
+                body_html,
+                flags=re.DOTALL,
+            )
+            text_html = re.sub(r"<figcaption[^>]*>.*?</figcaption>", " ", text_html, flags=re.DOTALL)
+            body_text = strip_tags(text_html)
+            result["body"] = body_text[:2000]
+            break
+
+        # 본문에 이미지가 없으면 og:image 대표 이미지 1장으로 보완
+        if not result["images"]:
+            og_image = re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']', html)
+            if not og_image:
+                og_image = re.search(r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image["\']', html)
+            if og_image:
+                og_url = html_lib.unescape(og_image.group(1).strip())
+                if og_url.startswith("http"):
+                    result["images"] = [og_url]
+                    result["image_items"] = [{"url": og_url, "caption": "", "credit": ""}]
 
         if result["images"]:
             result["image_url"] = result["images"][0]
 
-        print("[크롤링] 수집된 이미지 수: " + str(len(result["images"])) + "개")
+        print("[크롤링] 수집된 이미지 수: " + str(len(result["images"])) + "개 / 언론사: " + (result["publisher"] or "미상"))
         print("[크롤링] 본문: " + str(len(result["body"])) + "자")
         return result
 
     except Exception as e:
         print("[크롤링 오류] " + str(e))
         return result
+
 
 def get_naver_top_news():
     print("[네이버 많이 본 뉴스] 수집 시작...")
@@ -303,6 +573,15 @@ def generate_post():
         print("[경고] 랭킹 뉴스 수집 실패")
         return None
 
+    # 실행 간 중복 방지: 이미 발행한 기사 URL·제목은 후보에서 먼저 제외
+    history = load_published_history()
+    fresh_news = [
+        item for item in ranking_news
+        if not is_duplicate_article(item["title"], item.get("url", ""), history)
+    ]
+    if fresh_news:
+        ranking_news = fresh_news
+
     selected = select_best_topic(ranking_news, trending_keywords)
     category = selected["category"]
     hot_title = selected["title"]
@@ -310,7 +589,15 @@ def generate_post():
 
     print("\n[선택된 이슈] " + hot_title + " (" + category + ")")
 
-    article_data = {"image_url": "", "images": [], "image_source": "", "body": "", "publisher": ""}
+    article_data = {
+        "image_url": "",
+        "images": [],
+        "image_items": [],
+        "image_source": "",
+        "body": "",
+        "publisher": "",
+        "url": canonical_article_url(hot_url),
+    }
     related_articles = get_naver_news_with_url(hot_title[:15], category)
 
     crawl_targets = []
@@ -323,29 +610,48 @@ def generate_post():
     used_images = load_used_images()
     for target in crawl_targets:
         crawled = crawl_naver_article(target["url"])
-        if crawled["images"]:
-            # 미사용 이미지 필터링
-            new_imgs = [img for img in crawled["images"] if img not in used_images]
-            if new_imgs:
-                article_data = crawled
-                article_data["images"] = new_imgs
-                for img in new_imgs:
-                    save_used_image(img)
-                break
+        items = crawled.get("image_items") or [
+            {"url": url, "caption": "", "credit": ""} for url in crawled.get("images", [])
+        ]
+        fresh_items = [
+            item for item in items
+            if item["url"] not in used_images and item["url"].split("?")[0] not in used_images
+        ]
+        # 대표 이미지 위주로 1~2장만 사용 (과도한 복제 방지)
+        fresh_items = fresh_items[:MAX_IMAGES_PER_POST]
+        if fresh_items:
+            article_data = crawled
+            article_data["url"] = canonical_article_url(target["url"])
+            article_data["image_items"] = fresh_items
+            article_data["images"] = [item["url"] for item in fresh_items]
+            article_data["image_url"] = article_data["images"][0]
+            for item in fresh_items:
+                save_used_image(item["url"])
+                save_used_image(item["url"].split("?")[0])
+            break
         elif crawled["body"] and not article_data["body"]:
             article_data["body"] = crawled["body"]
             article_data["publisher"] = crawled["publisher"]
+            article_data["url"] = canonical_article_url(target["url"])
+
+    if not article_data["publisher"]:
+        article_data["publisher"] = extract_publisher("", article_data.get("url", ""))
+
+    if not article_data["body"]:
+        # 기사 본문 없이 제목만으로 글을 쓰면 얇은 콘텐츠가 되므로 발행하지 않는다
+        print("[경고] 기사 본문을 가져오지 못해 발행을 건너뜁니다: " + hot_url)
+        return None
 
     news_context = "=== 기사 원문 내용 ===\n" + (article_data["body"] if article_data["body"] else hot_title) + "\n"
 
-    # 사람이 작성한 듯한 스토리텔링 및 다중 이미지 배치 전용 프롬프트
+    # 사람이 작성한 듯한 스토리텔링 및 이미지 배치 전용 프롬프트
     prompt = (
         "당신은 친근하고 글을 매끄럽게 잘 쓰는 인기 블로거입니다.\n"
         "제공된 뉴스 기사의 사실(팩트)을 바탕으로, 사람이 읽기에 매우 매끄럽고 자연스러운 스토리 형태의 블로그 글을 작성하세요.\n\n"
         "기사 원문 내용:\n" + news_context + "\n\n"
         "작성 필수 규칙 (엄격히 적용):\n"
         "1. 문장 간의 연결이 물 흐르듯 자연스러워야 합니다. 앞 문장이 뒷 문장을 이끄는 이야기(서사) 구조로 쓰세요.\n"
-        "2. 글 중간에 자연스럽게 내용이 전환되는 지점에 [IMAGE_2], [IMAGE_3] 태그를 각각 한 줄로 넣어주세요.\n"
+        "2. 글 중간에 자연스럽게 내용이 전환되는 지점에 [IMAGE_2] 태그를 한 줄로 넣어주세요. (이미지가 1장뿐이면 생략)\n"
         "3. 억지스러운 철학적 교훈, 상투적인 AI 서두('알아보겠습니다', '살펴보겠습니다')를 완전히 배제하세요.\n"
         "4. 이모티콘, 특수기호(###, ***, [ ]), 날짜 텍스트는 절대 사용하지 마세요.\n"
         "5. 사람이 읽기 편하도록 2~3문장 단위로 단락(줄바꿈)을 나누어 주세요.\n"
@@ -380,7 +686,11 @@ def generate_post():
     if not body:
         body = full_text
 
-    if is_duplicate(title):
+    title = clean_title(title)
+    body = "\n".join(clean_paragraph(line) if line.strip() else "" for line in body.split("\n")).strip()
+    title = title[:100]
+
+    if is_duplicate(title) or is_duplicate_article(title, article_data.get("url", hot_url), load_published_history()):
         print("[중복] 발행 건너뜀: " + title)
         return None
 
@@ -393,60 +703,90 @@ def generate_post():
         "body": body,
         "category": category,
         "article_images": article_data.get("images", []),
+        "article_image_items": article_data.get("image_items", []),
         "article_publisher": article_data.get("publisher", ""),
-        "article_url": clean_url(hot_url),
+        "article_url": article_data.get("url", "") or canonical_article_url(hot_url),
     }
 
-def make_article_image_html(image_url, publisher, article_url, issue_title):
-    if not image_url:
+
+def make_article_image_html(image_item, publisher, article_url, issue_title):
+    """이미지 1장을 사진 출처(언론사 + 원문 링크)가 붙은 figure로 감쌉니다."""
+    if not image_item:
         return ""
-    source_text = publisher if publisher else "언론사"
-    html = '<div style="text-align:center;margin:24px 0;">'
-    html += '<img src="' + image_url + '" alt="' + issue_title[:30] + '" style="max-width:100%;border-radius:8px;"/>'
-    html += '<p style="font-size:12px;color:#888;margin-top:8px;">'
-    html += '© ' + source_text + ' | 보도 인용'
-    html += '</p></div>\n'
+    image_url = image_item.get("url", "") if isinstance(image_item, dict) else str(image_item)
+    caption = image_item.get("caption", "") if isinstance(image_item, dict) else ""
+    credit = (image_item.get("credit", "") if isinstance(image_item, dict) else "") or publisher or "원문 기사"
+
+    alt_text = html_lib.escape((caption or issue_title)[:80], quote=True)
+    html = '<figure style="margin:28px 0;text-align:center;">'
+    html += '<img src="' + html_lib.escape(image_url, quote=True) + '" alt="' + alt_text + '" loading="lazy" style="max-width:100%;height:auto;border-radius:8px;"/>'
+    html += '<figcaption style="font-size:12px;color:#888;line-height:1.7;margin-top:8px;">'
+    html += '사진 출처: ' + html_lib.escape(credit)
+    if article_url:
+        html += ' (<a href="' + html_lib.escape(article_url, quote=True) + '" target="_blank" rel="noopener nofollow" style="color:#888;">원문 기사 보기</a>)'
+    if caption:
+        html += '<br/>' + html_lib.escape(caption)
+    html += '</figcaption></figure>\n'
     return html
 
+
+def make_last_paragraph_html(publisher, article_url):
+    """글 하단의 출처·저작권 안내 블록."""
+    html = '<div style="font-size:12px;color:#888;line-height:1.8;margin-top:40px;border-top:1px solid #eee;padding-top:14px;">'
+    if article_url:
+        link_text = (publisher + " 원문 기사") if publisher else "원문 기사"
+        html += '<p style="margin:0 0 8px;">참고 기사 출처: <a href="' + html_lib.escape(article_url, quote=True) + '" target="_blank" rel="noopener nofollow" style="color:#888;">' + html_lib.escape(link_text) + '</a></p>'
+    html += '<p style="margin:0 0 8px;">이 글은 위 기사가 전하는 내용을 보도·인용해 정보를 전달할 목적으로 작성되었습니다. 인용된 사진과 기사의 저작권은 해당 언론사와 원작자에게 있습니다.</p>'
+    html += '<p style="margin:0;">사진 사용에 문제가 있다고 판단되시면 댓글로 알려 주시면 확인 후 즉시 삭제하거나 교체하겠습니다.</p>'
+    html += '</div>'
+    return html
+
+
 def body_to_html(body, post_data):
-    article_images = post_data.get("article_images", [])
-    article_publisher = post_data.get("article_publisher", "언론사")
+    image_items = post_data.get("article_image_items") or [
+        {"url": url, "caption": "", "credit": ""} for url in post_data.get("article_images", [])
+    ]
+    article_publisher = post_data.get("article_publisher", "")
     article_url = post_data.get("article_url", "")
     issue_title = post_data["title"]
 
     html = ""
 
-    # 1번째 대표 이미지 (상단 배치)
-    if article_images:
-        html += make_article_image_html(article_images[0], article_publisher, article_url, issue_title)
+    # 실행 간 중복 방지용 원문 기사 마커 (화면에는 보이지 않음)
+    if article_url:
+        html += "<!-- source-url: " + article_url.replace("--", "-") + " -->\n"
 
-    # 본문 단락 변환 및 2, 3번째 이미지 태그 치환
+    # 1번째 대표 이미지 (상단 배치)
+    if image_items:
+        html += make_article_image_html(image_items[0], article_publisher, article_url, issue_title)
+
+    # 본문 단락 변환 + [IMAGE_2]/[IMAGE_3] 위치에 이미지 삽입 (문단 텍스트는 보존)
     paragraphs = body.split("\n")
     for para in paragraphs:
         p = para.strip()
         if not p:
             continue
-        
-        # [IMAGE_2] 태그 위치 처리 (2번째 이미지가 있을 때만 출력)
-        if "[IMAGE_2]" in p:
-            if len(article_images) > 1:
-                html += make_article_image_html(article_images[1], article_publisher, article_url, issue_title)
-            continue
-            
-        # [IMAGE_3] 태그 위치 처리 (3번째 이미지가 있을 때만 출력)
-        if "[IMAGE_3]" in p:
-            if len(article_images) > 2:
-                html += make_article_image_html(article_images[2], article_publisher, article_url, issue_title)
-            continue
 
-        # 일반 문단
-        html += f'<p style="line-height:1.85;font-size:16px;color:#222;margin:18px 0;word-break:keep-all;">{p}</p>\n'
+        chunks = re.split(r"(\[IMAGE_[23]\])", p)
+        for chunk in chunks:
+            token = chunk.strip()
+            if not token:
+                continue
+            if token == "[IMAGE_2]":
+                if len(image_items) > 1:
+                    html += make_article_image_html(image_items[1], article_publisher, article_url, issue_title)
+                continue
+            if token == "[IMAGE_3]":
+                if len(image_items) > 2:
+                    html += make_article_image_html(image_items[2], article_publisher, article_url, issue_title)
+                continue
+            html += f'<p style="line-height:1.85;font-size:16px;color:#222;margin:18px 0;word-break:keep-all;">{html_lib.escape(token)}</p>\n'
 
-    # 하단 참고 기사 출처 링크
-    if article_url:
-        html += f'<p style="font-size:13px;color:#888;margin-top:40px;border-top:1px solid #eee;padding-top:12px;">참고 기사 출처: <a href="{article_url}" target="_blank" rel="noopener" style="color:#888;">{article_url}</a></p>'
+    # 하단 참고 기사 출처·저작권 안내
+    html += make_last_paragraph_html(article_publisher, article_url)
 
     return html
+
 
 def get_access_token():
     response = requests.post(
