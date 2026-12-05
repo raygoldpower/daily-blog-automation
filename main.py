@@ -544,7 +544,8 @@ def get_series_nav_html(topic):
 
 
 DEDUPE_THRESHOLD = 0.6
-MAX_POST_TITLE_LOOKUP = 300
+# The blog already has 500+ posts, so read every live title (150 per page).
+MAX_POST_TITLE_LOOKUP = 2000
 MAX_USED_TOPICS = 600
 
 STOPWORDS = {
