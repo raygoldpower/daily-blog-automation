@@ -825,7 +825,12 @@ def main(argv=None):
     if args.script:
         script = load_script(args.script)
     else:
-        script = generate_script(post)
+        try:
+            script = generate_script(post)
+        except RuntimeError as exc:
+            print("[Script] " + str(exc))
+            print("[Script] 이번 회차는 건너뜁니다: " + post["url"])
+            return 2
 
     script.setdefault("post_title", post["title"])
     script.setdefault("post_url", post["url"])
