@@ -651,7 +651,7 @@ def mix_bgm(voice_path, bgm_path, out_path, volume=DEFAULT_BGM_VOLUME,
         "afade=t=out:st=%.3f:d=%.3f[bg];"
         "[0:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[voice];"
         "[voice][bg]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
-        "loudnorm=I=-14:TP=-1.5:LRA=11[a]"
+        "loudnorm=I=-14:TP=-2.0:LRA=11[a]"
         % (volume, total, fade_start, fade_out)
     )
     subprocess.run(
