@@ -482,5 +482,52 @@ class SceneImageTests(unittest.TestCase):
         self.assertNotIn("image_queries", prompt)
 
 
+class TextModelTests(unittest.TestCase):
+    """대본 생성: 503/429 순간 장애는 기다렸다 다시, 404(모델 없음)는 다음 모델로."""
+
+    OK_BODY = {"candidates": [{"content": {"parts": [
+        {"text": '{"title": "T", "sentences": ["한 문장입니다"]}'}]}}]}
+
+    def _ok(self):
+        response = mock.MagicMock(status_code=200)
+        response.json.return_value = self.OK_BODY
+        return response
+
+    def test_gemini_waits_and_retries_after_503(self):
+        busy = mock.MagicMock(status_code=503, text="Service Unavailable")
+        responses = [busy, self._ok()]
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}), \
+                mock.patch.object(make_short.requests, "post",
+                                  side_effect=lambda *a, **k: responses.pop(0)), \
+                mock.patch.object(make_short.time, "sleep") as sleep:
+            text = make_short._call_gemini("prompt")
+        self.assertIn("sentences", text)
+        self.assertTrue(sleep.called)
+
+    def test_gemini_moves_to_the_next_model_on_404(self):
+        calls = []
+
+        def fake_post(url, **kwargs):
+            calls.append(url)
+            resp = mock.MagicMock(status_code=404, text="model not found")
+            if "gemini-2.5-flash-lite" in url:
+                return self._ok()
+            resp.raise_for_status.side_effect = make_short.requests.HTTPError(
+                response=resp)
+            return resp
+
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}), \
+                mock.patch.object(make_short.requests, "post", side_effect=fake_post):
+            text = make_short._call_gemini("prompt")
+        self.assertIn("sentences", text)
+        self.assertEqual(len(calls), 3)
+        self.assertIn("gemini-2.5-flash-lite", calls[-1])
+
+    def test_gemini_returns_empty_without_key(self):
+        env = {k: v for k, v in os.environ.items() if k != "GEMINI_API_KEY"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(make_short._call_gemini("prompt"), "")
+
+
 if __name__ == "__main__":
     unittest.main()

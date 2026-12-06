@@ -47,6 +47,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 
 import requests
@@ -75,6 +76,13 @@ IMAGEN_MODELS = tuple(m for m in (
 SCENE_IMAGE_SUFFIX = ("Vertical 9:16 photo, 1080x1920, realistic, natural light, "
                       "documentary style, no text, no letters, no logo, no watermark.")
 FALLBACK_SCENE_QUERIES = ("fitness exercise gym", "stretching mobility training")
+TRANSIENT_STATUS = (429, 500, 502, 503, 504)
+GEMINI_TEXT_MODELS = tuple(m for m in (
+    os.environ.get("GEMINI_MODEL") or "gemini-2.5-flash",
+    "gemini-flash-latest",
+    "gemini-2.5-flash-lite",
+    "gemini-2.0-flash",
+) if m)
 _image_state = {"model": None, "failed": False}
 DEFAULT_BGM_VOLUME = float(os.environ.get("SHORTS_BGM_VOLUME", "0.11"))
 BGM_FADE_OUT = 1.5       # seconds of fade at the end of the bed
@@ -244,8 +252,10 @@ def _short_error(exc, limit=160):
 
 
 def _image_request_error(response, model):
-    return RuntimeError("%s HTTP %s: %s" % (model, response.status_code,
+    error = RuntimeError("%s HTTP %s: %s" % (model, response.status_code,
                                             _short_error(response.text, 200)))
+    error.status = response.status_code
+    return error
 
 
 def _gemini_image_bytes(prompt, model, timeout=120):
@@ -314,14 +324,21 @@ def generate_scene_image(prompt, out_path, timeout=120):
         candidates = [("gemini", model) for model in GEMINI_IMAGE_MODELS]
         candidates += [("imagen", model) for model in IMAGEN_MODELS]
     for kind, model in candidates:
-        try:
-            data = (_gemini_image_bytes(text, model, timeout) if kind == "gemini"
-                    else _imagen_bytes(text, model, timeout))
-        except Exception as exc:
-            print("[Image] " + model + " 사용 불가: " + _short_error(exc))
-            continue
+        data = None
+        for attempt in range(2):
+            try:
+                data = (_gemini_image_bytes(text, model, timeout) if kind == "gemini"
+                        else _imagen_bytes(text, model, timeout))
+            except Exception as exc:
+                print("[Image] " + model + " 사용 불가: " + _short_error(exc))
+                data = None
+                if getattr(exc, "status", None) in TRANSIENT_STATUS and attempt == 0:
+                    time.sleep(12)   # 429/5xx는 잠갔다가 한 번 더
+                    continue
+            break
         if not data or len(data) < 1000:
-            print("[Image] " + model + " 빈 응답")
+            if data is not None:
+                print("[Image] " + model + " 빈 응답")
             continue
         os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
         with open(out_path, "wb") as handle:
@@ -432,21 +449,45 @@ SCRIPT_PROMPT = """너는 '유엠스포츠'의 스포츠·자세 코치다.
 """
 
 
-def _call_gemini(prompt, model=None):
+def _call_gemini(prompt, model=None, timeout=90):
+    """Gemini 텍스트 대본. 503/429 같은 순간 장에는 기다렸다 다시, 모델도 여러 개 시도한다."""
     key = os.environ.get("GEMINI_API_KEY")
     if not key:
         return ""
-    model = model or os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
-    response = requests.post(
-        "https://generativelanguage.googleapis.com/v1beta/models/"
-        + model + ":generateContent",
-        params={"key": key},
-        json={"contents": [{"parts": [{"text": prompt}]}]},
-        timeout=90,
-    )
-    response.raise_for_status()
-    data = response.json()
-    return data["candidates"][0]["content"]["parts"][0]["text"]
+    models = [model] if model else list(GEMINI_TEXT_MODELS)
+    last = None
+    for name in models:
+        url = ("https://generativelanguage.googleapis.com/v1beta/models/"
+               + name + ":generateContent")
+        for attempt in range(3):
+            try:
+                response = requests.post(
+                    url, params={"key": key},
+                    json={"contents": [{"parts": [{"text": prompt}]}]},
+                    timeout=timeout,
+                )
+                if response.status_code in TRANSIENT_STATUS and attempt < 2:
+                    print("[Script] %s HTTP %s - %d초 뒤 다시 시도"
+                          % (name, response.status_code, 10 * (attempt + 1)))
+                    time.sleep(10 * (attempt + 1))
+                    continue
+                response.raise_for_status()
+                parts = response.json()["candidates"][0]["content"].get("parts", [])
+                text = "".join(part.get("text", "") for part in parts).strip()
+                if text:
+                    return text
+            except Exception as exc:
+                last = exc
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+                if status in TRANSIENT_STATUS and attempt < 2:
+                    print("[Script] %s HTTP %s - %d초 뒤 다시 시도"
+                          % (name, status, 10 * (attempt + 1)))
+                    time.sleep(10 * (attempt + 1))
+                    continue
+                break
+        else:
+            continue
+    raise last or RuntimeError("gemini text 모델이 응답하지 않았습니다")
 
 
 def _call_anthropic(prompt):
