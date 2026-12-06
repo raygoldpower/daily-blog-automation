@@ -194,6 +194,22 @@ class PostTests(unittest.TestCase):
             make_short._source_of("https://upload.wikimedia.org/a"), "Wikimedia Commons")
 
 
+    def test_description_drops_urls_the_model_invented(self):
+        script = {
+            "sentences": ["첫 문장"],
+            "description": ("본문 설명입니다. 유엠스포츠 블로그에서 확인하세요. "
+                            "https://example.com/umsports-ankle-mobility"),
+            "post_url": "https://curiousmantor.blogspot.com/2026/12/x.html",
+            "tags": ["발목"],
+            "images": [{"credit": ""}],
+        }
+        text = make_short.build_description(script)
+        self.assertNotIn("example.com", text)
+        self.assertIn("본문 설명입니다", text)
+        self.assertEqual(text.count("https://"), 1)
+        self.assertIn("자세히 보기: https://curiousmantor.blogspot.com/2026/12/x.html", text)
+
+
 class DescriptionTests(unittest.TestCase):
     def test_description_without_credits_has_no_credit_line(self):
         script = {

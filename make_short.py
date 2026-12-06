@@ -424,6 +424,7 @@ SCRIPT_PROMPT = """너는 '유엠스포츠'의 스포츠·자세 코치다.
   (예: "스쿼트 내려가는데 발뒤꿈치가 먼저 들린다면")
 - 마지막 문장은 오늘 바로 해볼 행동 한 가지. 횟수·시간을 숫자로 넣는다.
 - 과장, 겁주기, 진단·치료 단정, 제품 판매 문구, 이모지, 영어 문장은 쓰지 않는다.
+- description에도 링크(URL)를 넣지 않는다. 블로그 링크는 시스템이 자동으로 붙인다.
 - 존댓말로, 카메라 앞에서 말하듯 자연스럽게.
 
 [장면 프롬프트]
@@ -588,11 +589,20 @@ def load_script(path):
     return data
 
 
+def strip_description_urls(text):
+    """모델이 description에 넣은 가짜 링크(예: example.com)를 지운다. 진짜 링크는 따로 붙인다."""
+    text = re.sub(r"https?://\S+", "", str(text or ""))
+    text = re.sub(r"[ \t]{2,}", " ", text)
+    text = re.sub(r"[ \t]+\n", "\n", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
 def build_description(script):
     """Video description: hook, what is covered, blog link, credits, tag line."""
     lines = []
     if script.get("description"):
-        lines.append(script["description"].strip())
+        lines.append(strip_description_urls(script["description"]))
     else:
         lines.append(script["sentences"][0])
     if script.get("post_url"):
