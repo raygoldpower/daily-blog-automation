@@ -31,6 +31,24 @@ SPORT_EMOJI = {
     "Cross-Sport": "🌐",
 }
 
+# Korean blog labels (the sport names in CHAINS/seeds stay English for logic).
+SPORT_LABEL_KO = {
+    "cross-sport": "교차 종목",
+    "golf": "골프", "baseball": "야구", "tennis": "테니스", "volleyball": "배구",
+    "badminton": "배드민턴", "swimming": "수영", "soccer": "축구", "basketball": "농구",
+    "running": "달리기", "cycling": "사이클", "weightlifting": "역도", "desk work": "사무직",
+}
+
+
+def sport_label(name):
+    key = (name or "").strip().lower()
+    if not key:
+        return ""
+    if key in SPORT_LABEL_KO:
+        return SPORT_LABEL_KO[key]
+    return (name or "").strip().title()[:20]
+
+
 # ---------------------------------------------------------------------------
 # Cross-sport topic system
 #
@@ -479,6 +497,28 @@ TOPICS = _build_topics()
 USED_TOPICS_FILE = "used_topics.json"
 SERIES_LINKS_FILE = "series_links.json"
 
+# Series names stay English inside the code (keys in series_links.json), but a
+# Korean blog shows them in Korean.
+SERIES_KO = {
+    "Rotation Science": "회전 과학",
+    "Overhead Science": "머리 위 동작 과학",
+    "Landing Science": "착지 과학",
+    "Sprint Science": "전력 질주 과학",
+    "Calf and Achilles": "종아리와 아킬레스",
+    "Change of Direction": "방향 전환",
+    "Hip Hinge": "힙 힌지",
+    "Breathing and Bracing": "호흡과 브레이싱",
+    "Elbow and Grip": "팔꿈치와 그립",
+    "Ankle Mobility": "발목 가동성",
+    "Single-Leg Balance": "한 발 균형",
+    "Head and Neck": "머리와 목",
+}
+
+
+def series_display_name(series):
+    series = (series or "").strip()
+    return SERIES_KO.get(series, series)
+
 
 def load_series_links():
     try:
@@ -516,7 +556,7 @@ def get_series_nav_html(topic):
         prev_html = (
             '<a href="' + prev["url"] + '" style="display:flex;align-items:center;'
             'text-decoration:none;color:#1565c0;font-size:14px;font-weight:600;">'
-            '◀ Previous: ' + prev["title"] + '</a>'
+            '◀ 이전 글: ' + prev["title"] + '</a>'
         )
     next_ep = str(episode + 1)
     if next_ep in series_data:
@@ -524,7 +564,7 @@ def get_series_nav_html(topic):
         next_html = (
             '<a href="' + nxt["url"] + '" style="display:flex;align-items:center;'
             'text-decoration:none;color:#1565c0;font-size:14px;font-weight:600;">'
-            'Next: ' + nxt["title"] + ' ▶</a>'
+            '다음 글: ' + nxt["title"] + ' ▶</a>'
         )
     if not prev_html and not next_html:
         return ""
@@ -532,7 +572,7 @@ def get_series_nav_html(topic):
         '<div style="background:#f0f4ff;border:2px solid #1565c0;border-radius:12px;'
         'padding:20px 24px;margin:40px 0;">'
         '<p style="font-weight:700;font-size:15px;color:#1565c0;margin-bottom:14px;">'
-        '📚 More in the ' + series + ' series</p>'
+        '📚 ' + html_lib.escape(series_display_name(series)) + ' 시리즈의 다른 글</p>'
         '<div style="display:flex;flex-direction:column;gap:10px;">'
     )
     if prev_html:
@@ -554,17 +594,29 @@ STOPWORDS = {
     "from", "by", "as", "be", "its", "they", "their", "same", "one", "two", "all", "more",
     "than", "both", "can", "into", "out", "up", "down", "get", "got", "have", "has", "was",
     "were", "will", "would", "could", "should", "there", "these", "those", "about", "over",
+    # Korean function words (titles are Korean now)
+    "그리고", "하지만", "그래서", "때문에", "위한", "대한", "이런", "그런", "저런",
+    "있는", "없는", "하는", "것은", "것이", "수가", "수도", "정도", "경우", "때문",
 }
+
+HANGUL_RE = re.compile(r"[\uac00-\ud7a3]")
 
 
 def normalize_text(value):
     value = (value or "").lower()
-    value = re.sub(r"[^a-z0-9\s]", " ", value)
+    value = re.sub(r"[^0-9a-z\uac00-\ud7a3\s]", " ", value)
     return re.sub(r"\s+", " ", value).strip()
 
 
 def title_tokens(value):
-    return {t for t in normalize_text(value).split() if len(t) > 2 and t not in STOPWORDS}
+    tokens = set()
+    for token in normalize_text(value).split():
+        if token in STOPWORDS:
+            continue
+        # Korean words are often two syllables ("무릎", "허리"), so keep them.
+        if len(token) > 2 or (len(token) == 2 and HANGUL_RE.search(token)):
+            tokens.add(token)
+    return tokens
 
 
 def title_similarity(a, b):
@@ -879,25 +931,25 @@ def extract_json_object(raw):
 def generate_topic_with_llm(existing_titles):
     """Ask the LLM for one brand-new cross-sport topic (used once seeds run out)."""
     recent = [t for t in existing_titles if t][:60]
-    existing_block = "\n".join("- " + t for t in recent) if recent else "(none)"
+    existing_block = "\n".join("- " + t for t in recent) if recent else "(없음)"
     prompt = (
-        "You plan articles for a sports rehabilitation blog.\n"
-        "Write only in English.\n\n"
-        "Invent ONE new article topic that connects a movement or posture principle shared by two or more "
-        "different sports (baseball, golf, tennis, soccer, basketball, running, swimming, badminton, "
-        "volleyball, cycling, weightlifting, desk work), then links it to muscle anatomy, the injury mechanism, "
-        "and a short rehab protocol.\n\n"
-        "Title style: curiosity hook with a clear claim, max 70 characters. No emoji.\n"
-        "image_queries: exactly 3 short English stock-photo search phrases, in this order:\n"
-        "  1) the problem scene or posture in real sport (e.g. 'golfer back pain swing')\n"
-        "  2) the anatomy or movement close-up (e.g. 'thoracic spine anatomy')\n"
-        "  3) the rehab or corrective exercise (e.g. 'open book thoracic rotation exercise')\n\n"
-        "Do not reuse or lightly reword any of these already published topics:\n"
+        "당신은 스포츠 재활 블로그의 글감을 기획합니다.\n"
+        "이 블로그는 한국어로 발행하므로 제목과 설명은 자연스러운 한국어로 쓰세요.\n\n"
+        "두 가지 이상의 서로 다른 종목(야구, 골프, 테니스, 축구, 농구, 러닝, 수영, 배드민턴, "
+        "배구, 사이클, 역도, 사무직)이 공유하는 움직임·자세 원리 하나를 골라, 근육 해부학, "
+        "부상 기전, 짧은 재활 프로토콜로 이어지는 새 글감 하나를 만드세요.\n\n"
+        "제목 스타일: 호기심을 끄는 한 문장, 45자 이내, 이모지 없음, 읽기 편한 한국어.\n"
+        "keyword: 한국 독자가 검색할 법한 짧은 한국어 검색어(2~4단어).\n"
+        "image_queries: 짧은 영어 스톡사진 검색어 정확히 3개(이미지 검색은 영어로 해야 잘 나옵니다), 이 순서로:\n"
+        "  1) 실제 경기·자세 장면 (예: 'golfer back pain swing')\n"
+        "  2) 해부학·움직임 클로즈업 (예: 'thoracic spine anatomy')\n"
+        "  3) 재활·교정 운동 (예: 'open book thoracic rotation exercise')\n\n"
+        "이미 발행한 주제는 재사용하거나 살짝 바꿔 쓰지 마세요:\n"
         + existing_block + "\n\n"
-        "Return ONLY a JSON object, no markdown fence, with these keys:\n"
-        '{"title": "...", "keyword": "3-5 search words", "sports": "sport A and sport B", '
-        '"series": "short series name", "principle": "one sentence", "anatomy": "muscles and joints", '
-        '"injury": "injury or pain pattern", "rehab": "2-3 exercises", "focus": "one sentence on the shared cause", '
+        "JSON 객체만 그대로 출력하세요. 마크다운 울타리 없이, 키는 이렇게:\n"
+        '{"title": "한국어 제목", "keyword": "한국어 검색어", "sports": "종목 A와 종목 B", '
+        '"series": "짧은 시리즈 이름", "principle": "공통 원리 한 문장", "anatomy": "근육과 관절", '
+        '"injury": "부상·통증 양상", "rehab": "운동 2~3개", "focus": "공통 원인 한 문장", '
         '"image_queries": ["problem scene", "anatomy shot", "rehab exercise"]}'
     )
     try:
@@ -929,7 +981,7 @@ def generate_topic_with_llm(existing_titles):
         "title": title,
         "keyword": keyword or title,
         "sport": "Cross-Sport",
-        "series": str(data.get("series", "") or "Cross-Sport Science").strip(),
+        "series": str(data.get("series", "") or "교차 종목 과학").strip(),
         "episode": 1,
         "sports": str(data.get("sports", "") or "two sports").strip(),
         "focus": focus,
@@ -938,79 +990,89 @@ def generate_topic_with_llm(existing_titles):
         "injury": injury,
         "rehab": rehab,
         "image_queries": queries[:3],
-        "terms": sorted(title_tokens(keyword + " " + title)),
+        "terms": sorted(title_tokens(keyword + " " + title + " " + " ".join(queries))),
         "topic_id": "llm-" + datetime.now().strftime("%Y%m%d"),
     }
     print("[Topic] LLM generated: " + title)
     return topic
 
 
-BODY_MIN_CHARS = 1800
-BODY_MAX_CHARS = 2600
-BODY_HARD_LIMIT = 2800
+BODY_MIN_CHARS = 1400
+BODY_MAX_CHARS = 2400
+BODY_HARD_LIMIT = 2600
 
 
 def build_article_prompt(topic):
-    """Prompt for one short, mobile-first cross-sport rehab article."""
+    """Prompt for one short, mobile-first cross-sport rehab article (Korean)."""
     series_info = ""
     if topic.get("episode", 1) > 1:
         series_info = (
-            "This is part " + str(topic["episode"]) + " of the '" + topic["series"]
-            + "' series. Go one level deeper than the earlier parts.\n\n"
+            "이 글은 '" + series_display_name(topic.get("series", "")) + "' 시리즈의 "
+            + str(topic["episode"]) + "번째 글입니다. 앞선 글보다 한 단계 더 깊이 들어가 주세요.\n\n"
         )
 
     return (
-        "You are a sports physical therapist and strength coach writing for everyday athletes.\n"
-        "Write only in English.\n\n"
-        "## The angle\n"
-        "Show how " + topic.get("sports", "two sports") + " share one movement or posture principle, then explain the anatomy, "
-        "how the injury happens, and a short rehab plan.\n"
-        "Shared movement principle: " + topic.get("principle", "") + "\n"
-        "Shared cause in this pairing: " + topic.get("focus", "") + "\n"
-        "Anatomy focus: " + topic.get("anatomy", "") + "\n"
-        "Injury focus: " + topic.get("injury", "") + "\n"
-        "Rehab focus: " + topic.get("rehab", "") + "\n\n"
+        "당신은 운동하는 일반인을 오래 가르쳐 온 스포츠 재활 코치이자 트레이너입니다.\n"
+        "독자 한 사람에게 옆에서 말해 주듯, 경험 많고 다정한 코치의 말투로 씁니다.\n"
+        "제목, 소제목, 본문, 표, 요약까지 전부 자연스러운 한국어로만 씁니다. "
+        "근육·관절 이름처럼 꼭 필요한 전문 용어만 영어를 괄호로 병기해도 됩니다.\n"
+        "번역투('~에 있어서', '~하는 것이 중요합니다', '이렇습니다')와 교과서 같은 설명문 말투는 쓰지 마세요. "
+        "'~해 보세요', '~거든요', '~죠'처럼 독자에게 말을 거는 편한 구어체 존댓말을 쓰세요.\n\n"
+        "## 글의 각도\n"
+        "아래 초점 메모는 영문으로 적혀 있지만 참고용 정보일 뿐입니다. 내용을 자연스러운 한국어로 풀어 쓰세요.\n"
+        + topic.get("sports", "두 종목") + "이 똑같이 쓰는 하나의 움직임·자세 원리를 보여 주고, "
+        "그다음 해부학, 부상이 생기는 과정, 짧은 재활 루틴으로 이어 가세요.\n"
+        "공통 움직임 원리: " + topic.get("principle", "") + "\n"
+        "이 조합의 공통 원인: " + topic.get("focus", "") + "\n"
+        "해부학 초점: " + topic.get("anatomy", "") + "\n"
+        "부상 초점: " + topic.get("injury", "") + "\n"
+        "재활 초점: " + topic.get("rehab", "") + "\n\n"
         + series_info
-        + "## Opening (no invented stories)\n"
-        "Start with the reader's own problem or question in one or two short sentences.\n"
-        "Never invent a client, a name, a clinic scene, or a quote. No 'James walked into my clinic'.\n\n"
-        "## Length and readability (strict)\n"
-        "- Whole body: 1800-2600 characters (about 300-450 words, a 2-3 minute read).\n"
-        "- Paragraphs: at most 2-3 short sentences, then a line break. Never a 4+ sentence block.\n"
-        "- Prefer short bullet lists and a 3-step checklist over prose. Sentences under ~20 words.\n"
-        "- No filler intros, no summaries of what you are about to say, no 'in today's world'.\n\n"
-        "## Structure (use these headings, in order)\n"
-        "1. Two or three short opening sentences - the shared problem the reader feels.\n"
-        "2. ## Same Movement, Two Sports\n"
-        "   Three bullets describing what both sports ask of the body.\n"
-        "3. ## The Anatomy That Pays for It\n"
-        "   Short explanation, then the core principle on its own line as [KEY]one-sentence anatomy principle[/KEY]\n"
-        "4. ## How the Injury Happens\n"
-        "   Two or three short bullets: mechanism, first warning sign, who is at risk.\n"
-        "5. ## 3-Step Movement Check\n"
-        "   Exactly three lines, each starting with '☐ '. One test per line, 12 words max.\n"
-        "6. ## Rehab Plan\n"
-        "   One short line, then a table between [TABLE_START] and [TABLE_END]:\n"
+        + "## 첫 문단(지어낸 이야기 금지)\n"
+        "독자가 지금 겪는 문제나 궁금증을 1~2문장으로 짚으며 시작하세요.\n"
+        "가상의 고객, 이름, 클리닉 장면, 인용문은 절대 만들지 마세요. "
+        "'제임스가 우리 클리닉에 들어왔는데' 같은 문장은 금지입니다.\n\n"
+        "## 분량과 읽기 편함(반드시 지킬 것)\n"
+        "- 본문 전체: 공백 포함 1400~2400자(모바일 2~3분 분량).\n"
+        "- 문단은 2~3문장마다 줄바꿈하고, 4문장 이상 이어 붙이지 마세요.\n"
+        "- 문장과 문장은 자연스럽게 이어지게 쓰세요. 'A는 B입니다. C는 D를 합니다.'처럼 "
+        "끊어지는 나열이나 딱딱한 정의문을 반복하지 마세요.\n"
+        "- 불릿은 정말 목록이 필요한 곳(두 종목이 요구하는 것 3가지, 경고 신호)에만 쓰고, "
+        "나머지는 매끄러운 산문으로 풀어 주세요.\n"
+        "- 도입부 채우기, 하려는 말 미리 요약하기, '오늘날 ~한 시대에' 같은 상투구는 금지입니다.\n\n"
+        "## 구성(아래 소제목을 이 순서대로 사용)\n"
+        "1. 짧은 도입 문단 2~3문장 - 독자가 느끼는 공통 문제.\n"
+        "2. ## 같은 움직임, 두 가지 종목\n"
+        "   두 종목이 몸에 똑같이 요구하는 것을 불릿 3개로.\n"
+        "3. ## 그 부담을 받아내는 관절과 근육\n"
+        "   짧게 설명한 뒤, 핵심 원리를 한 문장으로 [KEY]여기에 한 문장[/KEY]처럼 넣으세요.\n"
+        "4. ## 부상은 이렇게 생깁니다\n"
+        "   불릿 2~3개: 발생 기전, 첫 경고 신호, 위험이 큰 사람.\n"
+        "5. ## 3단계 움직임 체크\n"
+        "   정확히 세 줄, 각 줄은 '☐ '로 시작. 한 줄에 테스트 하나, 25자 이내.\n"
+        "6. ## 재활 루틴\n"
+        "   한 줄 소개 뒤에 [TABLE_START]와 [TABLE_END] 사이로 표를 넣으세요:\n"
         "   [TABLE_START]\n"
-        "   Exercise|Dose|Target muscle|Why it works\n"
-        "   (three rows, short cell text)\n"
+        "   운동|횟수·강도|목표 근육|왜 효과가 있나\n"
+        "   (세 줄, 각 칸은 짧게)\n"
         "   [TABLE_END]\n"
-        "7. [SUMMARY_START] three short lines (under 90 characters each), then [SUMMARY_END]\n\n"
-        "## Rules\n"
-        "- Subheadings are markdown: a line that starts with '## '. No emoji anywhere, no numbered headings, "
-        "no '[🦴 ...]' brackets.\n"
-        "- Use [KEY]...[/KEY] exactly once, and [TABLE_START]/[TABLE_END] and [SUMMARY_START]/[SUMMARY_END] exactly once.\n"
-        "- Put the main search phrase (" + topic.get("keyword", "") + ") naturally in the first 60 words and in one subheading line.\n"
-        "- Explain one technical term with an everyday comparison, in one sentence.\n"
-        "- Be honest about red flags: tell the reader to see a professional for sharp pain, numbness, or swelling that worsens.\n"
-        "- Do not describe or request images; images are added separately.\n"
-        "- No medical diagnosis, no fake credentials, no promises of a cure.\n\n"
-        "Category: " + topic.get("sport", "Cross-Sport") + "\n"
-        "Topic title: " + topic["title"] + "\n\n"
-        "Output format (exactly):\n"
-        "Title: (search-friendly version of the topic title, max 70 characters)\n"
+        "7. [SUMMARY_START] 짧은 세 줄(각 90자 이내), 그리고 [SUMMARY_END]\n\n"
+        "## 규칙\n"
+        "- 소제목은 마크다운 '## '로 시작하는 한 줄입니다. 이모지 금지, 번호 소제목 금지, "
+        "'[🦴 ...]' 같은 괄호 소제목 금지.\n"
+        "- [KEY]...[/KEY], [TABLE_START]/[TABLE_END], [SUMMARY_START]/[SUMMARY_END]는 각각 정확히 한 번씩만 쓰세요.\n"
+        "- 주요 검색어(" + topic.get("keyword", "") + ")에 해당하는 한국어 표현을 첫 60단어 안에 한 번, "
+        "소제목 한 곳에 한 번 자연스럽게 넣으세요.\n"
+        "- 전문 용어는 한 번, 일상적인 비유로 한 문장 안에 풀어 주세요.\n"
+        "- 날카로운 통증, 저림, 점점 심해지는 붓기가 있으면 전문가에게 보라고 솔직하게 안내하세요.\n"
+        "- 이미지에 대해 설명하거나 요청하지 마세요. 이미지는 따로 붙습니다.\n"
+        "- 의학적 진단, 가짜 경력, 완치 약속은 금지입니다.\n\n"
+        "카테고리: " + topic.get("sport", "Cross-Sport") + "\n"
+        "주제: " + topic["title"] + "\n\n"
+        "출력 형식(정확히 이대로):\n"
+        "Title: (검색에 잘 걸리는 한국어 제목, 45자 이내, 핵심 검색어 포함)\n"
         "---\n"
-        "(article body)"
+        "(본문)"
     )
 
 
@@ -1020,7 +1082,7 @@ def parse_generated_post(full_text, topic):
     body_lines = []
     separator_found = False
     for line in lines:
-        if not separator_found and line.lower().startswith("title:"):
+        if not separator_found and (line.lower().startswith("title:") or line.startswith("제목:")):
             title = line.split(":", 1)[1].strip()
         elif line.strip() == "---":
             separator_found = True
@@ -1040,12 +1102,13 @@ def enforce_length(body, topic):
         return body
     print("[Length] Body is " + str(len(body)) + " chars - requesting a tighter rewrite")
     prompt = (
-        "Rewrite the article below as a tight " + str(BODY_MIN_CHARS) + "-" + str(BODY_MAX_CHARS)
-        + " character version (300-450 words).\n"
-        "Keep the same title-free body only: short paragraphs of 2-3 sentences, bullets, the 3-step '☐' checklist, "
-        "the [TABLE_START]...[TABLE_END] table with three rows, the [KEY]...[/KEY] line, and the "
-        "[SUMMARY_START]...[SUMMARY_END] three lines. No emoji, no invented people, no new sections.\n"
-        "Return only the rewritten body.\n\n"
+        "아래 글을 공백 포함 " + str(BODY_MIN_CHARS) + "~" + str(BODY_MAX_CHARS)
+        + "자의 한국어 글로 다시 써 주세요.\n"
+        "제목 없이 본문만, 짧은 문단(2~3문장), 불릿, 3단계 '☐' 체크리스트, "
+        "세 줄짜리 [TABLE_START]...[TABLE_END] 표, [KEY]...[/KEY] 한 문장, "
+        "[SUMMARY_START]...[SUMMARY_END] 세 줄은 그대로 유지하세요. "
+        "이모지 금지, 지어낸 인물 금지, 새 섹션 금지. 말투는 친근한 코치의 구어체 한국어.\n"
+        "다시 쓴 본문만 출력하세요.\n\n"
         "ARTICLE:\n" + body
     )
     try:
@@ -1056,7 +1119,7 @@ def enforce_length(body, topic):
     shortened = (shortened or "").strip()
     if shortened.lower().startswith("title:"):
         shortened = shortened.split("---", 1)[-1].strip()
-    if len(shortened) < 1200 or "[SUMMARY_START]" not in shortened:
+    if len(shortened) < 1100 or "[SUMMARY_START]" not in shortened:
         print("[Length] Rewrite rejected (too short or missing markers)")
         return body
     print("[Length] Rewritten to " + str(len(shortened)) + " chars")
@@ -1244,6 +1307,7 @@ def get_images_for_topic(topic, limit=2):
         queries = [topic.get("keyword") or topic.get("title", "")]
     terms = set(title_tokens(" ".join([
         topic.get("keyword", ""), topic.get("sports", ""), topic.get("focus", ""),
+        " ".join(queries),
         " ".join(topic.get("terms", []) or []),
     ]))) | IMAGE_NEUTRAL_TERMS
 
@@ -1337,7 +1401,7 @@ def make_table_html(table_text):
 def make_summary_html(summary_text):
     lines = [l.strip() for l in summary_text.strip().split("\n") if l.strip()]
     html = '<div style="background:#eef5fd;border-left:5px solid #1565c0;border-radius:0 10px 10px 0;padding:18px 22px;margin:28px 0;">'
-    html += '<p style="font-weight:700;font-size:16px;color:#1565c0;margin:0 0 10px 0;">Key Takeaways</p>'
+    html += '<p style="font-weight:700;font-size:16px;color:#1565c0;margin:0 0 10px 0;">핵심 정리</p>'
     for line in lines:
         html += '<p style="margin:6px 0;font-size:15px;line-height:1.7;color:#333;">&bull; ' + render_inline(line) + "</p>"
     html += "</div>\n"
@@ -1378,7 +1442,8 @@ def body_to_html(body, images, topic):
         series_badge = (
             '<div style="display:inline-block;background:#1565c0;color:#fff;'
             'font-size:13px;padding:5px 14px;border-radius:20px;margin-bottom:18px;font-weight:600;">'
-            + sport_emoji + " " + html_lib.escape(topic["series"]) + " - Part " + str(topic.get("episode", 1)) + "</div>\n"
+            + sport_emoji + " " + html_lib.escape(series_display_name(topic["series"]))
+            + " · " + str(topic.get("episode", 1)) + "편</div>\n"
         )
 
     intro_image = images[0] if images else None
@@ -1413,7 +1478,7 @@ def body_to_html(body, images, topic):
     if len(headings) >= 8:
         toc = ('<div style="background:#f8f9ff;border:1px solid #dde3f0;border-radius:10px;'
                'padding:16px 22px;margin:22px 0;">'
-               '<p style="font-weight:700;font-size:15px;color:#1565c0;margin:0 0 10px 0;">In this article</p><ol style="margin:0;padding-left:20px;">')
+               '<p style="font-weight:700;font-size:15px;color:#1565c0;margin:0 0 10px 0;">이 글의 순서</p><ol style="margin:0;padding-left:20px;">')
         for heading in headings:
             toc += '<li style="margin:5px 0;font-size:15px;color:#444;">' + render_inline(heading) + "</li>"
         toc += "</ol></div>\n"
@@ -1583,7 +1648,7 @@ def send_telegram(title, post_url, topic):
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
         return
     sport_emoji = SPORT_EMOJI.get(topic["sport"], "🏆")
-    message = sport_emoji + " New post\n\n📌 " + title + "\n\n🔗 " + post_url
+    message = sport_emoji + " 새 글\n\n📌 " + title + "\n\n🔗 " + post_url
     try:
         response = requests.post(
             "https://api.telegram.org/bot" + TELEGRAM_BOT_TOKEN + "/sendMessage",
@@ -1602,7 +1667,7 @@ def send_facebook(title, post_url, topic):
     if not FACEBOOK_PAGE_ID or not FACEBOOK_ACCESS_TOKEN:
         return
     sport_emoji = SPORT_EMOJI.get(topic["sport"], "🏆")
-    message = sport_emoji + " " + title + "\n\nRead more 👉 " + post_url
+    message = sport_emoji + " " + title + "\n\n자세히 보기 👉 " + post_url
     try:
         response = requests.post(
             "https://graph.facebook.com/v19.0/" + FACEBOOK_PAGE_ID + "/feed",
@@ -1625,7 +1690,7 @@ def send_instagram(title, post_url, image_url, topic):
         print("[Instagram] No image, skipping")
         return
     sport_emoji = SPORT_EMOJI.get(topic["sport"], "🏆")
-    caption = sport_emoji + " " + title + "\n\nRead more 👉 " + post_url
+    caption = sport_emoji + " " + title + "\n\n자세히 보기 👉 " + post_url
     try:
         r1 = requests.post(
             "https://graph.facebook.com/v19.0/" + instagram_account_id + "/media",
@@ -1656,11 +1721,12 @@ def post_to_blogger(post_data, images, retry=2):
     print("\n[Blogger] Starting post...")
     topic = post_data["topic"]
     # Cross-sport posts carry one broad label plus the two sports involved.
-    labels = [topic.get("sport", "Cross-Sport")]
-    for sport_name in re.split(r",|\band\b|/|&|\+|×", topic.get("sports", "")):
-        clean_sport = sport_name.strip().title()
-        if clean_sport and clean_sport not in labels and len(clean_sport) < 20:
-            labels.append(clean_sport)
+    labels = [sport_label(topic.get("sport", "")) or "교차 종목"]
+    for sport_name in re.split(r",|\band\b|/|&|\+|×|·|와 |과 |및 ", topic.get("sports", "")):
+        clean_sport = sport_name.strip()
+        korean_label = sport_label(clean_sport)
+        if korean_label and korean_label not in labels and len(korean_label) < 20:
+            labels.append(korean_label)
     labels = labels[:5]
 
     for attempt in range(1, retry + 2):
@@ -1707,7 +1773,7 @@ def post_to_blogger(post_data, images, retry=2):
 
 if __name__ == "__main__":
     print("=" * 50)
-    print("AutoBlog Sports Publisher - Cross-Sport Rehab Edition (English)")
+    print("AutoBlog Sports Publisher - Cross-Sport Rehab Edition (Korean)")
     print("Run time: " + datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
     print("=" * 50)
     try:

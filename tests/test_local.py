@@ -119,9 +119,17 @@ class TopicPoolTests(unittest.TestCase):
 class PromptTests(unittest.TestCase):
     def test_prompt_targets_short_mobile_read(self):
         prompt = main.build_article_prompt(main.TOPICS[0])
-        self.assertIn("1800-2600 characters", prompt)
-        self.assertIn("2-3 short sentences", prompt)
-        self.assertIn("no invented stories", prompt)
+        self.assertIn("1400~2400자", prompt)
+        self.assertIn("2~3문장", prompt)
+        self.assertIn("지어낸 이야기 금지", prompt)
+
+    def test_prompt_asks_for_natural_korean(self):
+        prompt = main.build_article_prompt(main.TOPICS[0])
+        self.assertIn("한국어", prompt)
+        self.assertIn("구어체", prompt)
+        self.assertIn("번역투", prompt)
+        self.assertIn("운동|횟수·강도|목표 근육|왜 효과가 있나", prompt)
+        self.assertNotIn("Write only in English", prompt)
 
     def test_prompt_drops_fake_story_and_client_name(self):
         prompt = main.build_article_prompt(main.TOPICS[0])
@@ -139,7 +147,7 @@ class PromptTests(unittest.TestCase):
     def test_prompt_has_no_forced_emoji_subheadings(self):
         prompt = main.build_article_prompt(main.TOPICS[0])
         self.assertNotIn("[emoji Subheading text]", prompt)
-        self.assertIn("No emoji anywhere", prompt)
+        self.assertIn("이모지 금지", prompt)
 
 
 class ParseTests(unittest.TestCase):
@@ -171,6 +179,13 @@ class DedupeTests(unittest.TestCase):
 
     def test_empty_title_is_treated_as_duplicate(self):
         self.assertTrue(main.is_duplicate_title("", ["anything"]))
+
+    def test_korean_titles_are_compared_not_dropped(self):
+        a = "골프와 야구, 허리 통증의 진짜 원인은 등 회전이다"
+        b = "골프와 야구, 허리 통증의 진짜 원인은 흉추 회전 부족"
+        c = "테니스 서브와 배구 스파이크가 같은 어깨를 망치는 이유"
+        self.assertTrue(main.is_duplicate_title(a, [b]))
+        self.assertFalse(main.is_duplicate_title(a, [c]))
 
 
 class ChooseTopicTests(TempFileMixin):
@@ -341,7 +356,7 @@ class HtmlTests(TempFileMixin):
         self.assertNotIn("Photo by", html)
         self.assertEqual(html.count("<h2"), 5)
         self.assertIn("Same Movement, Two Sports", html)
-        self.assertIn("Key Takeaways", html)
+        self.assertIn("핵심 정리", html)
         self.assertIn("&#9744;", html)  # checklist boxes
         self.assertIn("Open book", html)  # table row
         self.assertIn("Restores mid-back turn", html)
@@ -363,7 +378,7 @@ class HtmlTests(TempFileMixin):
     def test_body_to_html_works_without_images(self):
         html = main.body_to_html(SAMPLE_BODY, [], main.TOPICS[0])
         self.assertNotIn("<img", html)
-        self.assertIn("Key Takeaways", html)
+        self.assertIn("핵심 정리", html)
 
 
 class EnforceLengthTests(unittest.TestCase):
@@ -482,9 +497,9 @@ class EndToEndDryRunTests(TempFileMixin):
         self.assertIn("<img", payload["content"])
         self.assertEqual(payload["content"].count("<img"), 2)
         self.assertNotIn("Photo by", payload["content"])
-        self.assertIn("Cross-Sport", payload["labels"])
-        self.assertIn("Golf", payload["labels"])
-        self.assertIn("Baseball", payload["labels"])
+        self.assertIn("교차 종목", payload["labels"])
+        self.assertIn("골프", payload["labels"])
+        self.assertIn("야구", payload["labels"])
         saved = main.load_used_topics()
         self.assertIn("Dry Run Post About Hips", saved)
         with open(self.series_file, encoding="utf-8") as handle:
@@ -505,8 +520,8 @@ class EndToEndDryRunTests(TempFileMixin):
 
 class LengthConstantTests(unittest.TestCase):
     def test_short_format_bounds(self):
-        self.assertEqual(main.BODY_MIN_CHARS, 1800)
-        self.assertEqual(main.BODY_MAX_CHARS, 2600)
+        self.assertEqual(main.BODY_MIN_CHARS, 1400)
+        self.assertEqual(main.BODY_MAX_CHARS, 2400)
 
 
 if __name__ == "__main__":
