@@ -552,6 +552,21 @@ class TextModelTests(unittest.TestCase):
         with mock.patch.dict(os.environ, env, clear=True):
             self.assertEqual(make_short._call_gemini("prompt"), "")
 
+    def test_anthropic_uses_current_model_and_reads_the_text_block(self):
+        """claude-sonnet-4-5는 2026-11-30 종료 → claude-sonnet-5-5. thinking 블록 먼저 와도 글만 읽는다."""
+        response = mock.MagicMock(status_code=200)
+        response.json.return_value = {"content": [
+            {"type": "thinking", "thinking": "", "signature": "sig"},
+            {"type": "text", "text": '{"sentences": ["한 문장입니다"]}'},
+        ]}
+        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test-key"}), \
+                mock.patch.object(make_short.requests, "post", return_value=response) as post:
+            text = make_short._call_anthropic("prompt")
+        self.assertIn("sentences", text)
+        sent = post.call_args.kwargs["json"]
+        self.assertEqual(sent["model"], os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-5-5"))
+        self.assertNotIn("temperature", sent)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -501,13 +501,18 @@ def _call_anthropic(prompt):
     response = requests.post(
         "https://api.anthropic.com/v1/messages",
         headers={"x-api-key": key, "anthropic-version": "2023-06-01"},
-        json={"model": os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-5"),
-              "max_tokens": 1500,
+        # claude-sonnet-4-5는 2026-11-30 API에서 종료(404). 현행 모델 claude-sonnet-5-5를 쓴다.
+        # temperature/top_p 같은 샘플링 값은 이 모델에서 400 오류라 보내지 않는다.
+        json={"model": os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-5-5"),
+              "max_tokens": 4000,
               "messages": [{"role": "user", "content": prompt}]},
         timeout=90,
     )
     response.raise_for_status()
-    return response.json()["content"][0]["text"]
+    # 사고(thinking) 블록이 먼저 올 수 있으므로 type이 text인 블록만 이어 붙인다.
+    blocks = response.json().get("content") or []
+    return "".join(block.get("text", "") for block in blocks
+                   if block.get("type") == "text").strip()
 
 
 def _call_groq(prompt):
