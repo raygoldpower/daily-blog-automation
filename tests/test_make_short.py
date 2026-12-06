@@ -160,7 +160,7 @@ class ScriptTests(unittest.TestCase):
         script = {"title": "가" * 200, "sentences": ["문장"]}
         self.assertEqual(len(make_short.youtube_title(script)), 95)
 
-    def test_description_has_profile_link_cta_credits_and_tags(self):
+    def test_description_has_summary_credits_and_tags(self):
         script = {
             "sentences": ["첫 문장"],
             "post_url": "https://curiousmantor.blogspot.com/2026/12/x.html",
@@ -168,11 +168,12 @@ class ScriptTests(unittest.TestCase):
             "images": [{"credit": "사진: Unsplash / A"}, {"credit": "사진: Unsplash / A"}],
         }
         text = make_short.build_description(script)
-        # 쇼츠 앱에서 클릭되지 않는 설명란 URL은 넣지 않고 프로필 링크로 유도한다.
+        # 설명은 짧은 요약 + 면책 + 해시태그만. 링크·블로그·프로필 유도 문구는 없다.
         self.assertNotIn("https://", text)
         self.assertNotIn("자세히 보기", text)
-        self.assertIn(make_short.PROFILE_LINK_LINE, text)
-        self.assertIn("채널 프로필 링크", text)
+        self.assertNotIn("채널 프로필", text)
+        self.assertNotIn("블로그", text)
+        self.assertFalse(hasattr(make_short, "PROFILE_LINK_LINE"))
         self.assertEqual(text.count("사진: Unsplash / A"), 1)
         self.assertIn("#발목", text)
         self.assertIn("진단이나 치료를 대신하지 않습니다", text)
@@ -211,7 +212,9 @@ class PostTests(unittest.TestCase):
         self.assertNotIn("example.com", text)
         self.assertIn("본문 설명입니다", text)
         self.assertEqual(text.count("https://"), 0)
-        self.assertIn(make_short.PROFILE_LINK_LINE, text)
+        # 모델이 넣은 블로그·프로필 유도 문장도 설명에는 남기지 않는다.
+        self.assertNotIn("블로그", text)
+        self.assertNotIn("채널 프로필", text)
 
 
 class DescriptionTests(unittest.TestCase):
@@ -500,7 +503,10 @@ class SceneImageTests(unittest.TestCase):
         self.assertIn("scene_prompts", prompt)
         self.assertIn("20~38자", prompt)
         self.assertIn("발목이 앞으로 꺾이는 것", prompt)
-        self.assertIn("프로필 링크", prompt)
+        self.assertNotIn("프로필 링크", prompt)
+        # 설명 끝에 프로필 안내가 자동으로 붙는다는 지시는 더 이상 없다.
+        self.assertNotIn("자동으로 붙는다", prompt)
+        self.assertIn("링크(URL)·블로그·채널 프로필 안내", prompt)
         self.assertNotIn("바꿔라", prompt)
         self.assertNotIn("번역", prompt)
         self.assertNotIn("image_queries", prompt)
