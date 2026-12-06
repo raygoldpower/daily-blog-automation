@@ -470,6 +470,7 @@ class SceneImageTests(unittest.TestCase):
 
     def test_generate_scene_image_tires_imagen_when_gemini_is_refused(self):
         refused = mock.MagicMock(status_code=404, text="model not found")
+        refused.raise_for_status.side_effect = make_short.requests.HTTPError(response=refused)
         ok = mock.MagicMock(status_code=200)
         ok.json.return_value = {"predictions": [
             {"bytesBase64Encoded": base64.b64encode(b"\x89PNG" + b"1" * 4000).decode("ascii")}]}
@@ -481,6 +482,8 @@ class SceneImageTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as workdir, \
                 mock.patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}), \
+                mock.patch.object(make_short, "GEMINI_IMAGE_MODELS", ("gemini-2.5-flash-image",)), \
+                mock.patch.object(make_short, "IMAGEN_MODELS", ("imagen-3.0-generate-002",)), \
                 mock.patch.object(make_short.requests, "post", side_effect=fake_post):
             path = make_short.generate_scene_image(
                 "squat heels lifting", os.path.join(workdir, "scene.png"))

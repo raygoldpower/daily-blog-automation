@@ -34,6 +34,8 @@ Environment (all optional)
     SHORTS_VOICE (default ko-KR-InJoonNeural), SHORTS_RATE (default -2%)
     SHORTS_BGM (default assets/umsports_bgm.mp3), SHORTS_BGM_VOLUME (default 0.11)
     SHORTS_STATE_FILE (default assets/last_short_url.txt)   already-uploaded post URL
+    SHORTS_IMAGE_MODEL (default gemini-3.1-flash-lite-image)  scene image model;
+        the chain then tries gemini-3.1-flash-image, gemini-2.5-flash-image (paid tier only)
 """
 
 import argparse
@@ -65,14 +67,12 @@ DEFAULT_BGM = os.environ.get("SHORTS_BGM", "assets/umsports_bgm.mp3")
 DEFAULT_STATE_FILE = os.environ.get("SHORTS_STATE_FILE", "assets/last_short_url.txt")
 # 장면 이미지: Gemini 이미지 생성 → 실패하면 그 문장 전용 스톡 사진(GEMINI 키가 없어도 동작).
 GEMINI_IMAGE_MODELS = tuple(m for m in (
-    os.environ.get("SHORTS_IMAGE_MODEL") or "gemini-2.5-flash-image",
-    "gemini-2.5-flash-image-preview",
+    os.environ.get("SHORTS_IMAGE_MODEL") or "gemini-3.1-flash-lite-image",
     "gemini-3.1-flash-image",
+    "gemini-2.5-flash-image",
 ) if m)
-IMAGEN_MODELS = tuple(m for m in (
-    os.environ.get("SHORTS_IMAGEN_MODEL") or "imagen-4.0-generate-001",
-    "imagen-3.0-generate-002",
-) if m)
+# Imagen 계열은 2026년에 predict 지원이 끝났다(404). 필요한 경우에만 환경변수로 지정.
+IMAGEN_MODELS = tuple(m for m in (os.environ.get("SHORTS_IMAGEN_MODEL"),) if m)
 SCENE_IMAGE_SUFFIX = ("Vertical 9:16 photo, 1080x1920, realistic, natural light, "
                       "documentary style, no text, no letters, no logo, no watermark.")
 FALLBACK_SCENE_QUERIES = ("fitness exercise gym", "stretching mobility training")
