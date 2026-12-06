@@ -4,10 +4,12 @@ name: YouTube Shorts (blog 1)
 # 기본 공개 상태는 private — 사람이 확인한 뒤에만 공개로 바꾼다.
 # 실행 전 준비: 저장소 시크릿 YT_CLIENT_ID / YT_CLIENT_SECRET / YT_REFRESH_TOKEN
 # (YouTube Data API v3 + youtube.upload 범위로 발급한 것. Blogger용 GOOGLE_* 토큰은 범위가 달라 쓰지 않는다.)
+# 같은 글은 두 번 올리지 않는다: assets/last_short_url.txt에 마지막으로 올린 글 URL을 두고,
+# 최신 글이 그 URL과 같으면 make_short.py가 [Skip]으로 끝난다. 새 글이 올라가면 상태 파일을 커밋한다.
 
 on:
   schedule:
-    - cron: "0 22 * * *"      # 07:00 KST
+    - cron: "30 23 * * *"     # 23:30 UTC = 매일 08:30 KST
   workflow_dispatch:
     inputs:
       privacy:
@@ -16,9 +18,14 @@ on:
         default: private
         type: choice
         options: [private, unlisted, public]
+      force:
+        description: "이미 올린 글이어도 강제로 다시 만들기 (true/false)"
+        required: false
+        default: "false"
+        type: string
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: youtube-shorts
@@ -59,15 +66,34 @@ jobs:
           mkdir -p downloads
           DAY="$(TZ=Asia/Seoul date +%F)"
           PRIVACY="${{ github.event.inputs.privacy || 'private' }}"
+          FORCE_FLAG=""
+          if [ "${{ github.event.inputs.force || 'false' }}" = "true" ]; then
+            FORCE_FLAG="--force"
+          fi
           LOG="downloads/short-${DAY}.log"
           python make_short.py \
             --out "downloads/short-${DAY}.mp4" \
             --frame "downloads/short-${DAY}-frame.png" \
             --bgm assets/umsports_bgm.mp3 \
-            --privacy "$PRIVACY" --upload 2>&1 | tee "$LOG"
+            --state-file assets/last_short_url.txt \
+            --privacy "$PRIVACY" --upload $FORCE_FLAG 2>&1 | tee "$LOG"
           echo "## 쇼츠 결과" >> "$GITHUB_STEP_SUMMARY"
-          grep -E '^\[(Upload|Done|Script|BGM)\]' "$LOG" >> "$GITHUB_STEP_SUMMARY" || true
-          cat "downloads/short-${DAY}.json" >> "$GITHUB_STEP_SUMMARY"
+          grep -E '^\[(Upload|Done|Script|BGM|Skip|State)\]' "$LOG" >> "$GITHUB_STEP_SUMMARY" || true
+          cat "downloads/short-${DAY}.json" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+
+      # 업로드 성공으로 상태 파일(마지막으로 올린 글 URL)이 바뀌었으면 저장소에 기록한다.
+      - name: Commit the uploaded post URL (state file)
+        run: |
+          STATE="assets/last_short_url.txt"
+          if git diff --quiet -- "$STATE"; then
+            echo "상태 파일 변경 없음 - 커밋하지 않습니다"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$STATE"
+          git commit -m "chore(shorts): 쇼츠 업로드 완료 글 기록 [skip ci]"
+          git push
 
       - name: Keep the render as an artifact
         if: always()
