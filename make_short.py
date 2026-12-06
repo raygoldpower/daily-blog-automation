@@ -424,7 +424,10 @@ SCRIPT_PROMPT = """너는 '유엠스포츠'의 스포츠·자세 코치다.
   (예: "스쿼트 내려가는데 발뒤꿈치가 먼저 들린다면")
 - 마지막 문장은 오늘 바로 해볼 행동 한 가지. 횟수·시간을 숫자로 넣는다.
 - 과장, 겁주기, 진단·치료 단정, 제품 판매 문구, 이모지, 영어 문장은 쓰지 않는다.
-- description에도 링크(URL)를 넣지 않는다. 블로그 링크는 시스템이 자동으로 붙인다.
+- description에는 링크(URL)를 넣지 않는다. 쇼츠 앱에서는 설명란 링크가 클릭되지 않아서,
+  영상 끝에 "자세한 내용은 채널 프로필 링크에서 확인" 안내가 자동으로 붙는다.
+  따라서 description은 내용 정리 2~3문장만 쓰고, 링크·프로필 링크 안내 문구는 넣지 않는다.
+  대신 마지막 문장이 "더 자세히 알고 싶다"는 마음이 들게 끝나도록 쓴다.
 - 존댓말로, 카메라 앞에서 말하듯 자연스럽게.
 
 [장면 프롬프트]
@@ -439,7 +442,7 @@ SCRIPT_PROMPT = """너는 '유엠스포츠'의 스포츠·자세 코치다.
 반드시 아래 JSON만 출력한다(설명·주석 없이).
 {{"title": "유튜브 제목(45자 이내, 궁금증 유발)",
   "sentences": ["...", "..."],
-  "description": "설명 2~3문장 + 블로그 원문 링크",
+  "description": "설명 2~3문장 (URL·프로필 안내 문구 없이, 링크 안내는 시스템이 붙인다)",
   "tags": ["발목", "가동성", "스쿼트", "유엠스포츠"],
   "scene_prompts": ["english image prompt for sentence 1", "..."],
   "scene_queries": ["english stock search 1", "..."]}}
@@ -598,16 +601,24 @@ def strip_description_urls(text):
     return text.strip()
 
 
+# 쇼츠 설명란의 원문 URL은 앱에서 클릭되지 않는다(스팸 방지). 링크는 채널 프로필에
+# 등록한 블로그 주소로 안내하고, 설명에는 클릭을 유도하는 말만 남긴다.
+PROFILE_LINK_LINE = "자세한 내용과 스트레칭 가이드는 유엠스포츠 채널 프로필 링크에서 확인해 보세요!"
+
+
 def build_description(script):
-    """Video description: hook, what is covered, blog link, credits, tag line."""
+    """Video description: hook, profile-link call to action, credits, tag line.
+
+    원문 글 URL은 넣지 않는다. 쇼츠 앱에서 설명란 링크는 클릭되지 않으므로
+    시청자를 채널 프로필 링크(블로그)로 보낸다.
+    """
     lines = []
     if script.get("description"):
         lines.append(strip_description_urls(script["description"]))
     else:
         lines.append(script["sentences"][0])
-    if script.get("post_url"):
-        lines.append("")
-        lines.append("자세히 보기: " + script["post_url"])
+    lines.append("")
+    lines.append(PROFILE_LINK_LINE)
     credits = []
     for image in script.get("images", []):
         credit = image.get("credit", "")

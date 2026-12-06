@@ -160,7 +160,7 @@ class ScriptTests(unittest.TestCase):
         script = {"title": "가" * 200, "sentences": ["문장"]}
         self.assertEqual(len(make_short.youtube_title(script)), 95)
 
-    def test_description_has_link_credits_and_tags(self):
+    def test_description_has_profile_link_cta_credits_and_tags(self):
         script = {
             "sentences": ["첫 문장"],
             "post_url": "https://curiousmantor.blogspot.com/2026/12/x.html",
@@ -168,7 +168,11 @@ class ScriptTests(unittest.TestCase):
             "images": [{"credit": "사진: Unsplash / A"}, {"credit": "사진: Unsplash / A"}],
         }
         text = make_short.build_description(script)
-        self.assertIn("https://curiousmantor.blogspot.com/2026/12/x.html", text)
+        # 쇼츠 앱에서 클릭되지 않는 설명란 URL은 넣지 않고 프로필 링크로 유도한다.
+        self.assertNotIn("https://", text)
+        self.assertNotIn("자세히 보기", text)
+        self.assertIn(make_short.PROFILE_LINK_LINE, text)
+        self.assertIn("채널 프로필 링크", text)
         self.assertEqual(text.count("사진: Unsplash / A"), 1)
         self.assertIn("#발목", text)
         self.assertIn("진단이나 치료를 대신하지 않습니다", text)
@@ -206,8 +210,8 @@ class PostTests(unittest.TestCase):
         text = make_short.build_description(script)
         self.assertNotIn("example.com", text)
         self.assertIn("본문 설명입니다", text)
-        self.assertEqual(text.count("https://"), 1)
-        self.assertIn("자세히 보기: https://curiousmantor.blogspot.com/2026/12/x.html", text)
+        self.assertEqual(text.count("https://"), 0)
+        self.assertIn(make_short.PROFILE_LINK_LINE, text)
 
 
 class DescriptionTests(unittest.TestCase):
@@ -496,6 +500,7 @@ class SceneImageTests(unittest.TestCase):
         self.assertIn("scene_prompts", prompt)
         self.assertIn("20~38자", prompt)
         self.assertIn("발목이 앞으로 꺾이는 것", prompt)
+        self.assertIn("프로필 링크", prompt)
         self.assertNotIn("바꿔라", prompt)
         self.assertNotIn("번역", prompt)
         self.assertNotIn("image_queries", prompt)
