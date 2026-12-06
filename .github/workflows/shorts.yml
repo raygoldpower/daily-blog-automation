@@ -91,9 +91,10 @@ jobs:
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git pull --rebase --autostash origin main || true
           git add "$STATE"
-          git commit -m "chore(shorts): 쇼츠 업로드 완료 글 기록 [skip ci]"
-          git push
+          git commit -m "chore(shorts): 쇼츠 업로드 완료 글 기록 [skip ci]" || true
+          git push || true
 
       - name: Keep the render as an artifact
         if: always()
