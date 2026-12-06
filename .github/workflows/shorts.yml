@@ -1,0 +1,78 @@
+name: YouTube Shorts (blog 1)
+
+# 블로그 1(curiousmantor) 최신 글 1편을 한국어 쇼츠로 만들어 유튜브에 올린다.
+# 기본 공개 상태는 private — 사람이 확인한 뒤에만 공개로 바꾼다.
+# 실행 전 준비: 저장소 시크릿 YT_CLIENT_ID / YT_CLIENT_SECRET / YT_REFRESH_TOKEN
+# (YouTube Data API v3 + youtube.upload 범위로 발급한 것. Blogger용 GOOGLE_* 토큰은 범위가 달라 쓰지 않는다.)
+
+on:
+  schedule:
+    - cron: "0 22 * * *"      # 07:00 KST
+  workflow_dispatch:
+    inputs:
+      privacy:
+        description: "공개 상태 (private 권장)"
+        required: false
+        default: private
+        type: choice
+        options: [private, unlisted, public]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: youtube-shorts
+  cancel-in-progress: false
+
+jobs:
+  short:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # 러너 이미지에는 ffmpeg와 한글 폰트가 기본으로 없습니다.
+      - name: Install ffmpeg + Korean fonts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-noto-cjk
+
+      - name: Install Python packages
+        run: pip install --quiet requests edge-tts
+
+      - name: Render short and upload (private)
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          UNSPLASH_ACCESS_KEY: ${{ secrets.UNSPLASH_ACCESS_KEY }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+        run: |
+          set -o pipefail
+          DAY="$(TZ=Asia/Seoul date +%F)"
+          PRIVACY="${{ github.event.inputs.privacy || 'private' }}"
+          LOG="downloads/short-${DAY}.log"
+          python make_short.py \
+            --out "downloads/short-${DAY}.mp4" \
+            --frame "downloads/short-${DAY}-frame.png" \
+            --bgm assets/umsports_bgm.mp3 \
+            --privacy "$PRIVACY" --upload 2>&1 | tee "$LOG"
+          echo "## 쇼츠 결과" >> "$GITHUB_STEP_SUMMARY"
+          grep -E '^\[(Upload|Done|Script|BGM)\]' "$LOG" >> "$GITHUB_STEP_SUMMARY" || true
+          cat "downloads/short-${DAY}.json" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the render as an artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: short-${{ github.run_id }}
+          path: downloads/
+          retention-days: 14
+          if-no-files-found: warn
