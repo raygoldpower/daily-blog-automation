@@ -78,7 +78,7 @@ jobs:
             --state-file assets/last_short_url.txt \
             --privacy "$PRIVACY" --upload $FORCE_FLAG 2>&1 | tee "$LOG"
           echo "## 쇼츠 결과" >> "$GITHUB_STEP_SUMMARY"
-          grep -E '^\[(Upload|Done|Script|BGM|Skip|State)\]' "$LOG" >> "$GITHUB_STEP_SUMMARY" || true
+          grep -E '^\[(Upload|Done|Script|BGM|Skip|State|Image)\]' "$LOG" >> "$GITHUB_STEP_SUMMARY" || true
           cat "downloads/short-${DAY}.json" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
 
       # 업로드 성공으로 상태 파일(마지막으로 올린 글 URL)이 바뀌었으면 저장소에 기록한다.
