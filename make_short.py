@@ -38,6 +38,7 @@ Environment (all optional)
 
 import argparse
 import asyncio
+import base64
 import html as html_lib
 import json
 import os
@@ -61,6 +62,20 @@ DEFAULT_VOICE = os.environ.get("SHORTS_VOICE", "ko-KR-InJoonNeural")
 DEFAULT_RATE = os.environ.get("SHORTS_RATE", "-2%")
 DEFAULT_BGM = os.environ.get("SHORTS_BGM", "assets/umsports_bgm.mp3")
 DEFAULT_STATE_FILE = os.environ.get("SHORTS_STATE_FILE", "assets/last_short_url.txt")
+# 장면 이미지: Gemini 이미지 생성 → 실패하면 그 문장 전용 스톡 사진(GEMINI 키가 없어도 동작).
+GEMINI_IMAGE_MODELS = tuple(m for m in (
+    os.environ.get("SHORTS_IMAGE_MODEL") or "gemini-2.5-flash-image",
+    "gemini-2.5-flash-image-preview",
+    "gemini-3.1-flash-image",
+) if m)
+IMAGEN_MODELS = tuple(m for m in (
+    os.environ.get("SHORTS_IMAGEN_MODEL") or "imagen-4.0-generate-001",
+    "imagen-3.0-generate-002",
+) if m)
+SCENE_IMAGE_SUFFIX = ("Vertical 9:16 photo, 1080x1920, realistic, natural light, "
+                      "documentary style, no text, no letters, no logo, no watermark.")
+FALLBACK_SCENE_QUERIES = ("fitness exercise gym", "stretching mobility training")
+_image_state = {"model": None, "failed": False}
 DEFAULT_BGM_VOLUME = float(os.environ.get("SHORTS_BGM_VOLUME", "0.11"))
 BGM_FADE_OUT = 1.5       # seconds of fade at the end of the bed
 WIDTH, HEIGHT, FPS = 1080, 1920, 30
@@ -221,28 +236,198 @@ def extra_images(queries, limit, timeout=25):
 
 
 # ---------------------------------------------------------------------------
+# Scene images (one per sentence)
+# ---------------------------------------------------------------------------
+def _short_error(exc, limit=160):
+    text = re.sub(r"\s+", " ", str(exc))
+    return text[:limit]
+
+
+def _image_request_error(response, model):
+    return RuntimeError("%s HTTP %s: %s" % (model, response.status_code,
+                                            _short_error(response.text, 200)))
+
+
+def _gemini_image_bytes(prompt, model, timeout=120):
+    """gemini-2.5-flash-image 계열: generateContent 로 9:16 이미지 한 장."""
+    key = os.environ.get("GEMINI_API_KEY")
+    url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent"
+    configs = [
+        {"responseModalities": ["IMAGE"],
+         "imageConfig": {"aspectRatio": "9:16", "imageSize": "1K"}},
+        {"responseModalities": ["TEXT", "IMAGE"],
+         "imageConfig": {"aspectRatio": "9:16", "imageSize": "1K"}},
+        {"responseModalities": ["TEXT", "IMAGE"]},
+    ]
+    last = None
+    for config in configs:
+        payload = {"contents": [{"parts": [{"text": prompt}]}],
+                   "generationConfig": config}
+        response = requests.post(url, params={"key": key}, json=payload, timeout=timeout)
+        if response.status_code == 200:
+            data = response.json()
+            for candidate in data.get("candidates", []) or []:
+                for part in (candidate.get("content") or {}).get("parts", []) or []:
+                    inline = part.get("inlineData") or part.get("inline_data") or {}
+                    if inline.get("data"):
+                        return base64.b64decode(inline["data"])
+            last = _image_request_error(response, model)
+            break  # 200인데 이미지가 없으면 설정을 바꿔도 같다
+        last = _image_request_error(response, model)
+        if response.status_code != 400:
+            break  # 400(설정 문제)만 다음 config로 재시도
+    raise last or RuntimeError(model + " 응답 없음")
+
+
+def _imagen_bytes(prompt, model, timeout=120):
+    """imagen 계열: predict 엔드포인트로 9:16 이미지 한 장."""
+    key = os.environ.get("GEMINI_API_KEY")
+    url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":predict"
+    payload = {"instances": [{"prompt": prompt}],
+               "parameters": {"sampleCount": 1, "aspectRatio": "9:16"}}
+    response = requests.post(url, params={"key": key}, json=payload, timeout=timeout)
+    if response.status_code != 200:
+        raise _image_request_error(response, model)
+    for prediction in response.json().get("predictions", []) or []:
+        if prediction.get("bytesBase64Encoded"):
+            return base64.b64decode(prediction["bytesBase64Encoded"])
+    return None
+
+
+def generate_scene_image(prompt, out_path, timeout=120):
+    """문장 하나의 장면을 Gemini로 그린다. 성공하면 저장 경로, 실패하면 None.
+
+    GEMINI_API_KEY가 없거나 모든 모델이 거절하면 None이 되고, 호출한 쪽
+    (build_scene_images)이 그 문장 전용 스톡 사진으로 대체한다.
+    한 번 성공한 모델은 기억해 다음 문장부터 그것만 쓴다.
+    """
+    if not os.environ.get("GEMINI_API_KEY") or _image_state["failed"]:
+        return None
+    text = re.sub(r"\s+", " ", str(prompt or "")).strip()
+    if not text:
+        return None
+    if "9:16" not in text:
+        text = text + " " + SCENE_IMAGE_SUFFIX
+    if _image_state["model"]:
+        candidates = [_image_state["model"]]
+    else:
+        candidates = [("gemini", model) for model in GEMINI_IMAGE_MODELS]
+        candidates += [("imagen", model) for model in IMAGEN_MODELS]
+    for kind, model in candidates:
+        try:
+            data = (_gemini_image_bytes(text, model, timeout) if kind == "gemini"
+                    else _imagen_bytes(text, model, timeout))
+        except Exception as exc:
+            print("[Image] " + model + " 사용 불가: " + _short_error(exc))
+            continue
+        if not data or len(data) < 1000:
+            print("[Image] " + model + " 빈 응답")
+            continue
+        os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
+        with open(out_path, "wb") as handle:
+            handle.write(data)
+        if _image_state["model"] != (kind, model):
+            print("[Image] Gemini 이미지 모델: " + model)
+        _image_state["model"] = (kind, model)
+        return out_path
+    _image_state["failed"] = True
+    print("[Image] Gemini 이미지 생성 실패 — 이번 영상은 스톡 사진으로 만듭니다")
+    return None
+
+
+def scene_prompts_for(script):
+    """sentences와 1:1로 맞춘 scene_prompts (모자란 만큼 빈 문자열)."""
+    sentences = script.get("sentences") or []
+    prompts = [str(p or "").strip() for p in script.get("scene_prompts") or []]
+    if len(prompts) < len(sentences):
+        prompts += [""] * (len(sentences) - len(prompts))
+    return prompts[:len(sentences)]
+
+
+def build_scene_images(script, workdir):
+    """문장마다 그림 한 장: Gemini 생성 우선, 실패하면 그 문장 전용 스톡 사진."""
+    sentences = script.get("sentences") or []
+    prompts = scene_prompts_for(script)
+    queries = [str(q or "").strip() for q in (script.get("scene_queries") or [])]
+    legacy = [str(q or "").strip() for q in (script.get("image_queries") or [])]
+    images, used = [], set()
+    for index, sentence in enumerate(sentences):
+        prompt = prompts[index]
+        if prompt:
+            path = generate_scene_image(prompt, os.path.join(workdir, "ai_scene_%02d.png" % index))
+            if path:
+                images.append({"url": path, "credit": "", "fit": "cover",
+                               "alt": sentence[:60], "prompt": prompt, "source": "gemini"})
+                continue
+        query = queries[index] if index < len(queries) else ""
+        if not query and legacy:
+            query = legacy[index % len(legacy)]
+        found = extra_images([query], 1) if query else []
+        if not found:
+            for fallback in FALLBACK_SCENE_QUERIES:
+                found = extra_images([fallback], 1)
+                if found and found[0]["url"] not in used:
+                    break
+                found = []
+        if found and found[0]["url"] in used:
+            found = []
+        if found:
+            image = dict(found[0])
+            image["alt"] = sentence[:60]
+            used.add(image["url"])
+            images.append(image)
+            continue
+        # 끝까지 못 구하면 바로 앞 장면을 그대로 쓰거나, 빈 배경으로 둔다.
+        print("[Image] %d번째 문장 사진을 못 찾았습니다: %s" % (index + 1, query or "(query 없음)"))
+        if images:
+            images.append(dict(images[-1]))
+        else:
+            images.append({"url": "", "credit": "", "fit": "cover", "alt": sentence[:60]})
+    if images:
+        script["image_assignment"] = list(range(len(images)))
+    return images
+
+
+# ---------------------------------------------------------------------------
 # Script
 # ---------------------------------------------------------------------------
-SCRIPT_PROMPT = """너는 '유엠스포츠' 유튜브 쇼츠 작가다. 발·자세·운동 소재를 다룬다.
-아래 영어 블로그 글을 한국어 30~55초 쇼츠 대본으로 바꿔라.
+SCRIPT_PROMPT = """너는 '유엠스포츠'의 스포츠·자세 코치다.
+운동하다 불편을 겪는 사람에게, 영상 속에서 바로 말을 걸듯 쉽게 설명한다.
+아래 참고 글에서 말이 되는 원리 하나를 골라 30~55초 쇼츠 대본으로 만든다.
 
-규칙
-- 문장은 5~6개. 각 문장 25~45자, 구어체 존댓말.
-- 1문장: 궁금증을 만드는 훅(흔한 증상 -> 의외의 원인).
-- 중간: 왜 그런지(구조·근육 이름), 집에서 할 수 있는 자가 확인법.
-- 마지막: 오늘 바로 할 수 있는 행동 한 줄.
-- 숫자(횟수·거리·초)를 구체적으로 넣어라.
-- 과장, 공포 조장, 진단·치료 단정, 제품 판매 문구 금지.
-- 이모지와 영어 문장 금지.
-반드시 아래 JSON만 출력한다(주석·설명 없이).
+[대본]
+- 핵심 원리는 딱 하나만. 참고 글에 여러 내용이 있어도 하나만 남기고 나머지는 버린다.
+- 그 하나를 '왜 그런지 → 어떻게 확인하는지 → 오늘 뭐를 하면 되는지' 순서로 푼다.
+- 어려운 한자어·해부학 용어는 쓰지 않는다. 꼭 필요하면 바로 뒤에 일상어로 풀어 준다.
+  예: 배측굴곡 → "발목이 앞으로 꺾이는 것", 둔근 → "엉덩이 근육",
+      대퇴사두근 → "허벅지 앞쪽", 가동성 → "움직이는 범위"
+- 문장은 5~6개. 한 문장은 20~38자. 말하듯 짧게 끊는다.
+- 연결어로 리듬을 만든다: "그런데요", "여기서 문제는", "그래서", "이때" 처럼 자연스럽게.
+- 1문장은 누구나 겪는 장면으로 시작해 궁금증을 만든다.
+  (예: "스쿼트 내려가는데 발뒤꿈치가 먼저 들린다면")
+- 마지막 문장은 오늘 바로 해볼 행동 한 가지. 횟수·시간을 숫자로 넣는다.
+- 과장, 겁주기, 진단·치료 단정, 제품 판매 문구, 이모지, 영어 문장은 쓰지 않는다.
+- 존댓말로, 카메라 앞에서 말하듯 자연스럽게.
+
+[장면 프롬프트]
+- sentences와 개수가 똑같은 scene_prompts를 만든다. i번째 프롬프트는 i번째 문장이 말하는 바로 그 장면이다.
+- 영어로 쓴다. 그 문장의 구체적인 동작·부위·상황을 담는다.
+  (예: "athlete's heels lifting off the floor at the bottom of a barbell squat, close view of feet")
+- 인물·시점·배경을 분명히 하고, 세로 9:16 사진처럼 나오게 묘사한다.
+- 화면에 글자·로고·워터마크가 들어가면 안 된다.
+- 같은 장면을 반복하지 말고 문장마다 다른 그림이 되게 한다.
+- scene_queries: 같은 순서의 영어 스톡 사진 검색어(2~4단어). 사진 생성이 안 될 때 대신 쓴다.
+
+반드시 아래 JSON만 출력한다(설명·주석 없이).
 {{"title": "유튜브 제목(45자 이내, 궁금증 유발)",
   "sentences": ["...", "..."],
   "description": "설명 2~3문장 + 블로그 원문 링크",
   "tags": ["발목", "가동성", "스쿼트", "유엠스포츠"],
-  "image_queries": ["english photo search query 1", "query 2", "query 3"]}}
+  "scene_prompts": ["english image prompt for sentence 1", "..."],
+  "scene_queries": ["english stock search 1", "..."]}}
 
-블로그 제목: {title}
-본문:
+참고 글 제목: {title}
+참고 글 내용:
 {body}
 """
 
@@ -330,6 +515,13 @@ def parse_script_json(raw):
     data.setdefault("description", "")
     data.setdefault("tags", [])
     data.setdefault("image_queries", [])
+    data.setdefault("scene_prompts", [])
+    data.setdefault("scene_queries", [])
+    for key in ("scene_prompts", "scene_queries"):
+        values = data.get(key)
+        if not isinstance(values, list):
+            values = []
+        data[key] = [str(value or "").strip() for value in values]
     return data
 
 
@@ -350,6 +542,8 @@ def load_script(path):
     data.setdefault("tags", [])
     data.setdefault("images", [])
     data.setdefault("image_assignment", [])
+    data.setdefault("scene_prompts", [])
+    data.setdefault("scene_queries", [])
     return data
 
 
@@ -815,6 +1009,14 @@ def upload_video(video_path, title, description, tags, privacy="private", catego
 # Main
 # ---------------------------------------------------------------------------
 def prepare_images(script, post, workdir, target=4):
+    # 문장별 장면 프롬프트가 있으면 문장 수만큼 1:1로 만든다(말과 그림을 맞춤).
+    if any(scene_prompts_for(script)):
+        images = build_scene_images(script, workdir)
+        if images:
+            generated = sum(1 for image in images if image.get("source") == "gemini")
+            print("[Image] 문장별 장면 %d장 (Gemini 생성 %d장, 스톡 %d장)"
+                  % (len(images), generated, len(images) - generated))
+            return images
     images = [dict(image) for image in script.get("images") or []]
     if not images and post:
         images = extract_post_images(post.get("html", ""))[:2]
@@ -965,6 +1167,8 @@ def main(argv=None):
 
     if args.dry_run:
         print(json.dumps({"title": title, "sentences": script["sentences"],
+                          "scene_prompts": script.get("scene_prompts", []),
+                          "scene_queries": script.get("scene_queries", []),
                           "description": description}, ensure_ascii=False, indent=2))
         return 0
 

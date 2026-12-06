@@ -4,6 +4,7 @@ Run from the repository root:
     python3 -m unittest discover -s tests -v
 """
 
+import base64
 import io
 import json
 import os
@@ -348,6 +349,137 @@ class DuplicateUploadTests(unittest.TestCase):
         args = parser.parse_args(["--script", "x.json", "--state-file", "s.txt"])
         self.assertFalse(args.force)
         self.assertEqual(args.state_file, "s.txt")
+
+
+class SceneImageTests(unittest.TestCase):
+    """문장별 scene_prompts → Gemini 이미지 1:1, 실패 시 그 문장 전용 스톡 사진."""
+
+    def setUp(self):
+        make_short._image_state.update({"model": None, "failed": False})
+
+    def tearDown(self):
+        make_short._image_state.update({"model": None, "failed": False})
+
+    def test_parse_script_json_keeps_scene_prompts_and_queries(self):
+        raw = json.dumps({
+            "title": "T",
+            "sentences": ["첫 문장입니다", "둘째 문장입니다"],
+            "scene_prompts": [" athlete squatting, heels lifting ", "wall ankle stretch"],
+            "scene_queries": ["squat heels", "ankle stretch"],
+        }, ensure_ascii=False)
+        data = make_short.parse_script_json(raw)
+        self.assertEqual(data["sentences"], ["첫 문장입니다", "둘째 문장입니다"])
+        self.assertEqual(data["scene_prompts"],
+                         ["athlete squatting, heels lifting", "wall ankle stretch"])
+        self.assertEqual(data["scene_queries"], ["squat heels", "ankle stretch"])
+        self.assertEqual(len(data["scene_prompts"]), len(data["sentences"]))
+
+    def test_scene_prompts_for_pads_and_trims_to_sentence_count(self):
+        script = {"sentences": ["가", "나", "다"], "scene_prompts": ["p1"]}
+        self.assertEqual(make_short.scene_prompts_for(script), ["p1", "", ""])
+        script = {"sentences": ["가"], "scene_prompts": ["p1", "p2"]}
+        self.assertEqual(make_short.scene_prompts_for(script), ["p1"])
+
+    def test_build_scene_images_makes_one_gemini_image_per_sentence(self):
+        script = {"sentences": ["문장 하나", "문장 둘", "문장 셋"],
+                  "scene_prompts": ["squat heels lifting", "ankle wall stretch",
+                                    "runner landing on forefoot"],
+                  "scene_queries": ["squat", "ankle", "running"]}
+        prompts = []
+
+        def fake_generate(prompt, out_path, **kwargs):
+            prompts.append(prompt)
+            with open(out_path, "wb") as handle:
+                handle.write(b"png" * 500)
+            return out_path
+
+        with tempfile.TemporaryDirectory() as workdir, \
+                mock.patch.object(make_short, "generate_scene_image", side_effect=fake_generate), \
+                mock.patch.object(make_short, "extra_images",
+                                  side_effect=AssertionError("stock must not be used")):
+            images = make_short.build_scene_images(script, workdir)
+        self.assertEqual(len(images), 3)
+        self.assertEqual(prompts, script["scene_prompts"])
+        self.assertTrue(all(image["credit"] == "" for image in images))
+        self.assertTrue(all(image["source"] == "gemini" for image in images))
+        self.assertEqual(script["image_assignment"], [0, 1, 2])
+
+    def test_build_scene_images_falls_back_to_that_sentence_stock_query(self):
+        script = {"sentences": ["문장 하나", "문장 둘"],
+                  "scene_prompts": ["squat heels lifting", "ankle wall stretch"],
+                  "scene_queries": ["squat heels", "ankle stretch"]}
+        asked = []
+
+        def fake_extra(queries, limit, **kwargs):
+            asked.append(queries[0])
+            return [{"url": "https://images.pexels.com/" + queries[0].replace(" ", "-") + ".jpg",
+                     "credit": "사진: Pexels / Jason", "alt": "", "fit": "cover"}]
+
+        with tempfile.TemporaryDirectory() as workdir, \
+                mock.patch.object(make_short, "generate_scene_image", return_value=None), \
+                mock.patch.object(make_short, "extra_images", side_effect=fake_extra):
+            images = make_short.build_scene_images(script, workdir)
+        self.assertEqual(asked, ["squat heels", "ankle stretch"])
+        self.assertEqual(len(images), 2)
+        self.assertIn("squat-heels", images[0]["url"])
+        self.assertIn("ankle-stretch", images[1]["url"])
+        self.assertEqual(images[0]["credit"], "사진: Pexels / Jason")
+        self.assertEqual(script["image_assignment"], [0, 1])
+
+    def test_generate_scene_image_needs_a_key(self):
+        env = {k: v for k, v in os.environ.items() if k != "GEMINI_API_KEY"}
+        with tempfile.TemporaryDirectory() as workdir, \
+                mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(make_short.requests, "post",
+                                  side_effect=AssertionError("no network without a key")):
+            path = make_short.generate_scene_image(
+                "squat heels lifting", os.path.join(workdir, "scene.png"))
+        self.assertIsNone(path)
+
+    def test_generate_scene_image_writes_inline_image(self):
+        payload = base64.b64encode(b"\x89PNG" + b"0" * 4000).decode("ascii")
+        response = mock.MagicMock(status_code=200)
+        response.json.return_value = {"candidates": [{"content": {"parts": [
+            {"inlineData": {"mimeType": "image/png", "data": payload}}]}}]}
+        with tempfile.TemporaryDirectory() as workdir, \
+                mock.patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}), \
+                mock.patch.object(make_short.requests, "post", return_value=response) as post:
+            path = make_short.generate_scene_image(
+                "squat heels lifting", os.path.join(workdir, "scene.png"))
+            self.assertIsNotNone(path)
+            self.assertGreater(os.path.getsize(path), 1000)
+        sent = post.call_args.kwargs["json"]
+        self.assertEqual(sent["generationConfig"]["imageConfig"]["aspectRatio"], "9:16")
+        self.assertIn("9:16", sent["contents"][0]["parts"][0]["text"])
+
+    def test_generate_scene_image_tires_imagen_when_gemini_is_refused(self):
+        refused = mock.MagicMock(status_code=404, text="model not found")
+        ok = mock.MagicMock(status_code=200)
+        ok.json.return_value = {"predictions": [
+            {"bytesBase64Encoded": base64.b64encode(b"\x89PNG" + b"1" * 4000).decode("ascii")}]}
+        calls = []
+
+        def fake_post(url, **kwargs):
+            calls.append(url)
+            return ok if url.endswith(":predict") else refused
+
+        with tempfile.TemporaryDirectory() as workdir, \
+                mock.patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}), \
+                mock.patch.object(make_short.requests, "post", side_effect=fake_post):
+            path = make_short.generate_scene_image(
+                "squat heels lifting", os.path.join(workdir, "scene.png"))
+        self.assertIsNotNone(path)
+        self.assertTrue(any(url.endswith(":predict") for url in calls))
+
+    def test_script_prompt_is_a_coach_talking_not_a_translation(self):
+        prompt = make_short.SCRIPT_PROMPT
+        self.assertIn("코치", prompt)
+        self.assertIn("scene_prompts", prompt)
+        self.assertIn("20~38자", prompt)
+        self.assertIn("발목이 앞으로 꺾이는 것", prompt)
+        self.assertNotIn("바꿔라", prompt)
+        self.assertNotIn("번역", prompt)
+        self.assertNotIn("image_queries", prompt)
 
 
 if __name__ == "__main__":
