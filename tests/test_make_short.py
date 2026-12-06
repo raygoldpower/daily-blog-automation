@@ -4,10 +4,14 @@ Run from the repository root:
     python3 -m unittest discover -s tests -v
 """
 
+import io
+import json
 import os
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
@@ -200,6 +204,150 @@ class DescriptionTests(unittest.TestCase):
         text = make_short.build_description(script)
         self.assertNotIn("사진:", text)
         self.assertIn("#발목", text)
+
+
+class DuplicateUploadTests(unittest.TestCase):
+    """같은 글을 두 번 올리지 않는 상태 파일 동작 (업로드/렌더는 모두 모의 처리)."""
+
+    OLD_URL = "https://curiousmantor.blogspot.com/2026/12/old-post.html"
+    NEW_URL = "https://curiousmantor.blogspot.com/2026/12/new-post.html"
+
+    def _post(self, url):
+        return {"title": "Test post", "url": url,
+                "published": "2026-12-07T00:00:00+09:00", "html": "<p>본문</p>"}
+
+    def _script_file(self, workdir):
+        path = os.path.join(workdir, "script.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({"title": "제목", "sentences": ["첫 문장", "둘째 문장"],
+                       "tags": ["발목"], "images": []}, handle, ensure_ascii=False)
+        return path
+
+    def _state_file(self, workdir, url=None):
+        path = os.path.join(workdir, "last_short_url.txt")
+        if url is not None:
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(url + "\n")
+        return path
+
+    def test_read_and_write_state_round_trip(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            state = self._state_file(workdir)
+            self.assertEqual(make_short.read_last_url(state), "")
+            self.assertFalse(make_short.already_uploaded(self.OLD_URL, state))
+            make_short.write_last_url(self.OLD_URL, state)
+            self.assertEqual(make_short.read_last_url(state), self.OLD_URL)
+            self.assertTrue(make_short.already_uploaded(self.OLD_URL, state))
+            self.assertTrue(make_short.already_uploaded(self.OLD_URL + "/", state))
+            self.assertFalse(make_short.already_uploaded(self.NEW_URL, state))
+
+    def test_shipped_state_file_records_2026_12_06_post(self):
+        recorded = make_short.read_last_url()
+        self.assertEqual(
+            recorded,
+            "https://curiousmantor.blogspot.com/2026/12/squat-running-ankle-dorsiflexion-knee.html")
+
+    def test_main_skips_recorded_post_without_rendering(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            state = self._state_file(workdir, self.OLD_URL)
+            out = os.path.join(workdir, "short.mp4")
+            buffer = io.StringIO()
+            with mock.patch.object(make_short, "fetch_posts",
+                                   return_value=[self._post(self.OLD_URL)]), \
+                    mock.patch.object(make_short, "render",
+                                      side_effect=AssertionError("must not render")), \
+                    mock.patch.object(make_short, "upload_video",
+                                      side_effect=AssertionError("must not upload")), \
+                    mock.patch.object(make_short, "generate_script",
+                                      side_effect=AssertionError("must not call the model")), \
+                    redirect_stdout(buffer):
+                code = make_short.main(["--upload", "--out", out, "--state-file", state])
+            self.assertEqual(code, 0)
+            self.assertIn("[Skip] Already uploaded for " + self.OLD_URL, buffer.getvalue())
+            self.assertFalse(os.path.exists(out))
+
+    def test_main_new_post_renders_and_records_url_after_upload(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            state = self._state_file(workdir, self.OLD_URL)
+            out = os.path.join(workdir, "short.mp4")
+            script = self._script_file(workdir)
+
+            def fake_render(script, post, out_path, workdir_, **kwargs):
+                with open(out_path, "wb") as handle:
+                    handle.write(b"video")
+                return out_path
+
+            buffer = io.StringIO()
+            with mock.patch.object(make_short, "fetch_posts",
+                                   return_value=[self._post(self.NEW_URL)]), \
+                    mock.patch.object(make_short, "render", side_effect=fake_render), \
+                    mock.patch.object(make_short, "upload_video",
+                                      return_value=("https://youtu.be/abc",
+                                                    {"status": {"privacyStatus": "private"}})), \
+                    redirect_stdout(buffer):
+                code = make_short.main(["--upload", "--script", script, "--out", out,
+                                        "--no-bgm", "--state-file", state])
+            self.assertEqual(code, 0)
+            self.assertIn("[Upload] https://youtu.be/abc", buffer.getvalue())
+            self.assertEqual(make_short.read_last_url(state), self.NEW_URL)
+
+    def test_main_force_renders_the_recorded_post(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            state = self._state_file(workdir, self.OLD_URL)
+            out = os.path.join(workdir, "short.mp4")
+            script = self._script_file(workdir)
+            uploaded = []
+
+            def fake_render(script, post, out_path, workdir_, **kwargs):
+                with open(out_path, "wb") as handle:
+                    handle.write(b"video")
+                return out_path
+
+            def fake_upload(*args, **kwargs):
+                uploaded.append(True)
+                return "https://youtu.be/force", {"status": {"privacyStatus": "private"}}
+
+            with mock.patch.object(make_short, "fetch_posts",
+                                   return_value=[self._post(self.OLD_URL)]), \
+                    mock.patch.object(make_short, "render", side_effect=fake_render), \
+                    mock.patch.object(make_short, "upload_video", side_effect=fake_upload), \
+                    redirect_stdout(io.StringIO()):
+                code = make_short.main(["--upload", "--force", "--script", script,
+                                        "--out", out, "--no-bgm", "--state-file", state])
+            self.assertEqual(code, 0)
+            self.assertEqual(uploaded, [True])
+            self.assertEqual(make_short.read_last_url(state), self.OLD_URL)
+
+    def test_main_without_upload_keeps_state_untouched(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            state = self._state_file(workdir, self.OLD_URL)
+            out = os.path.join(workdir, "short.mp4")
+            script = self._script_file(workdir)
+
+            def fake_render(script, post, out_path, workdir_, **kwargs):
+                with open(out_path, "wb") as handle:
+                    handle.write(b"video")
+                return out_path
+
+            with mock.patch.object(make_short, "fetch_posts",
+                                   return_value=[self._post(self.NEW_URL)]), \
+                    mock.patch.object(make_short, "render", side_effect=fake_render), \
+                    mock.patch.object(make_short, "upload_video",
+                                      side_effect=AssertionError("must not upload")), \
+                    redirect_stdout(io.StringIO()):
+                code = make_short.main(["--script", script, "--out", out,
+                                        "--no-bgm", "--state-file", state])
+            self.assertEqual(code, 0)
+            self.assertEqual(make_short.read_last_url(state), self.OLD_URL)
+
+    def test_parser_accepts_state_and_force_flags(self):
+        parser = make_short.build_parser()
+        args = parser.parse_args(["--script", "x.json", "--force"])
+        self.assertTrue(args.force)
+        self.assertEqual(args.state_file, make_short.DEFAULT_STATE_FILE)
+        args = parser.parse_args(["--script", "x.json", "--state-file", "s.txt"])
+        self.assertFalse(args.force)
+        self.assertEqual(args.state_file, "s.txt")
 
 
 if __name__ == "__main__":

@@ -20,6 +20,12 @@ Usage
     python3 make_short.py --script script.json --out short.mp4      # fixed script
     python3 make_short.py --dry-run                                 # print the script only
     python3 make_short.py --upload --privacy private --out short.mp4
+    python3 make_short.py --upload --force            # 이미 올린 글도 다시 만들기
+
+같은 글을 두 번 올리지 않는다: --state-file(기본 assets/last_short_url.txt)에 기록된
+글 URL과 최신 글이 같으면 영상 생성·업로드를 건너뛰고 `[Skip] Already uploaded for ...`
+를 출력한 뒤 exit 0으로 끝난다. 업로드에 성공한 새 글의 URL을 그 파일에 기록한다.
+(워크플로는 기록이 바뀌면 그 파일을 자동 커밋·푸시한다.)
 
 Environment (all optional)
     GEMINI_API_KEY / ANTHROPIC_API_KEY / GROQ_API_KEY   script generation
@@ -27,6 +33,7 @@ Environment (all optional)
     YT_CLIENT_ID / YT_CLIENT_SECRET / YT_REFRESH_TOKEN     upload
     SHORTS_VOICE (default ko-KR-InJoonNeural), SHORTS_RATE (default -2%)
     SHORTS_BGM (default assets/umsports_bgm.mp3), SHORTS_BGM_VOLUME (default 0.11)
+    SHORTS_STATE_FILE (default assets/last_short_url.txt)   already-uploaded post URL
 """
 
 import argparse
@@ -53,6 +60,7 @@ DEFAULT_FEED = "https://curiousmantor.blogspot.com/feeds/posts/default"
 DEFAULT_VOICE = os.environ.get("SHORTS_VOICE", "ko-KR-InJoonNeural")
 DEFAULT_RATE = os.environ.get("SHORTS_RATE", "-2%")
 DEFAULT_BGM = os.environ.get("SHORTS_BGM", "assets/umsports_bgm.mp3")
+DEFAULT_STATE_FILE = os.environ.get("SHORTS_STATE_FILE", "assets/last_short_url.txt")
 DEFAULT_BGM_VOLUME = float(os.environ.get("SHORTS_BGM_VOLUME", "0.11"))
 BGM_FADE_OUT = 1.5       # seconds of fade at the end of the bed
 WIDTH, HEIGHT, FPS = 1080, 1920, 30
@@ -711,6 +719,45 @@ def resolve_local_image(url):
     return None
 
 
+# ---------------------------------------------------------------------------
+# Upload state (skip a post that already went out as a short)
+# ---------------------------------------------------------------------------
+def _state_path(state_file=None):
+    """Absolute path of the state file; relative paths are read from the repo."""
+    path = str(state_file or DEFAULT_STATE_FILE)
+    if os.path.isabs(path):
+        return path
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), path)
+
+
+def read_last_url(state_file=None):
+    """The blog post URL already uploaded as a short ('' when none is recorded)."""
+    try:
+        with open(_state_path(state_file), encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if line and not line.startswith("#"):
+                    return line
+    except OSError:
+        pass
+    return ""
+
+
+def write_last_url(url, state_file=None):
+    """Record `url` as uploaded; returns the file that was written."""
+    path = _state_path(state_file)
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(str(url).strip() + "\n")
+    return path
+
+
+def already_uploaded(post_url, state_file=None):
+    """True when `post_url` is the one the state file already records."""
+    last = read_last_url(state_file)
+    return bool(last) and bool(post_url) and last.rstrip("/") == post_url.rstrip("/")
+
+
 def download(url, out_path, timeout=60):
     response = requests.get(url, headers=UA, timeout=timeout)
     response.raise_for_status()
@@ -872,6 +919,11 @@ def build_parser():
     parser.add_argument("--upload", action="store_true")
     parser.add_argument("--privacy", default="private",
                         choices=["private", "unlisted", "public"])
+    parser.add_argument("--state-file", default=DEFAULT_STATE_FILE,
+                        help="file remembering the blog post already turned into a short "
+                             "(default: %s)" % DEFAULT_STATE_FILE)
+    parser.add_argument("--force", action="store_true",
+                        help="render and upload even when the latest post was already uploaded")
     return parser
 
 
@@ -887,6 +939,14 @@ def main(argv=None):
         raise SystemExit("feed returned no posts")
     post = posts[args.post_index]
     print("[Post] " + post["title"] + "  " + post["url"])
+
+    # 같은 글을 두 번 올리지 않는다. 이미 올린 URL이면 만들지도, 올리지도 않고 정상 종료.
+    # (--force 로 강제, --dry-run 은 확인용이라 건너뛰지 않는다.)
+    if args.force:
+        print("[State] --force: 기존 기록을 무시하고 진행합니다")
+    elif not args.dry_run and already_uploaded(post["url"], args.state_file):
+        print("[Skip] Already uploaded for " + post["url"])
+        return 0
 
     if args.script:
         script = load_script(args.script)
@@ -928,6 +988,9 @@ def main(argv=None):
         url, data = upload_video(out_path, title, description,
                                  script.get("tags", []), privacy=args.privacy)
         print("[Upload] " + url + " (" + data["status"]["privacyStatus"] + ")")
+        # 업로드에 성공한 뒤에만 기록한다(다음 실행이 같은 글을 다시 올리지 않도록).
+        saved = write_last_url(post["url"], args.state_file)
+        print("[State] " + post["url"] + " -> " + saved)
     return 0
 
 
