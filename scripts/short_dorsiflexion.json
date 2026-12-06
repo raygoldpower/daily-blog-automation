@@ -26,30 +26,34 @@
   ],
   "images": [
     {
-      "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f9/Woman_doing_squat_workout_in_gym_with_barbell%2C_back_view.jpg/1280px-Woman_doing_squat_workout_in_gym_with_barbell%2C_back_view.jpg",
-      "credit": "사진: Wikimedia Commons / Nenad Stojkovic (CC BY 2.0)",
+      "url": "assets/scenes/dorsiflexion/scene_1.png",
+      "credit": "",
       "fit": "cover"
     },
     {
-      "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/26/Close-up_of_a_determined_athlete_running_on_a_treadmill.jpg/1280px-Close-up_of_a_determined_athlete_running_on_a_treadmill.jpg",
-      "credit": "사진: Wikimedia Commons / Shixart1985 (CC BY 2.0)",
+      "url": "assets/scenes/dorsiflexion/scene_2.png",
+      "credit": "",
       "fit": "cover"
     },
     {
-      "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/36/Man_running_down_side_of_road_%28Unsplash%29.jpg/1280px-Man_running_down_side_of_road_%28Unsplash%29.jpg",
-      "credit": "사진: Unsplash / Tikkho Maciel",
+      "url": "assets/scenes/dorsiflexion/scene_3.png",
+      "credit": "",
       "fit": "cover"
     },
     {
-      "url": "https://images.unsplash.com/photo-1780954118461-103b147a7d62?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&q=80&w=1080",
-      "credit": "사진: Unsplash / Dmytro Koplyk",
+      "url": "assets/scenes/dorsiflexion/scene_4.png",
+      "credit": "",
       "fit": "cover"
     },
     {
-      "url": "https://upload.wikimedia.org/wikipedia/commons/5/52/Exercise_Heel_Raise_One_Leg.png",
-      "credit": "사진: Wikimedia Commons / BruceBlaus (CC BY-SA 4.0)",
-      "fit": "contain",
-      "crop": "crop=iw/2:ih*0.88:0:0"
+      "url": "assets/scenes/dorsiflexion/scene_5.png",
+      "credit": "",
+      "fit": "cover"
+    },
+    {
+      "url": "assets/scenes/dorsiflexion/scene_6.png",
+      "credit": "",
+      "fit": "cover"
     }
   ],
   "image_assignment": [
@@ -58,6 +62,6 @@
     2,
     3,
     4,
-    2
+    5
   ]
 }

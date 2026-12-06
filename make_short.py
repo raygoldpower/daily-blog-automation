@@ -5,8 +5,11 @@ Pipeline
       -> Korean 4-6 sentence script (LLM when a key is configured, or --script)
       -> edge-tts narration (one clip per sentence)
       -> 3-4 photos (the post's own photos first, then Unsplash/Pexels/Pixabay,
-         then Wikimedia Commons) with a "사진: <source> / <author>" credit line
+         then Wikimedia Commons) with a "사진: <source> / <author>" credit line;
+         a local image path (assets/scenes/...) with an empty credit renders
+         without any credit line
       -> FFmpeg: 1080x1920, slow zoom, cross-fades, ASS subtitles (2 fixed lines)
+      -> optional BGM mixed far below the narration (assets/umsports_bgm.mp3)
       -> optional YouTube upload (private by default)
 
 Nothing here changes the Blogger publishing path in main.py/main2.py: this module
@@ -22,7 +25,8 @@ Environment (all optional)
     GEMINI_API_KEY / ANTHROPIC_API_KEY / GROQ_API_KEY   script generation
     UNSPLASH_ACCESS_KEY / PEXELS_API_KEY / PIXABAY_API_KEY  extra photos
     YT_CLIENT_ID / YT_CLIENT_SECRET / YT_REFRESH_TOKEN     upload
-    SHORTS_VOICE (default ko-KR-SunHiNeural), SHORTS_RATE (default +8%)
+    SHORTS_VOICE (default ko-KR-InJoonNeural), SHORTS_RATE (default -2%)
+    SHORTS_BGM (default assets/umsports_bgm.mp3), SHORTS_BGM_VOLUME (default 0.11)
 """
 
 import argparse
@@ -45,8 +49,12 @@ except Exception:  # pragma: no cover - make_short stays usable on its own
     blog_main = None
 
 DEFAULT_FEED = "https://curiousmantor.blogspot.com/feeds/posts/default"
-DEFAULT_VOICE = os.environ.get("SHORTS_VOICE", "ko-KR-SunHiNeural")
-DEFAULT_RATE = os.environ.get("SHORTS_RATE", "+8%")
+# 채널 공통 '전문가 톤': 차분하고 신뢰감 있는 한국어 남성 음성.
+DEFAULT_VOICE = os.environ.get("SHORTS_VOICE", "ko-KR-InJoonNeural")
+DEFAULT_RATE = os.environ.get("SHORTS_RATE", "-2%")
+DEFAULT_BGM = os.environ.get("SHORTS_BGM", "assets/umsports_bgm.mp3")
+DEFAULT_BGM_VOLUME = float(os.environ.get("SHORTS_BGM_VOLUME", "0.11"))
+BGM_FADE_OUT = 1.5       # seconds of fade at the end of the bed
 WIDTH, HEIGHT, FPS = 1080, 1920, 30
 SCENE_GAP = 0.5          # silence between sentences; also the cross-fade length
 SUB_MAX_CHARS = 16       # one subtitle line
@@ -632,6 +640,30 @@ def find_font_dir():
     return None
 
 
+def mix_bgm(voice_path, bgm_path, out_path, volume=DEFAULT_BGM_VOLUME,
+            fade_out=BGM_FADE_OUT):
+    """Lay an instrumental bed far below the narration, fading out at the end."""
+    total = probe_duration(voice_path)
+    fade_start = max(total - fade_out, 0.0)
+    graph = (
+        "[1:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,"
+        "volume=%.3f,atrim=0:%.3f,asetpts=N/SR/TB,"
+        "afade=t=out:st=%.3f:d=%.3f[bg];"
+        "[0:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[voice];"
+        "[voice][bg]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
+        "loudnorm=I=-14:TP=-1.5:LRA=11[a]"
+        % (volume, total, fade_start, fade_out)
+    )
+    subprocess.run(
+        ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+         "-i", voice_path, "-stream_loop", "-1", "-i", bgm_path,
+         "-filter_complex", graph, "-map", "[a]",
+         "-c:a", "aac", "-b:a", "160k", "-t", "%.3f" % total, out_path],
+        check=True,
+    )
+    return out_path
+
+
 def burn_and_mux(video_path, audio_path, ass_path, out_path):
     font_dir = find_font_dir()
     ass_filter = "ass=" + ass_path.replace("\\", "/").replace(":", "\\:")
@@ -658,6 +690,25 @@ def extract_frame(video_path, out_path, seconds=1.5):
         check=True,
     )
     return out_path
+
+
+def resolve_local_image(url):
+    """Absolute path when `url` is an image already on disk, else None.
+
+    Local scene images are stored relative to the repository root
+    (assets/scenes/dorsiflexion/scene_1.png), so both the repo directory and
+    the current working directory are tried before giving up.
+    """
+    if not url or re.match(r"^https?://", str(url), flags=re.I):
+        return None
+    bases = [os.path.dirname(os.path.abspath(__file__))]
+    if os.getcwd() not in bases:
+        bases.append(os.getcwd())
+    for base in bases:
+        candidate = str(url) if os.path.isabs(str(url)) else os.path.join(base, str(url))
+        if os.path.isfile(candidate):
+            return candidate
+    return None
 
 
 def download(url, out_path, timeout=60):
@@ -733,7 +784,8 @@ def prepare_images(script, post, workdir, target=4):
     return images[:max(target, len(images))]
 
 
-def render(script, post, out_path, workdir, frame_path=None):
+def render(script, post, out_path, workdir, frame_path=None, bgm=None,
+           bgm_volume=DEFAULT_BGM_VOLUME):
     sentences = script["sentences"]
     images = prepare_images(script, post, workdir)
     script["images"] = images
@@ -771,8 +823,8 @@ def render(script, post, out_path, workdir, frame_path=None):
     scene_paths = []
     for index, sentence in enumerate(sentences):
         image = images[assignment[index]]
-        local = None
-        if image.get("url"):
+        local = resolve_local_image(image.get("url"))
+        if local is None and image.get("url"):
             local = download(image["url"], os.path.join(workdir, "img_%02d.jpg" % index))
         scene = os.path.join(workdir, "scene_%02d.mp4" % index)
         render_scene(local, render_durations[index], scene,
@@ -789,6 +841,10 @@ def render(script, post, out_path, workdir, frame_path=None):
 
     print("[4/5] audio")
     audio = concat_audio(audio_paths, durations, os.path.join(workdir, "voice.m4a"))
+    if bgm:
+        audio = mix_bgm(audio, bgm, os.path.join(workdir, "voice_bgm.m4a"),
+                        volume=bgm_volume)
+        print("      BGM %.0f%%: %s" % (bgm_volume * 100, bgm))
 
     print("[5/5] burn subtitles + mux")
     burn_and_mux(base, audio, ass_path, out_path)
@@ -797,7 +853,7 @@ def render(script, post, out_path, workdir, frame_path=None):
     return out_path
 
 
-def main(argv=None):
+def build_parser():
     parser = argparse.ArgumentParser(description="Blog post -> Korean YouTube Short")
     parser.add_argument("--feed", default=DEFAULT_FEED)
     parser.add_argument("--post-index", type=int, default=0)
@@ -807,10 +863,20 @@ def main(argv=None):
     parser.add_argument("--work-dir", help="scratch directory (kept for inspection)")
     parser.add_argument("--voice", default=DEFAULT_VOICE)
     parser.add_argument("--rate", default=DEFAULT_RATE)
+    parser.add_argument("--bgm", default=DEFAULT_BGM,
+                        help="instrumental bed mixed under the narration")
+    parser.add_argument("--bgm-volume", type=float, default=DEFAULT_BGM_VOLUME,
+                        help="BGM level relative to the narration (0.10-0.12)")
+    parser.add_argument("--no-bgm", action="store_true", help="render without BGM")
     parser.add_argument("--dry-run", action="store_true", help="print the script and stop")
     parser.add_argument("--upload", action="store_true")
     parser.add_argument("--privacy", default="private",
                         choices=["private", "unlisted", "public"])
+    return parser
+
+
+def main(argv=None):
+    parser = build_parser()
     args = parser.parse_args(argv)
 
     workdir = args.work_dir or tempfile.mkdtemp(prefix="short_")
@@ -842,9 +908,14 @@ def main(argv=None):
                           "description": description}, ensure_ascii=False, indent=2))
         return 0
 
+    bgm = None if args.no_bgm else resolve_local_image(args.bgm)
+    if not args.no_bgm and not bgm:
+        print("[BGM] not found - rendering narration only: " + str(args.bgm))
+
     out_path = args.out or os.path.join("downloads", "short.mp4")
     os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
-    render(script, post, out_path, workdir, frame_path=args.frame)
+    render(script, post, out_path, workdir, frame_path=args.frame,
+           bgm=bgm, bgm_volume=args.bgm_volume)
     meta_path = os.path.splitext(out_path)[0] + ".json"
     with open(meta_path, "w", encoding="utf-8") as handle:
         json.dump({"title": title, "description": description,

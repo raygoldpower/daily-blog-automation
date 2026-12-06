@@ -67,6 +67,19 @@ class SubtitleTests(unittest.TestCase):
             self.assertGreaterEqual(cue["start"], 0.0)
             self.assertLessEqual(cue["end"], 4.0 + 1e-6)
 
+    def test_build_ass_skips_empty_credit(self):
+        cues = [{"start": 0.0, "end": 2.0, "text": "한 줄"}]
+        spans = [(0.0, 2.5), (2.5, 5.0)]
+        with tempfile.TemporaryDirectory() as workdir:
+            path = os.path.join(workdir, "subs.ass")
+            make_short.build_ass(cues, ["", "사진: Unsplash / 홍길동"], spans, 6.0, path)
+            with open(path, encoding="utf-8") as handle:
+                body = handle.read()
+        credits = [line for line in body.splitlines() if ",Credit," in line]
+        self.assertEqual(len(credits), 1)
+        self.assertIn("홍길동", credits[0])
+        self.assertEqual(body.count("사진:"), 1)
+
     def test_build_ass_contains_credit_and_brand(self):
         cues = [{"start": 0.0, "end": 2.0, "text": "첫 줄\n둘째 줄"}]
         spans = [(0.0, 2.5)]
@@ -79,6 +92,51 @@ class SubtitleTests(unittest.TestCase):
         self.assertIn("사진: Unsplash / 홍길동", body)
         self.assertIn(make_short.BRAND_TAG, body)
         self.assertIn("첫 줄\\N둘째 줄", body)
+
+
+class ImageSourceTests(unittest.TestCase):
+    def test_local_image_path_resolves_against_repo_root(self):
+        path = make_short.resolve_local_image("assets/scenes/dorsiflexion/scene_1.png")
+        self.assertIsNotNone(path)
+        self.assertTrue(os.path.isfile(path))
+        self.assertTrue(path.endswith(os.path.join("dorsiflexion", "scene_1.png")))
+
+    def test_local_image_path_ignores_remote_and_missing(self):
+        self.assertIsNone(make_short.resolve_local_image("https://images.unsplash.com/x.jpg"))
+        self.assertIsNone(make_short.resolve_local_image("assets/scenes/nope.png"))
+        self.assertIsNone(make_short.resolve_local_image(""))
+
+    def test_shipped_script_uses_six_local_scenes_without_credit(self):
+        script = make_short.load_script(
+            os.path.join(ROOT, "scripts", "short_dorsiflexion.json"))
+        self.assertEqual(len(script["sentences"]), 6)
+        self.assertEqual(len(script["images"]), 6)
+        self.assertEqual(script["image_assignment"], [0, 1, 2, 3, 4, 5])
+        for image in script["images"]:
+            self.assertEqual(image["credit"], "")
+            self.assertTrue(make_short.resolve_local_image(image["url"]))
+
+
+class VoiceAndBgmTests(unittest.TestCase):
+    def test_default_voice_is_calm_male(self):
+        self.assertEqual(make_short.DEFAULT_VOICE, "ko-KR-InJoonNeural")
+        self.assertEqual(make_short.DEFAULT_RATE, "-2%")
+
+    def test_default_bgm_asset_is_shipped(self):
+        self.assertIsNotNone(make_short.resolve_local_image(make_short.DEFAULT_BGM))
+        self.assertTrue(0.05 <= make_short.DEFAULT_BGM_VOLUME <= 0.15)
+
+    def test_main_accepts_bgm_flags(self):
+        parser = make_short.build_parser()
+        args = parser.parse_args(["--script", "x.json", "--out", "o.mp4"])
+        self.assertEqual(args.bgm, make_short.DEFAULT_BGM)
+        self.assertAlmostEqual(args.bgm_volume, make_short.DEFAULT_BGM_VOLUME)
+        self.assertFalse(args.no_bgm)
+
+        args = parser.parse_args(["--script", "x", "--no-bgm",
+                                  "--bgm-volume", "0.10"])
+        self.assertTrue(args.no_bgm)
+        self.assertAlmostEqual(args.bgm_volume, 0.10)
 
 
 class ScriptTests(unittest.TestCase):
@@ -129,6 +187,19 @@ class PostTests(unittest.TestCase):
         self.assertEqual(make_short._source_of("https://images.pexels.com/a"), "Pexels")
         self.assertEqual(
             make_short._source_of("https://upload.wikimedia.org/a"), "Wikimedia Commons")
+
+
+class DescriptionTests(unittest.TestCase):
+    def test_description_without_credits_has_no_credit_line(self):
+        script = {
+            "sentences": ["첫 문장"],
+            "post_url": "https://curiousmantor.blogspot.com/2026/12/x.html",
+            "tags": ["발목"],
+            "images": [{"credit": ""}, {"credit": ""}],
+        }
+        text = make_short.build_description(script)
+        self.assertNotIn("사진:", text)
+        self.assertIn("#발목", text)
 
 
 if __name__ == "__main__":
