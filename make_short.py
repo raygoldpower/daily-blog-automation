@@ -1,0 +1,859 @@
+"""Blog post -> Korean YouTube Short (1080x1920) renderer.
+
+Pipeline
+    latest post of a Blogger feed (default: blog 1, curiousmantor)
+      -> Korean 4-6 sentence script (LLM when a key is configured, or --script)
+      -> edge-tts narration (one clip per sentence)
+      -> 3-4 photos (the post's own photos first, then Unsplash/Pexels/Pixabay,
+         then Wikimedia Commons) with a "사진: <source> / <author>" credit line
+      -> FFmpeg: 1080x1920, slow zoom, cross-fades, ASS subtitles (2 fixed lines)
+      -> optional YouTube upload (private by default)
+
+Nothing here changes the Blogger publishing path in main.py/main2.py: this module
+only reads the public blog feed and, when asked, uploads a video.
+
+Usage
+    python3 make_short.py --out downloads/short.mp4                 # LLM script
+    python3 make_short.py --script script.json --out short.mp4      # fixed script
+    python3 make_short.py --dry-run                                 # print the script only
+    python3 make_short.py --upload --privacy private --out short.mp4
+
+Environment (all optional)
+    GEMINI_API_KEY / ANTHROPIC_API_KEY / GROQ_API_KEY   script generation
+    UNSPLASH_ACCESS_KEY / PEXELS_API_KEY / PIXABAY_API_KEY  extra photos
+    YT_CLIENT_ID / YT_CLIENT_SECRET / YT_REFRESH_TOKEN     upload
+    SHORTS_VOICE (default ko-KR-SunHiNeural), SHORTS_RATE (default +8%)
+"""
+
+import argparse
+import asyncio
+import html as html_lib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.parse
+
+import requests
+
+try:  # image helpers already used by the blog pipeline
+    import main as blog_main
+except Exception:  # pragma: no cover - make_short stays usable on its own
+    blog_main = None
+
+DEFAULT_FEED = "https://curiousmantor.blogspot.com/feeds/posts/default"
+DEFAULT_VOICE = os.environ.get("SHORTS_VOICE", "ko-KR-SunHiNeural")
+DEFAULT_RATE = os.environ.get("SHORTS_RATE", "+8%")
+WIDTH, HEIGHT, FPS = 1080, 1920, 30
+SCENE_GAP = 0.5          # silence between sentences; also the cross-fade length
+SUB_MAX_CHARS = 16       # one subtitle line
+SUB_STYLE = "Noto Sans CJK KR"
+FONT_FILE_HINTS = (
+    "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/pickle-hwp/NotoSansCJKkr-Regular.otf",
+)
+BRAND_TAG = "유엠스포츠 · UM SPORTS"
+UA = {"User-Agent": "UMSports-Shorts/1.0 (blog video renderer)"}
+YOUTUBE_UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/videos"
+
+
+# ---------------------------------------------------------------------------
+# Blog post
+# ---------------------------------------------------------------------------
+def fetch_posts(feed_url=DEFAULT_FEED, count=5, timeout=30):
+    """Return the newest posts of a public Blogger feed."""
+    response = requests.get(
+        feed_url, params={"alt": "json", "max-results": count}, headers=UA, timeout=timeout
+    )
+    response.raise_for_status()
+    entries = response.json()["feed"].get("entry", [])
+    posts = []
+    for entry in entries:
+        alternate = [link["href"] for link in entry.get("link", [])
+                     if link.get("rel") == "alternate"]
+        posts.append({
+            "title": entry["title"]["$t"],
+            "url": alternate[0] if alternate else "",
+            "published": entry["published"]["$t"],
+            "html": entry.get("content", {}).get("$t", ""),
+        })
+    return posts
+
+
+def strip_html(html):
+    text = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", html or "", flags=re.S | re.I)
+    text = re.sub(r"<br\s*/?>", "\n", text, flags=re.I)
+    text = re.sub(r"</(p|div|h[1-6]|li|tr)>", "\n", text, flags=re.I)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = html_lib.unescape(text)
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n\s*\n+", "\n", text)
+    return text.strip()
+
+
+def post_text(post, limit=6000):
+    return strip_html(post.get("html", ""))[:limit]
+
+
+def extract_post_images(post_html):
+    """Photos embedded in the post, with the credit comment main.py writes."""
+    images = []
+    for match in re.finditer(r"<img\b[^>]*>", post_html or "", flags=re.I):
+        tag = match.group(0)
+        src = re.search(r'src="([^"]+)"', tag)
+        if not src:
+            continue
+        url = html_lib.unescape(src.group(1))
+        if not url.lower().startswith("http"):
+            continue
+        alt = re.search(r'alt="([^"]*)"', tag)
+        credit = "사진: " + _source_of(url)
+        tail = post_html[match.end():match.end() + 400]
+        found = re.search(r"image credit:\s*([A-Za-z]+)\s+(.+?)\s+(https?://\S+)", tail)
+        if found:
+            author = html_lib.unescape(found.group(2)).strip()
+            credit = "사진: " + found.group(1) + " / " + author
+        images.append({
+            "url": url,
+            "credit": credit,
+            "alt": html_lib.unescape(alt.group(1)) if alt else "",
+            "fit": "cover",
+        })
+    # drop duplicates while keeping order
+    seen, unique = set(), []
+    for image in images:
+        if image["url"] in seen:
+            continue
+        seen.add(image["url"])
+        unique.append(image)
+    return unique
+
+
+def _source_of(url):
+    host = urllib.parse.urlparse(url).netloc.lower()
+    if "unsplash" in host:
+        return "Unsplash"
+    if "pexels" in host:
+        return "Pexels"
+    if "pixabay" in host:
+        return "Pixabay"
+    if "wikimedia" in host or "wikipedia" in host:
+        return "Wikimedia Commons"
+    return host
+
+
+def search_commons(query, count=6, timeout=25):
+    """Keyless fallback: Wikimedia Commons photos/illustrations with licence."""
+    try:
+        response = requests.get(
+            "https://commons.wikimedia.org/w/api.php",
+            params={
+                "action": "query", "format": "json", "generator": "search",
+                "gsrsearch": query, "gsrnamespace": 6, "gsrlimit": count,
+                "prop": "imageinfo", "iiprop": "url|size|extmetadata",
+                "iiurlwidth": 1600,
+            },
+            headers=UA, timeout=timeout,
+        )
+        pages = (response.json().get("query") or {}).get("pages", {}) or {}
+    except Exception as exc:
+        print("[Commons] " + str(exc))
+        return []
+    found = []
+    for page in pages.values():
+        info = (page.get("imageinfo") or [{}])[0]
+        meta = info.get("extmetadata", {})
+        licence = meta.get("LicenseShortName", {}).get("value", "")
+        tokens = re.split(r"[\s\-]+", licence.upper())
+        if not licence or "NC" in tokens or "ND" in tokens:
+            continue
+        if info.get("width", 0) < 900:
+            continue
+        artist = re.sub(r"<[^>]+>", "", meta.get("Artist", {}).get("value", "")).strip()
+        artist = re.sub(r"\s+", " ", artist)[:40]
+        found.append({
+            "url": info.get("thumburl") or info.get("url"),
+            "credit": "사진: Wikimedia Commons / " + (artist or "저자 미상") + " (" + licence + ")",
+            "alt": page.get("title", ""),
+            "fit": "cover",
+        })
+    return found
+
+
+def extra_images(queries, limit, timeout=25):
+    """Photos for scenes the post has no image for."""
+    found = []
+    for query in queries:
+        if len(found) >= limit:
+            break
+        if blog_main is not None and any(os.environ.get(k) for k in
+                                         ("UNSPLASH_ACCESS_KEY", "PEXELS_API_KEY", "PIXABAY_API_KEY")):
+            for image in blog_main.get_image_candidates(query, 8):
+                credit = "사진: " + image.get("source", "") + " / " + image.get("author", "")
+                found.append({"url": image["url"], "credit": credit,
+                              "alt": image.get("alt", ""), "fit": "cover"})
+                break
+        else:
+            for image in search_commons(query + " filetype:bitmap", 6, timeout=timeout):
+                found.append(image)
+                break
+    return found
+
+
+# ---------------------------------------------------------------------------
+# Script
+# ---------------------------------------------------------------------------
+SCRIPT_PROMPT = """너는 '유엠스포츠' 유튜브 쇼츠 작가다. 발·자세·운동 소재를 다룬다.
+아래 영어 블로그 글을 한국어 30~55초 쇼츠 대본으로 바꿔라.
+
+규칙
+- 문장은 5~6개. 각 문장 25~45자, 구어체 존댓말.
+- 1문장: 궁금증을 만드는 훅(흔한 증상 -> 의외의 원인).
+- 중간: 왜 그런지(구조·근육 이름), 집에서 할 수 있는 자가 확인법.
+- 마지막: 오늘 바로 할 수 있는 행동 한 줄.
+- 숫자(횟수·거리·초)를 구체적으로 넣어라.
+- 과장, 공포 조장, 진단·치료 단정, 제품 판매 문구 금지.
+- 이모지와 영어 문장 금지.
+반드시 아래 JSON만 출력한다(주석·설명 없이).
+{{"title": "유튜브 제목(45자 이내, 궁금증 유발)",
+  "sentences": ["...", "..."],
+  "description": "설명 2~3문장 + 블로그 원문 링크",
+  "tags": ["발목", "가동성", "스쿼트", "유엠스포츠"],
+  "image_queries": ["english photo search query 1", "query 2", "query 3"]}}
+
+블로그 제목: {title}
+본문:
+{body}
+"""
+
+
+def _call_gemini(prompt, model=None):
+    key = os.environ.get("GEMINI_API_KEY")
+    if not key:
+        return ""
+    model = model or os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+    response = requests.post(
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        + model + ":generateContent",
+        params={"key": key},
+        json={"contents": [{"parts": [{"text": prompt}]}]},
+        timeout=90,
+    )
+    response.raise_for_status()
+    data = response.json()
+    return data["candidates"][0]["content"]["parts"][0]["text"]
+
+
+def _call_anthropic(prompt):
+    key = os.environ.get("ANTHROPIC_API_KEY")
+    if not key:
+        return ""
+    response = requests.post(
+        "https://api.anthropic.com/v1/messages",
+        headers={"x-api-key": key, "anthropic-version": "2023-06-01"},
+        json={"model": os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-4-5"),
+              "max_tokens": 1500,
+              "messages": [{"role": "user", "content": prompt}]},
+        timeout=90,
+    )
+    response.raise_for_status()
+    return response.json()["content"][0]["text"]
+
+
+def _call_groq(prompt):
+    key = os.environ.get("GROQ_API_KEY")
+    if not key:
+        return ""
+    response = requests.post(
+        "https://api.groq.com/openai/v1/chat/completions",
+        headers={"Authorization": "Bearer " + key},
+        json={"model": os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile"),
+              "messages": [{"role": "user", "content": prompt}], "max_tokens": 1500},
+        timeout=90,
+    )
+    response.raise_for_status()
+    return response.json()["choices"][0]["message"]["content"]
+
+
+def generate_script(post):
+    """Korean script for one post; raises when no text model is configured."""
+    prompt = SCRIPT_PROMPT.format(title=post["title"], body=post_text(post))
+    for caller in (_call_anthropic, _call_gemini, _call_groq):
+        try:
+            raw = caller(prompt)
+        except Exception as exc:
+            print("[Script] " + caller.__name__ + " failed: " + str(exc))
+            continue
+        if raw.strip():
+            data = parse_script_json(raw)
+            if data:
+                data["post_title"] = post["title"]
+                data["post_url"] = post["url"]
+                return data
+    raise RuntimeError("스크립트 생성 모델이 없습니다. --script 로 대본을 지정하세요.")
+
+
+def parse_script_json(raw):
+    match = re.search(r"\{.*\}", raw, flags=re.S)
+    if not match:
+        return None
+    try:
+        data = json.loads(match.group(0))
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data.get("sentences"), list) or not data["sentences"]:
+        return None
+    data["sentences"] = [clean_sentence(s) for s in data["sentences"] if clean_sentence(s)]
+    if not data["sentences"]:
+        return None
+    data.setdefault("title", "")
+    data.setdefault("description", "")
+    data.setdefault("tags", [])
+    data.setdefault("image_queries", [])
+    return data
+
+
+def clean_sentence(text):
+    text = re.sub(r"^[-\s•\d.)]+", "", str(text or ""))
+    text = re.sub(r"\s+", " ", text).strip()
+    return text
+
+
+def load_script(path):
+    with open(path, encoding="utf-8") as handle:
+        data = json.load(handle)
+    data["sentences"] = [clean_sentence(s) for s in data.get("sentences", []) if clean_sentence(s)]
+    if not data["sentences"]:
+        raise ValueError("script has no sentences: " + path)
+    data.setdefault("title", "")
+    data.setdefault("description", "")
+    data.setdefault("tags", [])
+    data.setdefault("images", [])
+    data.setdefault("image_assignment", [])
+    return data
+
+
+def build_description(script):
+    """Video description: hook, what is covered, blog link, credits, tag line."""
+    lines = []
+    if script.get("description"):
+        lines.append(script["description"].strip())
+    else:
+        lines.append(script["sentences"][0])
+    if script.get("post_url"):
+        lines.append("")
+        lines.append("자세히 보기: " + script["post_url"])
+    credits = []
+    for image in script.get("images", []):
+        credit = image.get("credit", "")
+        if credit and credit not in credits:
+            credits.append(credit)
+    if credits:
+        lines.append("")
+        lines.append(" | ".join(credits))
+    lines.append("")
+    lines.append("본 영상은 일반적인 운동 정보이며 진단이나 치료를 대신하지 않습니다.")
+    tags = script.get("tags") or []
+    if tags:
+        lines.append("")
+        lines.append(" ".join("#" + re.sub(r"\s+", "", str(tag)) for tag in tags[:8]))
+    return "\n".join(lines).strip()
+
+
+def youtube_title(script, limit=95):
+    title = (script.get("title") or script["sentences"][0]).strip()
+    title = re.sub(r"\s+", " ", title)
+    return title[:limit]
+
+
+# ---------------------------------------------------------------------------
+# Subtitles
+# ---------------------------------------------------------------------------
+def split_sentence(text, max_chars=SUB_MAX_CHARS):
+    """Split one sentence into line-sized pieces, breaking on spaces."""
+    words = text.split()
+    parts, current = [], ""
+    for word in words:
+        candidate = (current + " " + word).strip()
+        if len(candidate) <= max_chars or not current:
+            current = candidate
+        else:
+            parts.append(current)
+            current = word
+    if current:
+        parts.append(current)
+    return parts
+
+
+def make_cards(sentence, max_chars=SUB_MAX_CHARS):
+    """Group line pieces two per subtitle card (fixed two-line layout)."""
+    parts = split_sentence(sentence, max_chars)
+    cards = []
+    for index in range(0, len(parts), 2):
+        cards.append("\n".join(parts[index:index + 2]))
+    return cards
+
+
+def _ass_time(seconds):
+    if seconds < 0:
+        seconds = 0
+    hours = int(seconds // 3600)
+    minutes = int((seconds % 3600) // 60)
+    secs = seconds % 60
+    return "%d:%02d:%05.2f" % (hours, minutes, secs)
+
+
+def _ass_escape(text):
+    return text.replace("{", "(").replace("}", ")")
+
+
+def build_cues(durations, sentences, starts, gap=SCENE_GAP):
+    """One cue per subtitle card, timed inside its sentence clip."""
+    cues = []
+    for index, sentence in enumerate(sentences):
+        cards = make_cards(sentence)
+        total_chars = sum(len(card.replace("\n", "")) for card in cards) or 1
+        cursor = starts[index]
+        clip = durations[index]
+        for card in cards:
+            share = len(card.replace("\n", "")) / total_chars
+            length = max(0.9, clip * share)
+            cues.append({"start": cursor, "end": min(starts[index] + clip, cursor + length),
+                         "text": card})
+            cursor += length
+    return cues
+
+
+def build_ass(cues, images_credit, scene_spans, total, out_path, brand=BRAND_TAG):
+    """Write the ASS file: two-line subtitles, photo credit, brand tag."""
+    lines = [
+        "[Script Info]",
+        "ScriptType: v4.00+",
+        "PlayResX: %d" % WIDTH,
+        "PlayResY: %d" % HEIGHT,
+        "WrapStyle: 2",
+        "ScaledBorderAndShadow: yes",
+        "",
+        "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
+        "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, "
+        "BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+        "Style: Sub,%s,52,&H00FFFFFF,&H00FFFFFF,&H00101010,&H96000000,1,0,0,0,100,100,0,0,"
+        "1,3,1,2,60,60,330,1" % SUB_STYLE,
+        "Style: Credit,%s,30,&H00E8E8E8,&H00E8E8E8,&H00101010,&H96000000,0,0,0,0,100,100,0,0,"
+        "1,2,0,2,60,60,120,1" % SUB_STYLE,
+        "Style: Tag,%s,34,&H00FFFFFF,&H00FFFFFF,&H00202020,&H60000000,1,0,0,0,100,100,1,0,"
+        "1,2,0,8,60,60,90,1" % SUB_STYLE,
+        "Style: Card,%s,54,&H00FFFFFF,&H00FFFFFF,&H00000000,&HA0000000,1,0,0,0,100,100,0,0,"
+        "3,0,0,5,80,80,0,1" % SUB_STYLE,
+        "",
+        "[Events]",
+        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+    ]
+    if brand:
+        lines.append("Dialogue: 0,0:00:00.30,%s,Tag,,0,0,0,,%s"
+                     % (_ass_time(max(total - 0.3, 0.4)), _ass_escape(brand)))
+    for cue in cues:
+        text = _ass_escape(cue["text"]).replace("\n", "\\N")
+        longest = max(len(line) for line in cue["text"].split("\n"))
+        size = 52 if longest <= 14 else (48 if longest <= 16 else 44)
+        body = "{\\fs%d}%s" % (size, text)
+        lines.append("Dialogue: 0,%s,%s,Sub,,0,0,0,,%s"
+                     % (_ass_time(cue["start"]), _ass_time(cue["end"]), body))
+    for span, credit in zip(scene_spans, images_credit):
+        if not credit:
+            continue
+        lines.append("Dialogue: 0,%s,%s,Credit,,0,0,0,,%s"
+                     % (_ass_time(span[0]), _ass_time(span[1]), _ass_escape(credit)))
+    with open(out_path, "w", encoding="utf-8") as handle:
+        handle.write("\n".join(lines) + "\n")
+    return out_path
+
+
+# ---------------------------------------------------------------------------
+# Audio
+# ---------------------------------------------------------------------------
+def tts_line(text, out_path, voice=DEFAULT_VOICE, rate=DEFAULT_RATE, retries=3):
+    import edge_tts
+
+    async def run():
+        communicate = edge_tts.Communicate(text, voice, rate=rate)
+        await communicate.save(out_path)
+
+    last_error = None
+    for _ in range(retries):
+        try:
+            asyncio.run(run())
+            if os.path.getsize(out_path) > 800:
+                return out_path
+        except Exception as exc:  # edge-tts talks to an unofficial endpoint
+            last_error = exc
+    raise RuntimeError("TTS failed for '" + text[:20] + "': " + str(last_error))
+
+
+def probe_duration(path):
+    result = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+         "-of", "default=nw=1:nk=1", path],
+        capture_output=True, text=True, check=True,
+    )
+    return float(result.stdout.strip())
+
+
+def build_timeline(durations, gap=SCENE_GAP):
+    starts, cursor = [], 0.0
+    for duration in durations:
+        starts.append(cursor)
+        cursor += duration + gap
+    return starts, cursor
+
+
+def concat_audio(paths, durations, out_path, gap=SCENE_GAP, sample_rate=24000):
+    inputs, filters, order = [], [], []
+    for index, path in enumerate(paths):
+        inputs += ["-i", path]
+        filters.append("[%d:a]aresample=%d,aformat=sample_fmts=s16:channel_layouts=mono[a%d]"
+                       % (index, sample_rate, index))
+        filters.append("anullsrc=r=%d:cl=mono,atrim=0:%.3f,asetpts=N/SR/TB[g%d]"
+                       % (sample_rate, gap, index))
+        order += ["[a%d]" % index, "[g%d]" % index]
+    filters.append("".join(order) + "concat=n=%d:v=0:a=1[out]" % (2 * len(paths)))
+    subprocess.run(
+        ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"] + inputs
+        + ["-filter_complex", ";".join(filters), "-map", "[out]",
+           "-c:a", "aac", "-b:a", "128k", out_path],
+        check=True,
+    )
+    return out_path
+
+
+# ---------------------------------------------------------------------------
+# Video
+# ---------------------------------------------------------------------------
+def make_bottom_gradient(path, width=WIDTH, height=HEIGHT, top=0.42, max_alpha=160):
+    """Dark gradient over the lower part of the frame so captions stay readable."""
+    from PIL import Image
+
+    strip = Image.new("RGBA", (1, height))
+    start = int(height * top)
+    for y in range(height):
+        if y < start:
+            alpha = 0
+        else:
+            alpha = int(max_alpha * ((y - start) / max(height - start, 1)) ** 1.5)
+        strip.putpixel((0, y), (0, 0, 0, alpha))
+    strip.resize((width, height), Image.BICUBIC).save(path)
+    return path
+
+
+def render_scene(image_path, duration, out_path, fit="cover", zoom="in", crop="",
+                 gradient=None):
+    frames = max(int(round(duration * FPS)), 2)
+    if image_path:
+        crop = (crop.rstrip(",") + ",") if crop else ""
+        if fit == "contain":
+            prep = ("[0:v]" + crop + "scale=1000:1400:force_original_aspect_ratio=decrease[fg];"
+                    "color=c=0x0F1720:s=%dx%d:r=%d[bg];"
+                    "[bg][fg]overlay=(W-w)/2:(H-h)/2" % (WIDTH, HEIGHT, FPS))
+            graph = (prep + ",zoompan=z='min(1+0.0006*on,1.05)':d=1:"
+                     "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d,"
+                     "setsar=1[zoomed]" % (WIDTH, HEIGHT, FPS))
+        else:
+            prep = ("[0:v]" + crop
+                    + "scale=2160:3840:force_original_aspect_ratio=increase,crop=2160:3840")
+            zoom_expr = ("min(1+0.0009*on,1.10)" if zoom == "in"
+                         else "max(1.10-0.0009*on,1.0)")
+            graph = (prep + ",zoompan=z='" + zoom_expr + "':d=1:"
+                     "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d,"
+                     "setsar=1[zoomed]" % (WIDTH, HEIGHT, FPS))
+        command = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                   "-loop", "1", "-i", image_path]
+        if gradient:
+            command += ["-loop", "1", "-i", gradient]
+            graph += ";[zoomed][1:v]overlay=0:0:format=auto,format=yuv420p[vout]"
+        else:
+            graph += ";[zoomed]format=yuv420p[vout]"
+        command += ["-t", "%.3f" % duration, "-filter_complex", graph, "-map", "[vout]"]
+    else:  # plain background when a scene has no photo
+        command = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                   "-f", "lavfi", "-i",
+                   "color=c=0x111a24:s=%dx%d:r=%d" % (WIDTH, HEIGHT, FPS),
+                   "-t", "%.3f" % duration]
+    command += ["-frames:v", str(frames), "-r", str(FPS),
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                "-pix_fmt", "yuv420p", out_path]
+    subprocess.run(command, check=True)
+    return out_path
+
+
+def scene_offsets(lengths, gap=SCENE_GAP):
+    """Start time of every clip once cross-fades overlap consecutive clips."""
+    offsets, cursor = [], 0.0
+    for index, length in enumerate(lengths):
+        offsets.append(cursor)
+        cursor += length - gap
+    return offsets
+
+
+def merge_scenes(scene_paths, durations, out_path, gap=SCENE_GAP):
+    """Cross-fade the scenes; each transition eats exactly one gap."""
+    if len(scene_paths) == 1:
+        shutil.copyfile(scene_paths[0], out_path)
+        return out_path
+    inputs = []
+    for path in scene_paths:
+        inputs += ["-i", path]
+    filters = []
+    previous = "[0:v]"
+    for index, offset in enumerate(scene_offsets(durations, gap)[1:], start=1):
+        label = "[x%d]" % index
+        filters.append("%s[%d:v]xfade=transition=fade:duration=%.3f:offset=%.3f%s"
+                       % (previous, index, gap, offset, label))
+        previous = label
+    filters.append(previous + "format=yuv420p[vout]")
+    subprocess.run(
+        ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"] + inputs
+        + ["-filter_complex", ";".join(filters), "-map", "[vout]",
+           "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+           "-pix_fmt", "yuv420p", "-r", str(FPS), out_path],
+        check=True,
+    )
+    return out_path
+
+
+def find_font_dir():
+    for hint in FONT_FILE_HINTS:
+        if os.path.exists(hint):
+            return os.path.dirname(hint)
+    return None
+
+
+def burn_and_mux(video_path, audio_path, ass_path, out_path):
+    font_dir = find_font_dir()
+    ass_filter = "ass=" + ass_path.replace("\\", "/").replace(":", "\\:")
+    if font_dir:
+        ass_filter += ":fontsdir=" + font_dir
+    subprocess.run(
+        ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+         "-i", video_path, "-i", audio_path,
+         "-vf", ass_filter,
+         "-map", "0:v", "-map", "1:a",
+         "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+         "-pix_fmt", "yuv420p", "-r", str(FPS), "-threads", "2",
+         "-c:a", "aac", "-b:a", "128k", "-shortest",
+         "-movflags", "+faststart", out_path],
+        check=True,
+    )
+    return out_path
+
+
+def extract_frame(video_path, out_path, seconds=1.5):
+    subprocess.run(
+        ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+         "-ss", "%.2f" % seconds, "-i", video_path, "-frames:v", "1", out_path],
+        check=True,
+    )
+    return out_path
+
+
+def download(url, out_path, timeout=60):
+    response = requests.get(url, headers=UA, timeout=timeout)
+    response.raise_for_status()
+    with open(out_path, "wb") as handle:
+        handle.write(response.content)
+    return out_path
+
+
+# ---------------------------------------------------------------------------
+# YouTube upload
+# ---------------------------------------------------------------------------
+def access_token_from_refresh():
+    client_id = os.environ.get("YT_CLIENT_ID", "")
+    client_secret = os.environ.get("YT_CLIENT_SECRET", "")
+    refresh = os.environ.get("YT_REFRESH_TOKEN", "")
+    if not (client_id and client_secret and refresh):
+        raise RuntimeError("YT_CLIENT_ID / YT_CLIENT_SECRET / YT_REFRESH_TOKEN 이 없습니다.")
+    response = requests.post(
+        "https://oauth2.googleapis.com/token",
+        data={"client_id": client_id, "client_secret": client_secret,
+              "refresh_token": refresh, "grant_type": "refresh_token"},
+        timeout=30,
+    )
+    response.raise_for_status()
+    return response.json()["access_token"]
+
+
+def upload_video(video_path, title, description, tags, privacy="private", category="27"):
+    token = access_token_from_refresh()
+    size = os.path.getsize(video_path)
+    session = requests.post(
+        YOUTUBE_UPLOAD_URL,
+        params={"uploadType": "resumable", "part": "snippet,status"},
+        headers={"Authorization": "Bearer " + token,
+                 "Content-Type": "application/json; charset=UTF-8",
+                 "X-Upload-Content-Length": str(size),
+                 "X-Upload-Content-Type": "video/mp4"},
+        json={"snippet": {"title": title, "description": description,
+                          "tags": tags, "categoryId": category,
+                          "defaultLanguage": "ko", "defaultAudioLanguage": "ko"},
+              "status": {"privacyStatus": privacy, "selfDeclaredMadeForKids": False}},
+        timeout=60,
+    )
+    session.raise_for_status()
+    location = session.headers["Location"]
+    with open(video_path, "rb") as handle:
+        upload = requests.put(location, data=handle,
+                              headers={"Content-Type": "video/mp4"}, timeout=600)
+    upload.raise_for_status()
+    data = upload.json()
+    return "https://youtu.be/" + data["id"], data
+
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+def prepare_images(script, post, workdir, target=4):
+    images = [dict(image) for image in script.get("images") or []]
+    if not images and post:
+        images = extract_post_images(post.get("html", ""))[:2]
+    if len(images) < target:
+        queries = script.get("image_queries") or []
+        seen = {image["url"] for image in images}
+        for extra in extra_images(queries, target - len(images)):
+            if extra["url"] in seen:
+                continue
+            seen.add(extra["url"])
+            images.append(extra)
+    if not images:
+        print("[Image] no photo found - rendering text-only background")
+    return images[:max(target, len(images))]
+
+
+def render(script, post, out_path, workdir, frame_path=None):
+    sentences = script["sentences"]
+    images = prepare_images(script, post, workdir)
+    script["images"] = images
+    if not images:
+        images = [{"url": "", "credit": "", "fit": "cover"}]
+
+    assignment = script.get("image_assignment") or []
+    if len(assignment) != len(sentences):
+        assignment = [index % len(images) for index in range(len(sentences))]
+
+    print("[1/5] narration (%d sentences)" % len(sentences))
+    audio_paths, durations = [], []
+    for index, sentence in enumerate(sentences):
+        path = os.path.join(workdir, "tts_%02d.mp3" % index)
+        tts_line(sentence, path)
+        audio_paths.append(path)
+        durations.append(probe_duration(path))
+    total_speech = sum(durations)
+    print("      speech %.1fs" % total_speech)
+
+    starts, total = build_timeline(durations)
+    cues = build_cues(durations, sentences, starts)
+
+    gradient = None
+    try:
+        gradient = make_bottom_gradient(os.path.join(workdir, "gradient.png"))
+    except Exception:
+        gradient = None
+    print("[2/5] scenes")
+    # Each clip is longer than its narration by one gap for the first scene and
+    # two gaps after it: the cross-fade eats one gap, so the video timeline keeps
+    # the same length as the narration track (silence included).
+    render_durations = [durations[0] + SCENE_GAP] + [d + 2 * SCENE_GAP for d in durations[1:]]
+    offsets = scene_offsets(render_durations, SCENE_GAP)
+    scene_paths = []
+    for index, sentence in enumerate(sentences):
+        image = images[assignment[index]]
+        local = None
+        if image.get("url"):
+            local = download(image["url"], os.path.join(workdir, "img_%02d.jpg" % index))
+        scene = os.path.join(workdir, "scene_%02d.mp4" % index)
+        render_scene(local, render_durations[index], scene,
+                     fit=image.get("fit", "cover"), zoom="in" if index % 2 == 0 else "out",
+                     crop=image.get("crop", ""), gradient=gradient)
+        scene_paths.append(scene)
+
+    spans = [(start, start + length) for start, length in zip(offsets, render_durations)]
+    credits = [images[assignment[index]].get("credit", "") for index in range(len(sentences))]
+    ass_path = build_ass(cues, credits, spans, total, os.path.join(workdir, "subs.ass"))
+
+    print("[3/5] cross-fades")
+    base = merge_scenes(scene_paths, render_durations, os.path.join(workdir, "base.mp4"))
+
+    print("[4/5] audio")
+    audio = concat_audio(audio_paths, durations, os.path.join(workdir, "voice.m4a"))
+
+    print("[5/5] burn subtitles + mux")
+    burn_and_mux(base, audio, ass_path, out_path)
+    if frame_path:
+        extract_frame(out_path, frame_path, seconds=min(3.0, total / 3))
+    return out_path
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Blog post -> Korean YouTube Short")
+    parser.add_argument("--feed", default=DEFAULT_FEED)
+    parser.add_argument("--post-index", type=int, default=0)
+    parser.add_argument("--script", help="JSON script file (skips the text model)")
+    parser.add_argument("--out", help="output mp4 path")
+    parser.add_argument("--frame", help="output representative PNG path")
+    parser.add_argument("--work-dir", help="scratch directory (kept for inspection)")
+    parser.add_argument("--voice", default=DEFAULT_VOICE)
+    parser.add_argument("--rate", default=DEFAULT_RATE)
+    parser.add_argument("--dry-run", action="store_true", help="print the script and stop")
+    parser.add_argument("--upload", action="store_true")
+    parser.add_argument("--privacy", default="private",
+                        choices=["private", "unlisted", "public"])
+    args = parser.parse_args(argv)
+
+    workdir = args.work_dir or tempfile.mkdtemp(prefix="short_")
+    os.makedirs(workdir, exist_ok=True)
+
+    posts = fetch_posts(args.feed, max(args.post_index + 1, 1))
+    if not posts:
+        raise SystemExit("feed returned no posts")
+    post = posts[args.post_index]
+    print("[Post] " + post["title"] + "  " + post["url"])
+
+    if args.script:
+        script = load_script(args.script)
+    else:
+        script = generate_script(post)
+
+    script.setdefault("post_title", post["title"])
+    script.setdefault("post_url", post["url"])
+    title = youtube_title(script)
+    description = build_description(script)
+
+    if args.dry_run:
+        print(json.dumps({"title": title, "sentences": script["sentences"],
+                          "description": description}, ensure_ascii=False, indent=2))
+        return 0
+
+    out_path = args.out or os.path.join("downloads", "short.mp4")
+    os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
+    render(script, post, out_path, workdir, frame_path=args.frame)
+    meta_path = os.path.splitext(out_path)[0] + ".json"
+    with open(meta_path, "w", encoding="utf-8") as handle:
+        json.dump({"title": title, "description": description,
+                   "tags": script.get("tags", []), "post_url": post["url"],
+                   "images": script.get("images", [])}, handle, ensure_ascii=False, indent=2)
+    print("[Done] " + out_path)
+    print("[Meta] " + meta_path)
+
+    if args.upload:
+        url, data = upload_video(out_path, title, description,
+                                 script.get("tags", []), privacy=args.privacy)
+        print("[Upload] " + url + " (" + data["status"]["privacyStatus"] + ")")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

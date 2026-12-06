@@ -1,0 +1,63 @@
+{
+  "title": "무릎이 무너지는 진짜 이유는 발목입니다 (10초 셀프 테스트)",
+  "sentences": [
+    "스쿼트에서 무릎이 무너지고 달릴 때 발뒤꿈치가 먼저 들린다면, 범인은 무릎이 아니라 발목일 수 있습니다.",
+    "정강이가 발가락 위로 넘어가야 하는데 발목이 안 굽으면, 몸은 위쪽 관절로 그 각도를 대신 만듭니다.",
+    "발목 뒤 깊은 종아리, 가자미근이 짧아지면 이 각도가 딱 막힙니다.",
+    "벽에 무릎을 대고 발가락에서 10센티 넘게 앞으로 갈 수 있는지, 한쪽씩 확인해 보세요.",
+    "매일 벽 짚고 무릎 밀기 10회, 발뒤꿈치 들고 앉았다 일어나기 8회면 충분합니다.",
+    "발목이 풀리면 무릎도 발뒤꿈치도 같이 편해집니다."
+  ],
+  "description": "스쿼트에서 무릎이 안쪽으로 무너지고 달릴 때 발뒤꿈치가 먼저 들린다면, 원인은 무릎이 아니라 발목의 가동성일 수 있습니다. 벽에 무릎을 대고 발가락에서 10cm 넘게 나아갈 수 있는지 확인해 보고, 매일 가자미근을 풀어 주세요. 집에서 1분이면 되는 확인법과 운동 2가지를 정리했습니다.",
+  "tags": [
+    "발목가동성",
+    "가자미근",
+    "스쿼트자세",
+    "무릎통증",
+    "러닝자세",
+    "발건강",
+    "유엠스포츠"
+  ],
+  "image_queries": [
+    "runner ankle",
+    "squat gym",
+    "calf stretch wall",
+    "heel raise"
+  ],
+  "images": [
+    {
+      "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f9/Woman_doing_squat_workout_in_gym_with_barbell%2C_back_view.jpg/1280px-Woman_doing_squat_workout_in_gym_with_barbell%2C_back_view.jpg",
+      "credit": "사진: Wikimedia Commons / Nenad Stojkovic (CC BY 2.0)",
+      "fit": "cover"
+    },
+    {
+      "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/26/Close-up_of_a_determined_athlete_running_on_a_treadmill.jpg/1280px-Close-up_of_a_determined_athlete_running_on_a_treadmill.jpg",
+      "credit": "사진: Wikimedia Commons / Shixart1985 (CC BY 2.0)",
+      "fit": "cover"
+    },
+    {
+      "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/36/Man_running_down_side_of_road_%28Unsplash%29.jpg/1280px-Man_running_down_side_of_road_%28Unsplash%29.jpg",
+      "credit": "사진: Unsplash / Tikkho Maciel",
+      "fit": "cover"
+    },
+    {
+      "url": "https://images.unsplash.com/photo-1780954118461-103b147a7d62?crop=entropy&cs=tinysrgb&fit=max&fm=jpg&q=80&w=1080",
+      "credit": "사진: Unsplash / Dmytro Koplyk",
+      "fit": "cover"
+    },
+    {
+      "url": "https://upload.wikimedia.org/wikipedia/commons/5/52/Exercise_Heel_Raise_One_Leg.png",
+      "credit": "사진: Wikimedia Commons / BruceBlaus (CC BY-SA 4.0)",
+      "fit": "contain",
+      "crop": "crop=iw/2:ih*0.88:0:0"
+    }
+  ],
+  "image_assignment": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    2
+  ]
+}
