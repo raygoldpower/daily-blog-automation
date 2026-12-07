@@ -113,6 +113,7 @@ class PromptTests(unittest.TestCase):
         self.assertIn("10초 자가 체크", prompt)
         self.assertIn("오늘 1분 동작", prompt)
         self.assertIn("두 종목이나 두 상황을 억지로 엮지 마세요", prompt)
+        self.assertIn("첫 문장은 질문이 아니라 결론 팩트", prompt)
 
     def test_prompt_bans_parenthetical_english_terms(self):
         prompt = main.build_article_prompt(main.TOPICS[0])
