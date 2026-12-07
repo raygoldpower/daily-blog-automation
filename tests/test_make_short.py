@@ -4,7 +4,6 @@ Run from the repository root:
     python3 -m unittest discover -s tests -v
 """
 
-import base64
 import io
 import json
 import os
@@ -20,173 +19,412 @@ if ROOT not in sys.path:
 
 import make_short  # noqa: E402
 
-
-POST_HTML = (
-    '<div><img src="https://images.pexels.com/photos/1/x.jpeg" alt="gym" />'
-    '<!-- image credit: Pexels Jason Morrison https://www.pexels.com/@dubtastic --></div>'
-    '<p>Tight ankles break two sports.</p>'
-    '<div><img src="https://images.unsplash.com/photo-1?w=1080" alt="wall stretch" />'
-    '<!-- image credit: Unsplash Dmytro Koplyk https://unsplash.com/@dkoplyk --></div>'
-)
+QUOTE = "숨이 차오를 때가\n네가 강해지는 순간이다"
 
 
-class SubtitleTests(unittest.TestCase):
-    def test_split_sentence_keeps_line_length(self):
-        sentence = "스쿼트에서 무릎이 무너지고 달릴 때 발뒤꿈치가 먼저 들린다면"
-        parts = make_short.split_sentence(sentence, 16)
-        self.assertGreater(len(parts), 1)
-        for part in parts:
-            self.assertLessEqual(len(part), 16)
-        self.assertEqual(" ".join(parts), sentence)
-
-    def test_make_cards_pairs_two_lines(self):
-        cards = make_short.make_cards("가" * 10 + " " + "나" * 10 + " " + "다" * 10, 10)
-        self.assertEqual(len(cards), 2)
-        self.assertIn("\n", cards[0])
-        self.assertNotIn("\n", cards[1])
-
-    def test_build_timeline_and_offsets_keep_gaps(self):
-        durations = [3.0, 2.0, 4.0]
-        starts, total = make_short.build_timeline(durations, gap=0.5)
-        self.assertEqual(starts, [0.0, 3.5, 6.0])
-        self.assertAlmostEqual(total, 10.5)  # every sentence is followed by a gap
-
-        # render clips carry one gap (first) or two gaps (the rest): the
-        # cross-fade eats one gap, so the video ends with the narration track.
-        lengths = [durations[0] + 0.5, durations[1] + 1.0, durations[2] + 1.0]
-        offsets = make_short.scene_offsets(lengths, 0.5)
-        self.assertAlmostEqual(offsets[0], 0.0)
-        self.assertAlmostEqual(offsets[1], 3.0)
-        self.assertAlmostEqual(offsets[2], 5.5)
-        self.assertAlmostEqual(offsets[-1] + lengths[-1], total)
-
-    def test_cues_stay_inside_their_sentence(self):
-        sentences = ["첫 문장은 여기서 시작해서 길게 이어집니다 조금 더 깁니다", "둘"]
-        durations = [4.0, 1.5]
-        starts, _ = make_short.build_timeline(durations)
-        cues = make_short.build_cues(durations, sentences, starts)
-        self.assertGreaterEqual(len(cues), 2)
-        first = [cue for cue in cues if cue["start"] < 4.0]
-        self.assertTrue(first)
-        for cue in first:
-            self.assertGreaterEqual(cue["start"], 0.0)
-            self.assertLessEqual(cue["end"], 4.0 + 1e-6)
-
-    def test_build_ass_skips_empty_credit(self):
-        cues = [{"start": 0.0, "end": 2.0, "text": "한 줄"}]
-        spans = [(0.0, 2.5), (2.5, 5.0)]
-        with tempfile.TemporaryDirectory() as workdir:
-            path = os.path.join(workdir, "subs.ass")
-            make_short.build_ass(cues, ["", "사진: Unsplash / 홍길동"], spans, 6.0, path)
-            with open(path, encoding="utf-8") as handle:
-                body = handle.read()
-        credits = [line for line in body.splitlines() if ",Credit," in line]
-        self.assertEqual(len(credits), 1)
-        self.assertIn("홍길동", credits[0])
-        self.assertEqual(body.count("사진:"), 1)
-
-    def test_build_ass_contains_credit_and_brand(self):
-        cues = [{"start": 0.0, "end": 2.0, "text": "첫 줄\n둘째 줄"}]
-        spans = [(0.0, 2.5)]
-        with tempfile.TemporaryDirectory() as workdir:
-            path = os.path.join(workdir, "subs.ass")
-            make_short.build_ass(cues, ["사진: Unsplash / 홍길동"], spans, 10.0, path)
-            with open(path, encoding="utf-8") as handle:
-                body = handle.read()
-        self.assertIn("[Script Info]", body)
-        self.assertIn("사진: Unsplash / 홍길동", body)
-        self.assertIn(make_short.BRAND_TAG, body)
-        self.assertIn("첫 줄\\N둘째 줄", body)
+def script_file(workdir, data=None):
+    path = os.path.join(workdir, "script.json")
+    payload = {"title": "숨이 차오를 때가 네가 강해지는 순간이다", "quote": QUOTE,
+               "sub": "오늘도, 한 번 더", "tags": ["운동명언", "꾸준함"]}
+    if data:
+        payload.update(data)
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(payload, handle, ensure_ascii=False)
+    return path
 
 
-class ImageSourceTests(unittest.TestCase):
-    def test_local_image_path_resolves_against_repo_root(self):
-        path = make_short.resolve_local_image("assets/scenes/dorsiflexion/scene_1.png")
-        self.assertIsNotNone(path)
-        self.assertTrue(os.path.isfile(path))
-        self.assertTrue(path.endswith(os.path.join("dorsiflexion", "scene_1.png")))
-
-    def test_local_image_path_ignores_remote_and_missing(self):
-        self.assertIsNone(make_short.resolve_local_image("https://images.unsplash.com/x.jpg"))
-        self.assertIsNone(make_short.resolve_local_image("assets/scenes/nope.png"))
-        self.assertIsNone(make_short.resolve_local_image(""))
-
-    def test_shipped_script_uses_six_local_scenes_without_credit(self):
-        script = make_short.load_script(
-            os.path.join(ROOT, "scripts", "short_dorsiflexion.json"))
-        self.assertEqual(len(script["sentences"]), 6)
-        self.assertEqual(len(script["images"]), 6)
-        self.assertEqual(script["image_assignment"], [0, 1, 2, 3, 4, 5])
-        for image in script["images"]:
-            self.assertEqual(image["credit"], "")
-            self.assertTrue(make_short.resolve_local_image(image["url"]))
+def fake_render(script, post, out_path, workdir_, **kwargs):
+    with open(out_path, "wb") as handle:
+        handle.write(b"video")
+    return out_path
 
 
-class VoiceAndBgmTests(unittest.TestCase):
-    def test_default_voice_is_calm_male(self):
-        self.assertEqual(make_short.DEFAULT_VOICE, "ko-KR-InJoonNeural")
-        self.assertEqual(make_short.DEFAULT_RATE, "-2%")
-
-    def test_default_bgm_asset_is_shipped(self):
-        self.assertIsNotNone(make_short.resolve_local_image(make_short.DEFAULT_BGM))
-        self.assertTrue(0.05 <= make_short.DEFAULT_BGM_VOLUME <= 0.15)
-
-    def test_main_accepts_bgm_flags(self):
-        parser = make_short.build_parser()
-        args = parser.parse_args(["--script", "x.json", "--out", "o.mp4"])
-        self.assertEqual(args.bgm, make_short.DEFAULT_BGM)
-        self.assertAlmostEqual(args.bgm_volume, make_short.DEFAULT_BGM_VOLUME)
-        self.assertFalse(args.no_bgm)
-
-        args = parser.parse_args(["--script", "x", "--no-bgm",
-                                  "--bgm-volume", "0.10"])
-        self.assertTrue(args.no_bgm)
-        self.assertAlmostEqual(args.bgm_volume, 0.10)
+def run_capture(argv):
+    buffer = io.StringIO()
+    with redirect_stdout(buffer):
+        code = make_short.main(argv)
+    return code, buffer.getvalue()
 
 
-class ScriptTests(unittest.TestCase):
-    def test_parse_script_json_accepts_fenced_json(self):
-        raw = ('설명입니다\n```json\n{"title": "T", "sentences": ["한 문장", "  두 번째  "],'
-               ' "tags": ["발목"]}\n```')
+class QuoteTests(unittest.TestCase):
+    def test_normalize_quote_splits_one_long_line_in_two_balanced_lines(self):
+        lines = make_short.normalize_quote("어제와 같은 하루가 내일의 기록을 만든다")
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(" ".join(lines), "어제와 같은 하루가 내일의 기록을 만든다")
+        for line in lines:
+            self.assertLessEqual(len(line), make_short.MAX_LINE_CHARS)
+
+    def test_normalize_quote_keeps_the_models_line_breaks(self):
+        self.assertEqual(make_short.normalize_quote(QUOTE),
+                         ["숨이 차오를 때가", "네가 강해지는 순간이다"])
+
+    def test_normalize_quote_strips_hashtags_quotes_and_final_period(self):
+        self.assertEqual(make_short.normalize_quote('"꾸준함이 답이다." #명언 #운동'),
+                         ["꾸준함이 답이다"])
+
+    def test_normalize_quote_caps_length_and_lines(self):
+        lines = make_short.normalize_quote("가나다라마바사 " * 12)
+        self.assertLessEqual(len(lines), 3)
+        self.assertLessEqual(len(" ".join(lines)), make_short.MAX_QUOTE_CHARS)
+
+    def test_parse_script_json_reads_quote_sub_tags_and_queries(self):
+        raw = ("설명입니다\n```json\n" + json.dumps({
+            "title": "T", "quote": "숨이 차오를 때가\\n네가 강해지는 순간이다",
+            "sub": "오늘도, 한 번 더", "tags": ["#운동명언", "꾸준함"],
+            "answer": "숨이 찰 때가 심폐가 커지는 구간입니다.",
+            "pose": "인터벌 러닝(Interval Running)",
+            "muscles": "대퇴사두근(Quadriceps), 둔근(Gluteus)",
+            "photo_queries": ["runner starting blocks", "boxer training gym"],
+        }, ensure_ascii=False) + "\n```")
         data = make_short.parse_script_json(raw)
         self.assertIsNotNone(data)
-        self.assertEqual(data["sentences"], ["한 문장", "두 번째"])
+        self.assertEqual(data["quote_lines"], ["숨이 차오를 때가", "네가 강해지는 순간이다"])
+        self.assertEqual(data["tags"], ["운동명언", "꾸준함"])
+        self.assertEqual(data["photo_queries"],
+                         ["runner starting blocks", "boxer training gym"])
+        self.assertEqual(data["pose"], "인터벌 러닝(Interval Running)")
+        self.assertEqual(data["muscles"], "대퇴사두근(Quadriceps), 둔근(Gluteus)")
+        self.assertIn("심폐가 커지는 구간", data["answer"])
 
-    def test_parse_script_json_rejects_garbage(self):
+    def test_parse_script_json_accepts_a_list_of_lines(self):
+        data = make_short.parse_script_json(json.dumps(
+            {"quote_lines": ["완벽한 하루 말고", "꾸준한 하루를 골라라"]}, ensure_ascii=False))
+        self.assertEqual(data["quote_lines"], ["완벽한 하루 말고", "꾸준한 하루를 골라라"])
+        self.assertEqual(data["title"], "완벽한 하루 말고 꾸준한 하루를 골라라")
+
+    def test_parse_script_json_rejects_garbage_and_empty_quotes(self):
         self.assertIsNone(make_short.parse_script_json("no json here"))
         self.assertIsNone(make_short.parse_script_json('{"title": "x"}'))
+        self.assertIsNone(make_short.parse_script_json('{"quote": "   "}'))
 
-    def test_youtube_title_is_clipped(self):
-        script = {"title": "가" * 200, "sentences": ["문장"]}
-        self.assertEqual(len(make_short.youtube_title(script)), 95)
+    def test_load_script_requires_a_quote(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            path = os.path.join(workdir, "bare.json")
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump({"title": "x"}, handle)
+            with self.assertRaises(ValueError):
+                make_short.load_script(path)
 
-    def test_description_has_summary_credits_and_tags(self):
-        script = {
-            "sentences": ["첫 문장"],
-            "post_url": "https://curiousmantor.blogspot.com/2026/12/x.html",
-            "tags": ["발목", "유엠스포츠"],
-            "images": [{"credit": "사진: Unsplash / A"}, {"credit": "사진: Unsplash / A"}],
-        }
-        text = make_short.build_description(script)
-        # 설명은 짧은 요약 + 면책 + 해시태그만. 링크·블로그·프로필 유도 문구는 없다.
+    def test_youtube_title_is_one_line_and_clipped(self):
+        self.assertEqual(make_short.youtube_title({"quote": QUOTE}),
+                         "숨이 차오를 때가 네가 강해지는 순간이다")
+        self.assertEqual(len(make_short.youtube_title({"title": "가" * 200})), 95)
+
+    def test_youtube_title_carries_the_pose_name(self):
+        title = make_short.youtube_title({"title": "숨이 차오를 때가 네가 강해지는 순간이다",
+                                          "pose": "인터벌 러닝(Interval Running)"})
+        self.assertEqual(title,
+                         "숨이 차오를 때가 네가 강해지는 순간이다 | 인터벌 러닝(Interval Running)")
+        # 이미 들어 있으면 두 번 붙이지 않는다
+        self.assertEqual(make_short.youtube_title(
+            {"title": "인터벌 러닝", "pose": "인터벌 러닝"}), "인터벌 러닝")
+
+    def test_prompt_asks_for_a_short_quote_and_no_narration(self):
+        prompt = make_short.QUOTE_PROMPT
+        for token in ("8초", "20~35자", "말소리는 없다", "해시태그", "photo_queries",
+                      "유명인 명언을 그대로 옮기지 않고", "AI 말투 금지"):
+            self.assertIn(token, prompt)
+        # 설명란에서 답을 닫는 규칙(증상 → 결론 · 자세 이름 · 근육 이름)
+        for token in ("[설명란", "answer", "pose", "muscles", "명사",
+                      "증상에 대한 명확한 결론", "자세·동작의 정확한 이름",
+                      "관련 근육·관절 명칭"):
+            self.assertIn(token, prompt)
+        self.assertNotIn("sentences", prompt)
+        self.assertNotIn("대본", prompt)
+        self.assertNotIn("visual_types", prompt)
+
+
+class TypographyTests(unittest.TestCase):
+    def test_font_is_shipped_with_the_repo(self):
+        path = make_short.find_font_file()
+        self.assertIsNotNone(path)
+        self.assertTrue(os.path.isfile(path))
+        self.assertIn("Pretendard-ExtraBold", path)
+
+    def test_fit_font_size_shrinks_for_a_longer_line(self):
+        short = make_short.fit_font_size(["짧은 줄"])
+        long = make_short.fit_font_size(["가나다라마바사아자차카타파하가나다라"])
+        self.assertEqual(short, make_short.MAX_FONT_SIZE)
+        self.assertLess(long, short)
+        self.assertGreaterEqual(long, make_short.MIN_FONT_SIZE)
+
+    def test_fit_font_size_with_a_measure_scales_by_width(self):
+        measure = lambda text, size: len(text) * size
+        self.assertEqual(make_short.fit_font_size(["가" * 10], measure=measure), 94)
+        self.assertEqual(make_short.fit_font_size(["가" * 40], measure=measure),
+                         make_short.MIN_FONT_SIZE)
+
+    def test_text_layer_is_a_full_frame_with_ink_in_the_lower_third(self):
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as workdir:
+            path = os.path.join(workdir, "text.png")
+            make_short.render_text_layer({"quote": QUOTE}, path)
+            image = Image.open(path)
+            self.assertEqual(image.size, (make_short.WIDTH, make_short.HEIGHT))
+            top, bottom = image.split()[3].getbbox()[1], image.split()[3].getbbox()[3]
+        self.assertGreater(top, make_short.HEIGHT * 0.5)
+        self.assertLess(bottom, make_short.HEIGHT * 0.95)
+
+    def test_two_lines_use_more_vertical_space_than_one(self):
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as workdir:
+            one = os.path.join(workdir, "one.png")
+            two = os.path.join(workdir, "two.png")
+            make_short.render_text_layer({"quote": "완벽한 하루 말고"}, one)
+            make_short.render_text_layer({"quote": QUOTE}, two)
+            one_box = Image.open(one).split()[3].getbbox()
+            two_box = Image.open(two).split()[3].getbbox()
+        self.assertGreater(two_box[3] - two_box[1], one_box[3] - one_box[1])
+
+    def test_text_layer_draws_the_brand_mark_and_an_optional_sub_line(self):
+        from PIL import Image
+
+        def ink_at(image, y, height=40):
+            alpha = image.split()[3]
+            return sum(1 for x in range(0, make_short.WIDTH, 2)
+                       for row in range(y, min(y + height, make_short.HEIGHT))
+                       if alpha.getpixel((x, row)) > 40)
+
+        with tempfile.TemporaryDirectory() as workdir:
+            plain = os.path.join(workdir, "plain.png")
+            full = os.path.join(workdir, "full.png")
+            make_short.render_text_layer({"quote": QUOTE}, plain)
+            make_short.render_text_layer({"quote": QUOTE, "sub": "오늘도, 한 번 더"}, full)
+            plain_image, full_image = Image.open(plain), Image.open(full)
+        brand_y = int(make_short.HEIGHT * make_short.BRAND_Y) - 20
+        sub_y = int(make_short.HEIGHT * make_short.SUB_Y) - 20
+        self.assertGreater(ink_at(plain_image, brand_y), 50)
+        self.assertGreater(ink_at(full_image, sub_y), 50)
+        self.assertEqual(ink_at(plain_image, sub_y), 0)
+
+    def test_text_layer_needs_a_quote(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            with self.assertRaises(ValueError):
+                make_short.render_text_layer({}, os.path.join(workdir, "x.png"))
+
+
+class CaptionTests(unittest.TestCase):
+    def test_caption_puts_the_answer_pose_and_muscles_on_top(self):
+        text = make_short.build_caption({
+            "quote": QUOTE, "sub": "오늘도, 한 번 더",
+            "answer": "스쿼트할 때 발목이 아프다면 발목 배측굴곡이 부족한 것입니다.",
+            "pose": "월 앤클 스트레치(Wall Ankle Stretch)",
+            "muscles": "전경골근(Tibialis Anterior), 비복근(Gastrocnemius)",
+            "tags": ["운동명언", "꾸준함"], "images": [{"credit": "사진: Pexels / Jane"}],
+        })
+        self.assertTrue(text.startswith("🎯 핵심 답: 스쿼트할 때 발목이 아프다면"))
+        self.assertIn("\n🏃 자세·동작 이름: 월 앤클 스트레치(Wall Ankle Stretch)", text)
+        self.assertIn("\n💪 관련 근육·부위: 전경골근(Tibialis Anterior)", text)
+        # 답 블록이 문구보다 위에 온다
+        self.assertLess(text.index("🎯 핵심 답"), text.index("숨이 차오를 때가"))
+        self.assertIn("오늘도, 한 번 더", text)
+        self.assertIn("#운동명언 #꾸준함", text)
+        self.assertIn("사진: Pexels / Jane", text)
+        self.assertIn(make_short.DISCLAIMER, text)
         self.assertNotIn("https://", text)
-        self.assertNotIn("자세히 보기", text)
-        self.assertNotIn("채널 프로필", text)
-        self.assertNotIn("블로그", text)
-        self.assertFalse(hasattr(make_short, "PROFILE_LINK_LINE"))
-        self.assertEqual(text.count("사진: Unsplash / A"), 1)
-        self.assertIn("#발목", text)
-        self.assertIn("진단이나 치료를 대신하지 않습니다", text)
+        self.assertNotIn("구독", text)
+
+    def test_caption_without_an_answer_still_reads_cleanly(self):
+        text = make_short.build_caption({"quote": QUOTE, "tags": ["꾸준함"]})
+        self.assertTrue(text.startswith("숨이 차오를 때가"))
+        self.assertNotIn("🎯", text)
+        self.assertNotIn("자세·동작 이름", text)
+        self.assertIn("#꾸준함", text)
+        self.assertIn(make_short.DISCLAIMER, text)
+
+    def test_caption_keeps_only_the_fields_the_model_filled(self):
+        text = make_short.build_caption({"quote": QUOTE, "pose": "힙 힌지(Hip Hinge)"})
+        self.assertIn("🏃 자세·동작 이름: 힙 힌지(Hip Hinge)", text)
+        self.assertNotIn("🎯", text)
+        self.assertNotIn("💪", text)
+
+    def test_caption_without_credit_has_no_photo_line(self):
+        text = make_short.build_caption({"quote": QUOTE, "tags": ["꾸준함"],
+                                         "images": [{"credit": ""}]})
+        self.assertNotIn("사진:", text)
+        self.assertIn("#꾸준함", text)
+
+    def test_caption_lists_each_credit_once(self):
+        text = make_short.build_caption({
+            "quote": QUOTE, "tags": [],
+            "images": [{"credit": "사진: Pexels / A"}, {"credit": "사진: Pexels / A"}],
+        })
+        self.assertEqual(text.count("사진: Pexels / A"), 1)
+
+    def test_reels_caption_clips_to_the_limit(self):
+        long = make_short.reels_caption("제목", "가" * 3000)
+        self.assertEqual(len(long), make_short.IG_CAPTION_LIMIT)
+        self.assertTrue(long.endswith("…"))
+
+
+class FrameMathTests(unittest.TestCase):
+    def test_one_photo_fills_the_whole_clip(self):
+        self.assertEqual(make_short.photo_durations(1), [8.0])
+
+    def test_two_photos_overlap_by_the_crossfade(self):
+        durations = make_short.photo_durations(2)
+        self.assertEqual(durations, [4.3, 4.3])
+        offsets = make_short.clip_offsets(durations)
+        self.assertAlmostEqual(offsets[1], 3.7)
+        total = durations[-1] + offsets[-1]
+        self.assertAlmostEqual(total, 8.0)
+
+
+class CommandTests(unittest.TestCase):
+    """ffmpeg 호출 인자만 확인한다(실제 인코딩 없음)."""
+
+    def _run(self, func, *args, **kwargs):
+        with mock.patch.object(make_short.subprocess, "run") as run:
+            func(*args, **kwargs)
+        return run
+
+    def test_music_bed_fades_in_and_out_and_stops_at_eight_seconds(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            bgm = os.path.join(workdir, "bgm.mp3")
+            with open(bgm, "wb") as handle:
+                handle.write(b"mp3")
+            run = self._run(make_short.build_music_bed, bgm,
+                            os.path.join(workdir, "bed.m4a"))
+        command = run.call_args.args[0]
+        graph = command[command.index("-filter_complex") + 1]
+        self.assertIn("afade=t=in:st=0:d=1.50", graph)
+        self.assertIn("afade=t=out:st=6.00:d=2.00", graph)
+        self.assertIn("atrim=0:8.000", graph)
+        self.assertIn("loudnorm", graph)
+        self.assertEqual(command[command.index("-t") + 1], "8.000")
+        self.assertIn("-stream_loop", command)
+
+    def test_music_bed_without_a_file_is_silence(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            run = self._run(make_short.build_music_bed, None,
+                            os.path.join(workdir, "bed.m4a"))
+        command = run.call_args.args[0]
+        self.assertIn("anullsrc", command[command.index("-i") + 1])
+
+    def test_burn_overlays_the_text_png_with_an_alpha_fade(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            run = self._run(make_short.burn_and_mux, "base.mp4", "bed.m4a",
+                            os.path.join(workdir, "text.png"),
+                            os.path.join(workdir, "out.mp4"))
+        command = run.call_args.args[0]
+        graph = command[command.index("-filter_complex") + 1]
+        self.assertIn("fade=t=in:st=0.15:d=0.70:alpha=1", graph)
+        self.assertIn("fade=t=out:st=7.05:d=0.70:alpha=1", graph)
+        self.assertIn("overlay=0:0", graph)
+        self.assertEqual(command[command.index("-map") + 1], "[v]")
+        self.assertIn("2:a", command)
+        self.assertEqual(command[command.index("-t") + 1], "8.000")
+
+    def test_backdrop_zooms_in_slowly_over_the_whole_clip(self):
+        run = self._run(make_short.render_backdrop, "photo.jpg", 8.0, "clip.mp4",
+                        gradient="gradient.png")
+        command = run.call_args.args[0]
+        graph = command[command.index("-filter_complex") + 1]
+        self.assertIn("zoompan", graph)
+        self.assertIn("min(1+0.000292*on,1.070)", graph)
+        self.assertIn("eq=saturation", graph)
+        self.assertEqual(command[command.index("-frames:v") + 1], "240")
+
+    def test_backdrop_without_a_photo_is_a_dark_card(self):
+        run = self._run(make_short.render_backdrop, None, 8.0, "clip.mp4")
+        command = run.call_args.args[0]
+        self.assertIn("color=c=0x0D1116", command[command.index("-i") + 1])
+
+    def test_gradient_is_built_as_a_transparent_overlay(self):
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as workdir:
+            path = make_short.make_gradient(os.path.join(workdir, "g.png"))
+            image = Image.open(path)
+            self.assertEqual(image.size, (make_short.WIDTH, make_short.HEIGHT))
+            top_alpha = image.getpixel((540, 400))[3]
+            bottom_alpha = image.getpixel((540, 1850))[3]
+        self.assertLess(top_alpha, 40)
+        self.assertGreater(bottom_alpha, 150)
+
+
+class PhotoSelectionTests(unittest.TestCase):
+    def _photo(self, url, credit="사진: Pexels / Jane"):
+        return {"url": url, "credit": credit, "alt": "", "fit": "cover"}
+
+    def test_pick_photos_takes_one_per_query_and_skips_repeats(self):
+        asked = []
+
+        def fake_search(query, count=4, timeout=15):
+            asked.append(query)
+            return [self._photo("https://img/" + query.replace(" ", "-") + ".jpg")]
+
+        with mock.patch.object(make_short, "search_stock_photos", side_effect=fake_search):
+            photos = make_short.pick_photos(["runner blocks", "boxer gym"], count=1)
+        self.assertEqual(len(photos), 1)
+        self.assertEqual(asked, ["runner blocks"])
+        self.assertIn("runner-blocks", photos[0]["url"])
+
+    def test_pick_photos_respects_the_count_and_falls_back(self):
+        calls = []
+
+        def fake_search(query, count=4, timeout=15):
+            calls.append(query)
+            return [self._photo("https://img/" + query.replace(" ", "-") + ".jpg")]
+
+        with mock.patch.object(make_short, "search_stock_photos", side_effect=fake_search):
+            photos = make_short.pick_photos(["runner blocks"], count=2)
+        self.assertEqual(len(photos), 2)
+        self.assertIn(make_short.FALLBACK_PHOTO_QUERIES[0], calls)
+
+    def test_pick_photos_returns_nothing_when_no_source_answers(self):
+        with mock.patch.object(make_short, "search_stock_photos", return_value=[]):
+            self.assertEqual(make_short.pick_photos(["runner"], count=1), [])
+
+    def test_stock_query_chain_shortens_long_queries(self):
+        self.assertEqual(make_short.normalize_stock_query("person holding lower back"),
+                         "person holding lower back")
+        self.assertEqual(make_short.stock_query_chain("person holding lower back"),
+                         ["person holding lower back", "lower back"])
+        self.assertEqual(make_short.shorten_stock_query(
+            "athlete heels lifting barbell squat"), "barbell squat")
+
+    def test_search_stock_photos_asks_for_portrait_and_keeps_author(self):
+        response = mock.MagicMock(status_code=200)
+        response.json.return_value = {"photos": [{
+            "src": {"portrait": "https://images.pexels.com/portrait.jpg",
+                    "large": "https://images.pexels.com/a.jpg"},
+            "photographer": "Jane Doe", "alt": "runner"}]}
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("PEXELS_API_KEY", "UNSPLASH_ACCESS_KEY", "PIXABAY_API_KEY")}
+        env["PEXELS_API_KEY"] = "test-key"
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(make_short.requests, "get", return_value=response) as get:
+            images = make_short.search_stock_photos("runner", 4)
+        self.assertEqual(get.call_args.kwargs["params"]["orientation"], "portrait")
+        self.assertEqual(images[0]["url"], "https://images.pexels.com/portrait.jpg")
+        self.assertEqual(images[0]["credit"], "사진: Pexels / Jane Doe")
+
+    def test_commons_skips_noncommercial_licences_and_prefers_tall_photos(self):
+        def page(title, licence, width, height, url):
+            return {"title": title, "imageinfo": [{
+                "width": width, "height": height, "thumburl": url,
+                "extmetadata": {"LicenseShortName": {"value": licence},
+                                "Artist": {"value": "Someone"}}}]}
+
+        body = {"query": {"pages": {
+            "1": page("File:nc.jpg", "CC BY-NC 4.0", 2000, 3000, "https://x/nc.jpg"),
+            "2": page("File:wide.jpg", "CC0", 3000, 2000, "https://x/wide.jpg"),
+            "3": page("File:tall.jpg", "CC0", 2000, 3000, "https://x/tall.jpg"),
+        }}}
+        response = mock.MagicMock(status_code=200)
+        response.json.return_value = body
+        with mock.patch.object(make_short.requests, "get", return_value=response):
+            images = make_short.search_commons("runner", 4)
+        self.assertEqual([image["url"] for image in images],
+                         ["https://x/tall.jpg", "https://x/wide.jpg"])
+        self.assertIn("Wikimedia Commons", images[0]["credit"])
+        self.assertIn("CC0", images[0]["credit"])
 
 
 class PostTests(unittest.TestCase):
-    def test_extract_post_images_reads_credit_comment(self):
-        images = make_short.extract_post_images(POST_HTML)
-        self.assertEqual(len(images), 2)
-        self.assertEqual(images[0]["credit"], "사진: Pexels / Jason Morrison")
-        self.assertEqual(images[1]["credit"], "사진: Unsplash / Dmytro Koplyk")
-        self.assertTrue(images[0]["url"].startswith("https://images.pexels.com"))
-
     def test_strip_html_keeps_text_only(self):
         text = make_short.strip_html("<p>Hello <b>world</b></p><script>x()</script>")
         self.assertIn("Hello world", text)
@@ -199,37 +437,6 @@ class PostTests(unittest.TestCase):
             make_short._source_of("https://upload.wikimedia.org/a"), "Wikimedia Commons")
 
 
-    def test_description_drops_urls_the_model_invented(self):
-        script = {
-            "sentences": ["첫 문장"],
-            "description": ("본문 설명입니다. 유엠스포츠 블로그에서 확인하세요. "
-                            "https://example.com/umsports-ankle-mobility"),
-            "post_url": "https://curiousmantor.blogspot.com/2026/12/x.html",
-            "tags": ["발목"],
-            "images": [{"credit": ""}],
-        }
-        text = make_short.build_description(script)
-        self.assertNotIn("example.com", text)
-        self.assertIn("본문 설명입니다", text)
-        self.assertEqual(text.count("https://"), 0)
-        # 모델이 넣은 블로그·프로필 유도 문장도 설명에는 남기지 않는다.
-        self.assertNotIn("블로그", text)
-        self.assertNotIn("채널 프로필", text)
-
-
-class DescriptionTests(unittest.TestCase):
-    def test_description_without_credits_has_no_credit_line(self):
-        script = {
-            "sentences": ["첫 문장"],
-            "post_url": "https://curiousmantor.blogspot.com/2026/12/x.html",
-            "tags": ["발목"],
-            "images": [{"credit": ""}, {"credit": ""}],
-        }
-        text = make_short.build_description(script)
-        self.assertNotIn("사진:", text)
-        self.assertIn("#발목", text)
-
-
 class DuplicateUploadTests(unittest.TestCase):
     """같은 글을 두 번 올리지 않는 상태 파일 동작 (업로드/렌더는 모두 모의 처리)."""
 
@@ -240,19 +447,17 @@ class DuplicateUploadTests(unittest.TestCase):
         return {"title": "Test post", "url": url,
                 "published": "2026-12-07T00:00:00+09:00", "html": "<p>본문</p>"}
 
-    def _script_file(self, workdir):
-        path = os.path.join(workdir, "script.json")
-        with open(path, "w", encoding="utf-8") as handle:
-            json.dump({"title": "제목", "sentences": ["첫 문장", "둘째 문장"],
-                       "tags": ["발목"], "images": []}, handle, ensure_ascii=False)
-        return path
-
     def _state_file(self, workdir, url=None):
         path = os.path.join(workdir, "last_short_url.txt")
         if url is not None:
             with open(path, "w", encoding="utf-8") as handle:
                 handle.write(url + "\n")
         return path
+
+    def _fake_render(self, script, post, out_path, workdir_, **kwargs):
+        with open(out_path, "wb") as handle:
+            handle.write(b"video")
+        return out_path
 
     def test_read_and_write_state_round_trip(self):
         with tempfile.TemporaryDirectory() as workdir:
@@ -266,8 +471,6 @@ class DuplicateUploadTests(unittest.TestCase):
             self.assertFalse(make_short.already_uploaded(self.NEW_URL, state))
 
     def test_shipped_state_file_records_a_post_url(self):
-        # 상태 파일은 매일 쇼츠를 올릴 때마다 바뀌므로 특정 글 URL을 고정하지 않고
-        # 한 줄짜리 블로그 글 URL이 기록돼 있는지만 확인한다.
         recorded = make_short.read_last_url()
         self.assertTrue(recorded.startswith("https://"))
         self.assertNotIn("\n", recorded)
@@ -276,7 +479,6 @@ class DuplicateUploadTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as workdir:
             state = self._state_file(workdir, self.OLD_URL)
             out = os.path.join(workdir, "short.mp4")
-            buffer = io.StringIO()
             with mock.patch.object(make_short, "fetch_posts",
                                    return_value=[self._post(self.OLD_URL)]), \
                     mock.patch.object(make_short, "render",
@@ -284,49 +486,35 @@ class DuplicateUploadTests(unittest.TestCase):
                     mock.patch.object(make_short, "upload_video",
                                       side_effect=AssertionError("must not upload")), \
                     mock.patch.object(make_short, "generate_script",
-                                      side_effect=AssertionError("must not call the model")), \
-                    redirect_stdout(buffer):
-                code = make_short.main(["--upload", "--out", out, "--state-file", state])
+                                      side_effect=AssertionError("must not call the model")):
+                code, output = run_capture(["--upload", "--out", out, "--state-file", state])
             self.assertEqual(code, 0)
-            self.assertIn("[Skip] Already uploaded for " + self.OLD_URL, buffer.getvalue())
+            self.assertIn("[Skip] Already uploaded for " + self.OLD_URL, output)
             self.assertFalse(os.path.exists(out))
 
     def test_main_new_post_renders_and_records_url_after_upload(self):
         with tempfile.TemporaryDirectory() as workdir:
             state = self._state_file(workdir, self.OLD_URL)
             out = os.path.join(workdir, "short.mp4")
-            script = self._script_file(workdir)
-
-            def fake_render(script, post, out_path, workdir_, **kwargs):
-                with open(out_path, "wb") as handle:
-                    handle.write(b"video")
-                return out_path
-
-            buffer = io.StringIO()
+            script = script_file(workdir)
             with mock.patch.object(make_short, "fetch_posts",
                                    return_value=[self._post(self.NEW_URL)]), \
-                    mock.patch.object(make_short, "render", side_effect=fake_render), \
+                    mock.patch.object(make_short, "render", side_effect=self._fake_render), \
                     mock.patch.object(make_short, "upload_video",
                                       return_value=("https://youtu.be/abc",
-                                                    {"status": {"privacyStatus": "private"}})), \
-                    redirect_stdout(buffer):
-                code = make_short.main(["--upload", "--script", script, "--out", out,
-                                        "--no-bgm", "--state-file", state])
+                                                    {"status": {"privacyStatus": "private"}})):
+                code, output = run_capture(["--upload", "--script", script, "--out", out,
+                                            "--no-bgm", "--state-file", state])
             self.assertEqual(code, 0)
-            self.assertIn("[Upload] https://youtu.be/abc", buffer.getvalue())
+            self.assertIn("[Upload] https://youtu.be/abc", output)
             self.assertEqual(make_short.read_last_url(state), self.NEW_URL)
 
     def test_main_force_renders_the_recorded_post(self):
         with tempfile.TemporaryDirectory() as workdir:
             state = self._state_file(workdir, self.OLD_URL)
             out = os.path.join(workdir, "short.mp4")
-            script = self._script_file(workdir)
+            script = script_file(workdir)
             uploaded = []
-
-            def fake_render(script, post, out_path, workdir_, **kwargs):
-                with open(out_path, "wb") as handle:
-                    handle.write(b"video")
-                return out_path
 
             def fake_upload(*args, **kwargs):
                 uploaded.append(True)
@@ -334,11 +522,10 @@ class DuplicateUploadTests(unittest.TestCase):
 
             with mock.patch.object(make_short, "fetch_posts",
                                    return_value=[self._post(self.OLD_URL)]), \
-                    mock.patch.object(make_short, "render", side_effect=fake_render), \
-                    mock.patch.object(make_short, "upload_video", side_effect=fake_upload), \
-                    redirect_stdout(io.StringIO()):
-                code = make_short.main(["--upload", "--force", "--script", script,
-                                        "--out", out, "--no-bgm", "--state-file", state])
+                    mock.patch.object(make_short, "render", side_effect=self._fake_render), \
+                    mock.patch.object(make_short, "upload_video", side_effect=fake_upload):
+                code, _ = run_capture(["--upload", "--force", "--script", script,
+                                       "--out", out, "--no-bgm", "--state-file", state])
             self.assertEqual(code, 0)
             self.assertEqual(uploaded, [True])
             self.assertEqual(make_short.read_last_url(state), self.OLD_URL)
@@ -347,368 +534,86 @@ class DuplicateUploadTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as workdir:
             state = self._state_file(workdir, self.OLD_URL)
             out = os.path.join(workdir, "short.mp4")
-            script = self._script_file(workdir)
-
-            def fake_render(script, post, out_path, workdir_, **kwargs):
-                with open(out_path, "wb") as handle:
-                    handle.write(b"video")
-                return out_path
-
+            script = script_file(workdir)
             with mock.patch.object(make_short, "fetch_posts",
                                    return_value=[self._post(self.NEW_URL)]), \
-                    mock.patch.object(make_short, "render", side_effect=fake_render), \
+                    mock.patch.object(make_short, "render", side_effect=self._fake_render), \
                     mock.patch.object(make_short, "upload_video",
-                                      side_effect=AssertionError("must not upload")), \
-                    redirect_stdout(io.StringIO()):
-                code = make_short.main(["--script", script, "--out", out,
-                                        "--no-bgm", "--state-file", state])
+                                      side_effect=AssertionError("must not upload")):
+                code, _ = run_capture(["--script", script, "--out", out,
+                                       "--no-bgm", "--state-file", state])
             self.assertEqual(code, 0)
             self.assertEqual(make_short.read_last_url(state), self.OLD_URL)
 
-    def test_parser_accepts_state_and_force_flags(self):
-        parser = make_short.build_parser()
-        args = parser.parse_args(["--script", "x.json", "--force"])
-        self.assertTrue(args.force)
-        self.assertEqual(args.state_file, make_short.DEFAULT_STATE_FILE)
-        args = parser.parse_args(["--script", "x.json", "--state-file", "s.txt"])
-        self.assertFalse(args.force)
-        self.assertEqual(args.state_file, "s.txt")
 
-
-class SceneImageTests(unittest.TestCase):
-    """문장별 scene_prompts → Gemini 이미지 1:1, 실패 시 그 문장 전용 스톡 사진."""
-
-    def setUp(self):
-        make_short._image_state.update({"model": None, "failed": False})
-
-    def tearDown(self):
-        make_short._image_state.update({"model": None, "failed": False})
-
-    def test_parse_script_json_keeps_scene_prompts_and_queries(self):
-        raw = json.dumps({
-            "title": "T",
-            "sentences": ["첫 문장입니다", "둘째 문장입니다"],
-            "scene_prompts": [" athlete squatting, heels lifting ", "wall ankle stretch"],
-            "scene_queries": ["squat heels", "ankle stretch"],
-        }, ensure_ascii=False)
-        data = make_short.parse_script_json(raw)
-        self.assertEqual(data["sentences"], ["첫 문장입니다", "둘째 문장입니다"])
-        self.assertEqual(data["scene_prompts"],
-                         ["athlete squatting, heels lifting", "wall ankle stretch"])
-        self.assertEqual(data["scene_queries"], ["squat heels", "ankle stretch"])
-        self.assertEqual(len(data["scene_prompts"]), len(data["sentences"]))
-
-    def test_scene_prompts_for_pads_and_trims_to_sentence_count(self):
-        script = {"sentences": ["가", "나", "다"], "scene_prompts": ["p1"]}
-        self.assertEqual(make_short.scene_prompts_for(script), ["p1", "", ""])
-        script = {"sentences": ["가"], "scene_prompts": ["p1", "p2"]}
-        self.assertEqual(make_short.scene_prompts_for(script), ["p1"])
-
-    def test_build_scene_images_draws_only_diagram_scenes(self):
-        script = {"sentences": ["원리 하나", "원리 둘"],
-                  "visual_types": ["diagram", "diagram"],
-                  "scene_prompts": ["ankle joint side view, shin tilting forward over the foot",
-                                    "shoulder blade upward rotation, arm lifting overhead"],
-                  "scene_queries": ["ankle stretch", "shoulder stretch"]}
-        prompts = []
-
-        def fake_generate(prompt, out_path, **kwargs):
-            prompts.append(prompt)
-            with open(out_path, "wb") as handle:
-                handle.write(b"png" * 500)
-            return out_path
-
-        with tempfile.TemporaryDirectory() as workdir, \
-                mock.patch.object(make_short, "generate_scene_image", side_effect=fake_generate), \
-                mock.patch.object(make_short, "extra_images",
-                                  side_effect=AssertionError("stock must not be used")):
-            images = make_short.build_scene_images(script, workdir)
-        self.assertEqual(len(images), 2)
-        self.assertEqual(len(prompts), 2)
-        for prompt in prompts:
-            self.assertIn("anatomical diagram", prompt)
-            self.assertIn("No text", prompt)
-        self.assertTrue(all(image["credit"] == "" for image in images))
-        self.assertTrue(all(image["source"] == "diagram" for image in images))
-        self.assertEqual(script["image_assignment"], [0, 1])
-
-    def test_build_scene_images_falls_back_to_that_sentence_stock_query(self):
-        script = {"sentences": ["문장 하나", "문장 둘"],
-                  "visual_types": ["diagram", "diagram"],
-                  "scene_prompts": ["squat heels lifting", "ankle wall stretch"],
-                  "scene_queries": ["squat heels", "ankle stretch"]}
-        asked = []
-
-        def fake_extra(queries, limit, **kwargs):
-            asked.append(queries[0])
-            return [{"url": "https://images.pexels.com/" + queries[0].replace(" ", "-") + ".jpg",
-                     "credit": "사진: Pexels / Jason", "alt": "", "fit": "cover"}]
-
-        with tempfile.TemporaryDirectory() as workdir, \
-                mock.patch.object(make_short, "generate_scene_image", return_value=None), \
-                mock.patch.object(make_short, "extra_images", side_effect=fake_extra):
-            images = make_short.build_scene_images(script, workdir)
-        self.assertEqual(asked, ["squat heels", "ankle stretch"])
-        self.assertEqual(len(images), 2)
-        self.assertIn("squat-heels", images[0]["url"])
-        self.assertIn("ankle-stretch", images[1]["url"])
-        self.assertEqual(images[0]["credit"], "사진: Pexels / Jason")
-        self.assertEqual(script["image_assignment"], [0, 1])
-
-    def test_generate_scene_image_needs_a_key(self):
-        env = {k: v for k, v in os.environ.items() if k != "GEMINI_API_KEY"}
-        with tempfile.TemporaryDirectory() as workdir, \
-                mock.patch.dict(os.environ, env, clear=True), \
-                mock.patch.object(make_short.requests, "post",
-                                  side_effect=AssertionError("no network without a key")):
-            path = make_short.generate_scene_image(
-                "squat heels lifting", os.path.join(workdir, "scene.png"))
-        self.assertIsNone(path)
-
-    def test_generate_scene_image_writes_inline_image(self):
-        payload = base64.b64encode(b"\x89PNG" + b"0" * 4000).decode("ascii")
-        response = mock.MagicMock(status_code=200)
-        response.json.return_value = {"candidates": [{"content": {"parts": [
-            {"inlineData": {"mimeType": "image/png", "data": payload}}]}}]}
-        with tempfile.TemporaryDirectory() as workdir, \
-                mock.patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}), \
-                mock.patch.object(make_short.requests, "post", return_value=response) as post:
-            path = make_short.generate_scene_image(
-                "squat heels lifting", os.path.join(workdir, "scene.png"))
-            self.assertIsNotNone(path)
-            self.assertGreater(os.path.getsize(path), 1000)
-        sent = post.call_args.kwargs["json"]
-        self.assertEqual(sent["generationConfig"]["imageConfig"]["aspectRatio"], "9:16")
-        self.assertIn("9:16", sent["contents"][0]["parts"][0]["text"])
-
-    def test_generate_scene_image_tires_imagen_when_gemini_is_refused(self):
-        refused = mock.MagicMock(status_code=404, text="model not found")
-        refused.raise_for_status.side_effect = make_short.requests.HTTPError(response=refused)
-        ok = mock.MagicMock(status_code=200)
-        ok.json.return_value = {"predictions": [
-            {"bytesBase64Encoded": base64.b64encode(b"\x89PNG" + b"1" * 4000).decode("ascii")}]}
-        calls = []
-
-        def fake_post(url, **kwargs):
-            calls.append(url)
-            return ok if url.endswith(":predict") else refused
-
-        with tempfile.TemporaryDirectory() as workdir, \
-                mock.patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}), \
-                mock.patch.object(make_short, "GEMINI_IMAGE_MODELS", ("gemini-2.5-flash-image",)), \
-                mock.patch.object(make_short, "IMAGEN_MODELS", ("imagen-3.0-generate-002",)), \
-                mock.patch.object(make_short.requests, "post", side_effect=fake_post):
-            path = make_short.generate_scene_image(
-                "squat heels lifting", os.path.join(workdir, "scene.png"))
-        self.assertIsNotNone(path)
-        self.assertTrue(any(url.endswith(":predict") for url in calls))
-
-    def test_script_prompt_is_a_coach_talking_not_a_translation(self):
-        prompt = make_short.SCRIPT_PROMPT
-        self.assertIn("코치", prompt)
-        self.assertIn("scene_prompts", prompt)
-        self.assertIn("20~38자", prompt)
-        self.assertIn("발목이 앞으로 꺾이는 것", prompt)
-        self.assertIn("visual_types", prompt)
-        self.assertIn('"stock"', prompt)
-        self.assertIn('"diagram"', prompt)
-        self.assertIn("2~4단어", prompt)
-        self.assertIn("badminton smash", prompt)
-        self.assertNotIn("프로필 링크", prompt)
-        # 설명 끝에 프로필 안내가 자동으로 붙는다는 지시는 더 이상 없다.
-        self.assertNotIn("자동으로 붙는다", prompt)
-        self.assertIn("링크(URL)·블로그·채널 프로필 안내", prompt)
-        self.assertNotIn("바꿔라", prompt)
-        self.assertNotIn("번역", prompt)
-        self.assertNotIn("image_queries", prompt)
-
-
-class HybridVisualTests(unittest.TestCase):
-    """장면별 stock/diagram 선택: 기본 stock, 도해 최대 2컷, 실패 시 스톡 폴백."""
-
-    def setUp(self):
-        make_short._image_state.update({"model": None, "failed": False})
-
-    def tearDown(self):
-        make_short._image_state.update({"model": None, "failed": False})
-
-    def _stock(self, url, credit="사진: Pexels / Jane"):
-        return {"url": url, "credit": credit, "alt": "", "fit": "cover",
-                "source": "Pexels"}
-
-    def test_visual_types_default_to_stock_and_cap_diagrams_at_two(self):
-        script = {"sentences": ["1", "2", "3", "4", "5"],
-                  "visual_types": ["diagram", "stock", "diagram", "diagram", ""]}
-        types = make_short.normalize_visual_types(script)
-        self.assertEqual(types, ["diagram", "stock", "diagram", "stock", "stock"])
-        self.assertEqual(script["visual_types"], types)
-
-    def test_parse_script_json_keeps_and_caps_visual_types(self):
-        raw = json.dumps({"sentences": ["가", "나", "다"],
-                          "visual_types": ["diagram", "diagram", "diagram"]},
-                         ensure_ascii=False)
-        data = make_short.parse_script_json(raw)
-        self.assertEqual(data["visual_types"], ["diagram", "diagram", "stock"])
-
-    def test_build_scene_images_mixes_stock_and_one_diagram(self):
-        script = {"sentences": ["동작 하나", "원리 둘", "동작 셋"],
-                  "visual_types": ["stock", "diagram", "stock"],
-                  "scene_prompts": ["", "knee joint load with hip dropping inward", ""],
-                  "scene_queries": ["badminton smash", "knee valgus load",
-                                    "side lying stretch"]}
-        generated, asked = [], []
-
-        def fake_generate(prompt, out_path, **kwargs):
-            generated.append(prompt)
-            with open(out_path, "wb") as handle:
-                handle.write(b"png" * 500)
-            return out_path
-
-        def fake_extra(queries, limit, **kwargs):
-            asked.append(queries[0])
-            return [self._stock("https://images.pexels.com/"
-                                + queries[0].replace(" ", "-") + ".jpg")]
-
-        with tempfile.TemporaryDirectory() as workdir, \
-                mock.patch.object(make_short, "generate_scene_image", side_effect=fake_generate), \
-                mock.patch.object(make_short, "extra_images", side_effect=fake_extra):
-            images = make_short.build_scene_images(script, workdir)
-        self.assertEqual(len(images), 3)
-        self.assertEqual(len(generated), 1)
-        self.assertIn("anatomical diagram", generated[0])
-        self.assertEqual(asked, ["badminton smash", "side lying stretch"])
-        self.assertEqual([image.get("source") for image in images],
-                         ["Pexels", "diagram", "Pexels"])
-        self.assertEqual(images[1]["credit"], "")
-        for image in (images[0], images[2]):
-            self.assertIn("사진: Pexels", image["credit"])
-
-    def test_short_stock_query_is_retried_when_primary_search_misses(self):
-        script = {"sentences": ["허리를 잡는 장면"],
-                  "visual_types": ["stock"],
-                  "scene_queries": ["person holding lower back"]}
-        asked = []
-
-        def fake_extra(queries, limit, **kwargs):
-            asked.append(queries[0])
-            if len(asked) == 1:
-                return []
-            return [self._stock("https://images.pexels.com/back.jpg")]
-
-        with tempfile.TemporaryDirectory() as workdir, \
-                mock.patch.object(make_short, "generate_scene_image",
-                                  side_effect=AssertionError("stock must not call Gemini")), \
-                mock.patch.object(make_short, "extra_images", side_effect=fake_extra):
-            images = make_short.build_scene_images(script, workdir)
-        self.assertEqual(asked, ["person holding lower back", "lower back"])
-        self.assertEqual(images[0]["credit"], "사진: Pexels / Jane")
-
-    def test_diagram_failure_uses_the_scene_stock_query(self):
-        script = {"sentences": ["발목 원리"],
-                  "visual_types": ["diagram"],
-                  "scene_prompts": ["ankle joint side view with limited forward knee travel"],
-                  "scene_queries": ["wall ankle stretch"]}
-        asked = []
-
-        def fake_extra(queries, limit, **kwargs):
-            asked.append(queries[0])
-            return [self._stock("https://images.pexels.com/ankle.jpg")]
-
-        with tempfile.TemporaryDirectory() as workdir, \
-                mock.patch.object(make_short, "generate_scene_image", return_value=None), \
-                mock.patch.object(make_short, "extra_images", side_effect=fake_extra):
-            images = make_short.build_scene_images(script, workdir)
-        self.assertEqual(asked, ["wall ankle stretch"])
-        self.assertEqual(images[0]["credit"], "사진: Pexels / Jane")
-
-    def test_stock_query_chain_shortens_long_queries(self):
-        self.assertEqual(make_short.normalize_stock_query("person holding lower back"),
-                         "person holding lower back")
-        self.assertEqual(make_short.stock_query_chain("person holding lower back"),
-                         ["person holding lower back", "lower back"])
-        self.assertEqual(make_short.stock_query_chain("badminton smash"),
-                         ["badminton smash"])
-        self.assertEqual(make_short.shorten_stock_query(
-            "athlete heels lifting barbell squat"), "barbell squat")
-
-    def test_search_stock_photos_asks_for_portrait_and_keeps_author(self):
-        response = mock.MagicMock(status_code=200)
-        response.json.return_value = {"photos": [{
-            "src": {"portrait": "https://images.pexels.com/portrait.jpg",
-                    "large": "https://images.pexels.com/a.jpg"},
-            "photographer": "Jane Doe", "alt": "badminton smash"}]}
-        env = {k: v for k, v in os.environ.items()
-               if k not in ("PEXELS_API_KEY", "UNSPLASH_ACCESS_KEY", "PIXABAY_API_KEY")}
-        env["PEXELS_API_KEY"] = "test-key"
-        with mock.patch.dict(os.environ, env, clear=True), \
-                mock.patch.object(make_short.requests, "get", return_value=response) as get:
-            images = make_short.search_stock_photos("badminton smash", 4)
-        self.assertEqual(get.call_args.kwargs["params"]["orientation"], "portrait")
-        self.assertEqual(images[0]["url"], "https://images.pexels.com/portrait.jpg")
-        self.assertEqual(images[0]["credit"], "사진: Pexels / Jane Doe")
-
-    def test_diagram_prompt_blocks_people_letters_and_sports_props(self):
-        prompt = make_short.diagram_prompt_for("ankle joint side view")
-        for token in ("anatomical diagram", "arrows", "No text", "no letters",
-                      "no watermark", "no logo", "no racket", "no ball",
-                      "no full-body athlete", "no face", "no hands", "no fingers",
-                      "9:16"):
-            self.assertIn(token, prompt)
-        self.assertNotIn("documentary style", prompt)
-
-    def test_description_lists_only_stock_photos_that_render(self):
-        script = {"sentences": ["가", "나"],
-                  "images": [{"credit": "사진: Pexels / A"},
-                             {"credit": "사진: Unsplash / B"},
-                             {"credit": ""}],
-                  "image_assignment": [0, 2],
-                  "tags": ["발목"]}
-        text = make_short.build_description(script)
-        self.assertIn("사진: Pexels / A", text)
-        self.assertNotIn("Unsplash / B", text)
-
-    def test_main_puts_rendered_stock_credit_in_the_description(self):
+class MainTests(unittest.TestCase):
+    def test_dry_run_prints_the_quote_and_caption_without_rendering(self):
         with tempfile.TemporaryDirectory() as workdir:
-            state = os.path.join(workdir, "state.txt")
+            script = script_file(workdir)
+            post = {"title": "글", "url": "https://example.com/p",
+                    "published": "2026-12-07T00:00:00+09:00", "html": "<p>본문</p>"}
+            with mock.patch.object(make_short, "fetch_posts", return_value=[post]), \
+                    mock.patch.object(make_short, "render",
+                                      side_effect=AssertionError("must not render")):
+                code, output = run_capture(["--dry-run", "--script", script])
+        self.assertEqual(code, 0)
+        payload = json.loads(output[output.index("{"):])
+        self.assertEqual(payload["quote"], ["숨이 차오를 때가", "네가 강해지는 순간이다"])
+        self.assertEqual(payload["title"], "숨이 차오를 때가 네가 강해지는 순간이다")
+        self.assertIn("#운동명언", payload["caption"])
+
+    def test_main_writes_the_caption_and_quote_into_the_meta_file(self):
+        with tempfile.TemporaryDirectory() as workdir:
             out = os.path.join(workdir, "short.mp4")
-            script_path = os.path.join(workdir, "script.json")
-            with open(script_path, "w", encoding="utf-8") as handle:
-                json.dump({"title": "제목", "sentences": ["한 문장"], "tags": []},
-                          handle, ensure_ascii=False)
+            script = script_file(workdir)
             captured = {}
 
             def fake_render(script, post, out_path, workdir_, **kwargs):
-                script["images"] = [{"url": "x.jpg", "credit": "사진: Pexels / Jane",
-                                     "fit": "cover"}]
-                script["image_assignment"] = [0]
+                script["images"] = [{"url": "x.jpg", "credit": "사진: Pexels / Jane"}]
                 with open(out_path, "wb") as handle:
                     handle.write(b"video")
                 return out_path
 
             def fake_upload(video, title, description, tags, **kwargs):
                 captured["description"] = description
+                captured["tags"] = tags
                 return "https://youtu.be/x", {"status": {"privacyStatus": "private"}}
 
-            post = {"title": "Test post", "url": "https://example.com/post",
+            post = {"title": "글", "url": "https://example.com/post",
                     "published": "2026-12-07T00:00:00+09:00", "html": "<p>본문</p>"}
             with mock.patch.object(make_short, "fetch_posts", return_value=[post]), \
                     mock.patch.object(make_short, "render", side_effect=fake_render), \
-                    mock.patch.object(make_short, "upload_video", side_effect=fake_upload), \
-                    redirect_stdout(io.StringIO()):
-                code = make_short.main(["--upload", "--script", script_path, "--out", out,
-                                        "--no-bgm", "--state-file", state])
+                    mock.patch.object(make_short, "upload_video", side_effect=fake_upload):
+                code, _ = run_capture(["--upload", "--script", script, "--out", out,
+                                       "--no-bgm", "--state-file",
+                                       os.path.join(workdir, "state.txt")])
             self.assertEqual(code, 0)
             self.assertIn("사진: Pexels / Jane", captured["description"])
+            self.assertEqual(captured["tags"], ["운동명언", "꾸준함"])
             with open(os.path.splitext(out)[0] + ".json", encoding="utf-8") as handle:
                 meta = json.load(handle)
-            self.assertIn("사진: Pexels / Jane", meta["description"])
+            self.assertIn("사진: Pexels / Jane", meta["caption"])
+            self.assertEqual(meta["quote"], ["숨이 차오를 때가", "네가 강해지는 순간이다"])
+
+    def test_parser_accepts_the_new_flags(self):
+        parser = make_short.build_parser()
+        args = parser.parse_args(["--script", "x.json"])
+        self.assertEqual(args.seconds, make_short.DURATION)
+        self.assertEqual(args.photos, 1)
+        self.assertFalse(args.reels)
+        args = parser.parse_args(["--script", "x.json", "--photos", "2", "--seconds", "10",
+                                  "--force", "--state-file", "s.txt"])
+        self.assertEqual(args.photos, 2)
+        self.assertEqual(args.seconds, 10)
+        self.assertTrue(args.force)
+        self.assertEqual(args.state_file, "s.txt")
 
 
 class TextModelTests(unittest.TestCase):
-    """대본 생성: 503/429 순간 장애는 기다렸다 다시, 404(모델 없음)는 다음 모델로."""
+    """문구 생성: 503/429 순간 장애는 기다렸다 다시, 404(모델 없음)는 다음 모델로."""
 
     OK_BODY = {"candidates": [{"content": {"parts": [
-        {"text": '{"title": "T", "sentences": ["한 문장입니다"]}'}]}}]}
+        {"text": '{"title": "T", "quote": "한 문장입니다"}'}]}}]}
 
     def _ok(self):
         response = mock.MagicMock(status_code=200)
@@ -723,7 +628,7 @@ class TextModelTests(unittest.TestCase):
                                   side_effect=lambda *a, **k: responses.pop(0)), \
                 mock.patch.object(make_short.time, "sleep") as sleep:
             text = make_short._call_gemini("prompt")
-        self.assertIn("sentences", text)
+        self.assertIn("quote", text)
         self.assertTrue(sleep.called)
 
     def test_gemini_moves_to_the_next_model_on_404(self):
@@ -741,7 +646,7 @@ class TextModelTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}), \
                 mock.patch.object(make_short.requests, "post", side_effect=fake_post):
             text = make_short._call_gemini("prompt")
-        self.assertIn("sentences", text)
+        self.assertIn("quote", text)
         self.assertEqual(len(calls), 3)
         self.assertIn("gemini-2.5-flash-lite", calls[-1])
 
@@ -755,12 +660,12 @@ class TextModelTests(unittest.TestCase):
         response = mock.MagicMock(status_code=200)
         response.json.return_value = {"content": [
             {"type": "thinking", "thinking": "", "signature": "sig"},
-            {"type": "text", "text": '{"sentences": ["한 문장입니다"]}'},
+            {"type": "text", "text": '{"quote": "한 문장입니다"}'},
         ]}
         with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test-key"}), \
                 mock.patch.object(make_short.requests, "post", return_value=response) as post:
             text = make_short._call_anthropic("prompt")
-        self.assertIn("sentences", text)
+        self.assertIn("quote", text)
         sent = post.call_args.kwargs["json"]
         self.assertEqual(sent["model"], os.environ.get("ANTHROPIC_MODEL", "claude-sonnet-5-5"))
         self.assertNotIn("temperature", sent)
@@ -797,9 +702,6 @@ class ReelsUploadTests(unittest.TestCase):
         caption = make_short.reels_caption("발목이 아픈 진짜 이유", "요약 문장\n\n#발목")
         self.assertTrue(caption.startswith("발목이 아픈 진짜 이유\n\n"))
         self.assertIn("#발목", caption)
-        long = make_short.reels_caption("제목", "가" * 3000)
-        self.assertEqual(len(long), make_short.IG_CAPTION_LIMIT)
-        self.assertTrue(long.endswith("…"))
 
     def test_container_asks_for_a_resumable_reel(self):
         response = self._response(payload={"id": "c-1", "uri": "https://rupload.facebook.com/ig-api-upload/v23.0/c-1"})
@@ -920,7 +822,6 @@ class ReelsUploadTests(unittest.TestCase):
         self.assertIn("video too long", str(caught.exception))
 
     def test_upload_reel_runs_the_four_steps(self):
-        # requests.post 두 번(컨테이너 생성, media_publish)만 쓰고 업로드는 http.client가 맡는다.
         posts = [self._response(payload={"id": "c-9", "uri": "https://rupload.facebook.com/ig-api-upload/v23.0/c-9"}),
                  self._response(payload={"id": "1789"})]
         gets = [self._response(payload={"status_code": "FINISHED"})]
@@ -971,48 +872,32 @@ class ReelsUploadTests(unittest.TestCase):
                 make_short.upload_reel("whatever.mp4", "캡션")
         self.assertIn("IG_UMSPORTS_USER_ID", str(caught.exception))
 
-    def test_parser_accepts_the_reels_flag(self):
-        args = make_short.build_parser().parse_args(["--script", "x.json"])
-        self.assertFalse(args.reels)
-        self.assertTrue(make_short.build_parser().parse_args(["--reels"]).reels)
-
-    def test_main_publishes_the_same_file_to_reels_and_records_the_id(self):
+    def test_main_publishes_the_same_file_to_reels_with_the_quote_caption(self):
         with tempfile.TemporaryDirectory() as workdir:
             out = os.path.join(workdir, "short.mp4")
-            script = os.path.join(workdir, "script.json")
-            with open(script, "w", encoding="utf-8") as handle:
-                json.dump({"title": "제목", "sentences": ["첫 문장"], "tags": ["발목"]},
-                          handle, ensure_ascii=False)
-
-            def fake_render(script, post, out_path, workdir_, **kwargs):
-                with open(out_path, "wb") as handle:
-                    handle.write(b"video")
-                return out_path
-
+            script = script_file(workdir)
             reel_calls = []
 
             def fake_reel(video_path, caption, **kwargs):
                 reel_calls.append((video_path, caption))
                 return "17890000000000000"
 
-            def fake_post(url, count=1, timeout=30):
-                return [{"title": "t", "url": "https://curiousmantor.blogspot.com/2026/12/reel.html",
-                         "published": "2026-12-07T00:00:00+09:00", "html": "<p>본문</p>"}]
-
-            buffer = io.StringIO()
-            with mock.patch.object(make_short, "fetch_posts", side_effect=fake_post), \
+            post = {"title": "t", "url": "https://curiousmantor.blogspot.com/2026/12/reel.html",
+                    "published": "2026-12-07T00:00:00+09:00", "html": "<p>본문</p>"}
+            with mock.patch.object(make_short, "fetch_posts", return_value=[post]), \
                     mock.patch.object(make_short, "render", side_effect=fake_render), \
                     mock.patch.object(make_short, "upload_video",
                                       return_value=("https://youtu.be/abc", {"status": {"privacyStatus": "private"}})), \
                     mock.patch.object(make_short, "upload_reel", side_effect=fake_reel), \
-                    mock.patch.dict(os.environ, self.ENV, clear=True), \
-                    redirect_stdout(buffer):
-                code = make_short.main(["--upload", "--reels", "--script", script, "--out", out,
-                                        "--no-bgm", "--state-file", os.path.join(workdir, "state.txt")])
+                    mock.patch.dict(os.environ, self.ENV, clear=True):
+                code, _ = run_capture(["--upload", "--reels", "--script", script, "--out", out,
+                                       "--no-bgm", "--state-file",
+                                       os.path.join(workdir, "state.txt")])
             self.assertEqual(code, 0)
             self.assertEqual(len(reel_calls), 1)
             self.assertEqual(reel_calls[0][0], out)
-            self.assertTrue(reel_calls[0][1].startswith("제목\n\n"))
+            self.assertTrue(reel_calls[0][1].startswith("숨이 차오를 때가"))
+            self.assertIn("#운동명언", reel_calls[0][1])
             with open(os.path.join(workdir, "short.json"), encoding="utf-8") as handle:
                 meta = json.load(handle)
             self.assertEqual(meta["reels"]["id"], "17890000000000000")
@@ -1020,35 +905,22 @@ class ReelsUploadTests(unittest.TestCase):
     def test_main_keeps_youtube_result_when_reels_fails(self):
         with tempfile.TemporaryDirectory() as workdir:
             out = os.path.join(workdir, "short.mp4")
-            script = os.path.join(workdir, "script.json")
-            with open(script, "w", encoding="utf-8") as handle:
-                json.dump({"title": "제목", "sentences": ["첫 문장"], "tags": []},
-                          handle, ensure_ascii=False)
-
-            def fake_render(script, post, out_path, workdir_, **kwargs):
-                with open(out_path, "wb") as handle:
-                    handle.write(b"video")
-                return out_path
-
-            def fake_post(url, count=1, timeout=30):
-                return [{"title": "t", "url": "https://curiousmantor.blogspot.com/2026/12/reel2.html",
-                         "published": "2026-12-07T00:00:00+09:00", "html": "<p>본문</p>"}]
-
+            script = script_file(workdir)
+            post = {"title": "t", "url": "https://curiousmantor.blogspot.com/2026/12/reel2.html",
+                    "published": "2026-12-07T00:00:00+09:00", "html": "<p>본문</p>"}
             state = os.path.join(workdir, "state.txt")
-            buffer = io.StringIO()
-            with mock.patch.object(make_short, "fetch_posts", side_effect=fake_post), \
+            with mock.patch.object(make_short, "fetch_posts", return_value=[post]), \
                     mock.patch.object(make_short, "render", side_effect=fake_render), \
                     mock.patch.object(make_short, "upload_video",
                                       return_value=("https://youtu.be/abc", {"status": {"privacyStatus": "private"}})), \
                     mock.patch.object(make_short, "upload_reel",
                                       side_effect=RuntimeError("(10) Application does not have permission")), \
-                    mock.patch.dict(os.environ, self.ENV, clear=True), \
-                    redirect_stdout(buffer):
-                code = make_short.main(["--upload", "--reels", "--script", script, "--out", out,
-                                        "--no-bgm", "--state-file", state])
+                    mock.patch.dict(os.environ, self.ENV, clear=True):
+                code, output = run_capture(["--upload", "--reels", "--script", script,
+                                            "--out", out, "--no-bgm", "--state-file", state])
             self.assertEqual(code, 0)
-            self.assertIn("[Upload] https://youtu.be/abc", buffer.getvalue())
-            self.assertIn("[Reels] 실패: (10) Application does not have permission", buffer.getvalue())
+            self.assertIn("[Upload] https://youtu.be/abc", output)
+            self.assertIn("[Reels] 실패: (10) Application does not have permission", output)
             self.assertEqual(make_short.read_last_url(state),
                              "https://curiousmantor.blogspot.com/2026/12/reel2.html")
             with open(os.path.join(workdir, "short.json"), encoding="utf-8") as handle:
@@ -1058,34 +930,22 @@ class ReelsUploadTests(unittest.TestCase):
     def test_main_skips_reels_without_credentials(self):
         with tempfile.TemporaryDirectory() as workdir:
             out = os.path.join(workdir, "short.mp4")
-            script = os.path.join(workdir, "script.json")
-            with open(script, "w", encoding="utf-8") as handle:
-                json.dump({"title": "제목", "sentences": ["첫 문장"], "tags": []},
-                          handle, ensure_ascii=False)
-
-            def fake_render(script, post, out_path, workdir_, **kwargs):
-                with open(out_path, "wb") as handle:
-                    handle.write(b"video")
-                return out_path
-
-            def fake_post(url, count=1, timeout=30):
-                return [{"title": "t", "url": "https://curiousmantor.blogspot.com/2026/12/reel3.html",
-                         "published": "2026-12-07T00:00:00+09:00", "html": "<p>본문</p>"}]
-
+            script = script_file(workdir)
+            post = {"title": "t", "url": "https://curiousmantor.blogspot.com/2026/12/reel3.html",
+                    "published": "2026-12-07T00:00:00+09:00", "html": "<p>본문</p>"}
             env = {k: v for k, v in os.environ.items() if not k.startswith("IG_UMSPORTS_")}
-            buffer = io.StringIO()
-            with mock.patch.object(make_short, "fetch_posts", side_effect=fake_post), \
+            with mock.patch.object(make_short, "fetch_posts", return_value=[post]), \
                     mock.patch.object(make_short, "render", side_effect=fake_render), \
                     mock.patch.object(make_short, "upload_video",
                                       return_value=("https://youtu.be/abc", {"status": {"privacyStatus": "private"}})), \
                     mock.patch.object(make_short, "upload_reel",
                                       side_effect=AssertionError("must not call")), \
-                    mock.patch.dict(os.environ, env, clear=True), \
-                    redirect_stdout(buffer):
-                code = make_short.main(["--upload", "--reels", "--script", script, "--out", out,
-                                        "--no-bgm", "--state-file", os.path.join(workdir, "state.txt")])
+                    mock.patch.dict(os.environ, env, clear=True):
+                code, output = run_capture(["--upload", "--reels", "--script", script,
+                                            "--out", out, "--no-bgm", "--state-file",
+                                            os.path.join(workdir, "state.txt")])
             self.assertEqual(code, 0)
-            self.assertIn("[Reels] skipped", buffer.getvalue())
+            self.assertIn("[Reels] skipped", output)
 
 
 if __name__ == "__main__":
