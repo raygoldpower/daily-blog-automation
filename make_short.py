@@ -1351,6 +1351,7 @@ def render(script, post, out_path, workdir, frame_path=None, bgm=None,
     assignment = script.get("image_assignment") or []
     if len(assignment) != len(sentences):
         assignment = [index % len(images) for index in range(len(sentences))]
+    script["image_assignment"] = assignment
 
     print("[1/5] narration (%d sentences)" % len(sentences))
     audio_paths, durations = [], []
