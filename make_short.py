@@ -261,8 +261,9 @@ def _pexels_portrait(query, count, timeout=15):
             return []
         found = []
         for photo in response.json().get("photos", []) or []:
+            sizes = photo.get("src") or {}
             found.append({
-                "url": photo["src"]["large"],
+                "url": sizes.get("portrait") or sizes.get("large") or sizes.get("original"),
                 "credit": stock_credit("Pexels", photo.get("photographer")),
                 "alt": photo.get("alt") or query,
                 "fit": "cover",
@@ -316,7 +317,7 @@ def _pixabay_portrait(query, count, timeout=15):
         found = []
         for hit in response.json().get("hits", []) or []:
             found.append({
-                "url": hit["webformatURL"],
+                "url": hit.get("largeImageURL") or hit["webformatURL"],
                 "credit": stock_credit("Pixabay", hit.get("user")),
                 "alt": hit.get("tags") or query,
                 "fit": "cover",

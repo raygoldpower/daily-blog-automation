@@ -634,7 +634,8 @@ class HybridVisualTests(unittest.TestCase):
     def test_search_stock_photos_asks_for_portrait_and_keeps_author(self):
         response = mock.MagicMock(status_code=200)
         response.json.return_value = {"photos": [{
-            "src": {"large": "https://images.pexels.com/a.jpg"},
+            "src": {"portrait": "https://images.pexels.com/portrait.jpg",
+                    "large": "https://images.pexels.com/a.jpg"},
             "photographer": "Jane Doe", "alt": "badminton smash"}]}
         env = {k: v for k, v in os.environ.items()
                if k not in ("PEXELS_API_KEY", "UNSPLASH_ACCESS_KEY", "PIXABAY_API_KEY")}
@@ -643,6 +644,7 @@ class HybridVisualTests(unittest.TestCase):
                 mock.patch.object(make_short.requests, "get", return_value=response) as get:
             images = make_short.search_stock_photos("badminton smash", 4)
         self.assertEqual(get.call_args.kwargs["params"]["orientation"], "portrait")
+        self.assertEqual(images[0]["url"], "https://images.pexels.com/portrait.jpg")
         self.assertEqual(images[0]["credit"], "사진: Pexels / Jane Doe")
 
     def test_diagram_prompt_blocks_people_letters_and_sports_props(self):
