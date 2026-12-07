@@ -23,6 +23,7 @@ Usage
     python3 make_short.py --dry-run                                 # print the script only
     python3 make_short.py --upload --privacy private --out short.mp4
     python3 make_short.py --upload --force            # 이미 올린 글도 다시 만들기
+    python3 make_short.py --upload --reels --out short.mp4   # 유튜브 + 인스타 릴스
 
 같은 글을 두 번 올리지 않는다: --state-file(기본 assets/last_short_url.txt)에 기록된
 글 URL과 최신 글이 같으면 영상 생성·업로드를 건너뛰고 `[Skip] Already uploaded for ...`
@@ -32,7 +33,11 @@ Usage
 Environment (all optional)
     GEMINI_API_KEY / ANTHROPIC_API_KEY / GROQ_API_KEY   script generation
     UNSPLASH_ACCESS_KEY / PEXELS_API_KEY / PIXABAY_API_KEY  extra photos
-    YT_CLIENT_ID / YT_CLIENT_SECRET / YT_REFRESH_TOKEN     upload
+    YT_CLIENT_ID / YT_CLIENT_SECRET / YT_REFRESH_TOKEN     upload (YouTube)
+    IG_UMSPORTS_USER_ID / IG_UMSPORTS_ACCESS_TOKEN        --reels upload
+        유엠스포츠 인스타(@umsportskorea) IG 비즈니스 계정 id와 UM Sports 페이지 액세스 토큰.
+        블로그 1번용 INSTAGRAM_ACCOUNT_ID / FACEBOOK_ACCESS_TOKEN과 섞이지 않는 별도 이름이다.
+    IG_GRAPH_VERSION (default v23.0)                        Graph API 버전
     SHORTS_VOICE (default ko-KR-InJoonNeural), SHORTS_RATE (default -2%)
     SHORTS_BGM (default assets/umsports_bgm.mp3), SHORTS_BGM_VOLUME (default 0.11)
     SHORTS_STATE_FILE (default assets/last_short_url.txt)   already-uploaded post URL
@@ -1312,6 +1317,158 @@ def upload_video(video_path, title, description, tags, privacy="private", catego
 
 
 # ---------------------------------------------------------------------------
+# Instagram Reels upload (Instagram Graph API, resumable upload)
+# ---------------------------------------------------------------------------
+# 유튜브에 올린 것과 같은 MP4를 유엠스포츠 공식 인스타(@umsportskorea, IG ID
+# 17841468862744233, UM Sports 페이지 61596876766579 연결)에 릴스로 함께 올린다.
+# 리사이즈 없이 원본 파일을 rupload.facebook.com으로 직접 보내므로 공개 URL이 필요 없다.
+#  1) POST /{ig-user-id}/media      media_type=REELS, upload_type=resumable  -> 컨테이너 id + uri
+#  2) POST {uri}                    Authorization: OAuth <token>, offset/file_size 헤더 + 바이너리
+#  3) GET  /{container-id}          status_code가 FINISHED가 될 때까지 확인
+#  4) POST /{ig-user-id}/media_publish  creation_id=컨테이너 id -> 게시물 id
+# 토큰은 블로그 1번용 FACEBOOK_ACCESS_TOKEN/INSTAGRAM_ACCOUNT_ID와 섞이지 않도록
+# IG_UMSPORTS_USER_ID / IG_UMSPORTS_ACCESS_TOKEN 두 이름만 쓴다.
+GRAPH_VERSION = os.environ.get("IG_GRAPH_VERSION", "v23.0")
+GRAPH_BASE = "https://graph.facebook.com/" + GRAPH_VERSION
+IG_RESUMABLE_BASE = "https://rupload.facebook.com/ig-api-upload/" + GRAPH_VERSION
+IG_CAPTION_LIMIT = 2200
+IG_POLL_ATTEMPTS = 40
+IG_POLL_SECONDS = 6
+IG_THUMB_OFFSET_MS = 2000
+
+
+def reels_credentials():
+    """(ig_user_id, access_token) from the environment; empty strings when unset."""
+    return (os.environ.get("IG_UMSPORTS_USER_ID", "").strip(),
+            os.environ.get("IG_UMSPORTS_ACCESS_TOKEN", "").strip())
+
+
+def reels_caption(title, description, limit=IG_CAPTION_LIMIT):
+    """Reels caption: the short's title line, a blank line, then its description."""
+    head = str(title or "").strip()
+    body = str(description or "").strip()
+    text = (head + "\n\n" + body).strip() if head and body else (head or body)
+    if len(text) <= limit:
+        return text
+    return text[:limit - 1].rstrip() + "…"
+
+
+def _graph_error(response):
+    """Graph API 오류를 '[Reels] ... (#code) message' 형태의 한 줄로 만든다."""
+    try:
+        error = (response.json() or {}).get("error") or {}
+    except ValueError:
+        error = {}
+    message = error.get("message") or (response.text or "")[:200]
+    code = error.get("code")
+    if code is not None:
+        return "(%s) %s" % (code, message)
+    return "HTTP %s %s" % (response.status_code, message)
+
+
+def _post_graph(url, data, timeout=60):
+    response = requests.post(url, data=data, timeout=timeout)
+    if response.status_code >= 400:
+        raise RuntimeError(_graph_error(response))
+    return response.json()
+
+
+def create_reel_container(ig_user_id, token, caption, thumb_offset=IG_THUMB_OFFSET_MS,
+                          share_to_feed=True, timeout=60):
+    """1단계: 리사이즈 업로드용 릴스 컨테이너를 만든다. (container_id, upload_uri)"""
+    payload = _post_graph(
+        GRAPH_BASE + "/%s/media" % ig_user_id,
+        {"media_type": "REELS", "upload_type": "resumable",
+         "caption": caption, "share_to_feed": "true" if share_to_feed else "false",
+         "thumb_offset": str(int(thumb_offset)), "access_token": token},
+        timeout=timeout,
+    )
+    container_id = payload.get("id")
+    if not container_id:
+        raise RuntimeError("컨테이너 id를 받지 못했습니다: " + json.dumps(payload, ensure_ascii=False)[:200])
+    uri = payload.get("uri") or (IG_RESUMABLE_BASE + "/" + str(container_id))
+    return str(container_id), uri
+
+
+def upload_reel_bytes(uri, token, video_path, timeout=600):
+    """2단계: 영상 파일을 rupload.facebook.com 에 그대로 올린다."""
+    size = os.path.getsize(video_path)
+    with open(video_path, "rb") as handle:
+        response = requests.post(
+            uri,
+            headers={"Authorization": "OAuth " + token,
+                     "offset": "0", "file_size": str(size),
+                     "Content-Type": "application/octet-stream"},
+            data=handle, timeout=timeout,
+        )
+    if response.status_code >= 400:
+        raise RuntimeError(_graph_error(response))
+    body = {}
+    try:
+        body = response.json() or {}
+    except ValueError:
+        pass
+    if body.get("success") is False:
+        raise RuntimeError("업로드가 거부되었습니다: " + json.dumps(body, ensure_ascii=False)[:200])
+    return size
+
+
+def wait_reel_container(container_id, token, attempts=IG_POLL_ATTEMPTS,
+                        seconds=IG_POLL_SECONDS, sleep=None, timeout=60):
+    """3단계: 인스타가 영상을 처리할 때까지 상태를 확인한다(FINISHED/ERROR)."""
+    sleep = sleep or time.sleep
+    last = ""
+    for attempt in range(attempts):
+        response = requests.get(
+            GRAPH_BASE + "/%s" % container_id,
+            params={"fields": "status_code,status", "access_token": token},
+            timeout=timeout,
+        )
+        if response.status_code >= 400:
+            raise RuntimeError(_graph_error(response))
+        payload = response.json() or {}
+        last = payload.get("status_code") or ""
+        if last == "FINISHED":
+            return payload
+        if last in ("ERROR", "EXPIRED"):
+            raise RuntimeError("영상 처리 실패(%s) %s" % (last, payload.get("status") or ""))
+        if attempt + 1 < attempts:
+            sleep(seconds)
+    raise RuntimeError("영상 처리가 끝나지 않았습니다(마지막 상태: %s)" % (last or "unknown"))
+
+
+def publish_reel(container_id, ig_user_id, token, timeout=60):
+    """4단계: 컨테이너를 실제 릴스로 게시하고 게시물 id를 돌려준다."""
+    payload = _post_graph(
+        GRAPH_BASE + "/%s/media_publish" % ig_user_id,
+        {"creation_id": container_id, "access_token": token}, timeout=timeout,
+    )
+    media_id = payload.get("id")
+    if not media_id:
+        raise RuntimeError("게시물 id를 받지 못했습니다: " + json.dumps(payload, ensure_ascii=False)[:200])
+    return str(media_id)
+
+
+def upload_reel(video_path, caption, ig_user_id=None, token=None, **kwargs):
+    """MP4 한 개를 인스타그램 릴스로 게시한다. 게시물 id를 돌려준다."""
+    env_id, env_token = reels_credentials()
+    ig_user_id = ig_user_id or env_id
+    token = token or env_token
+    if not (ig_user_id and token):
+        raise RuntimeError("IG_UMSPORTS_USER_ID / IG_UMSPORTS_ACCESS_TOKEN 이 없습니다.")
+    if not os.path.exists(video_path):
+        raise RuntimeError("영상 파일이 없습니다: " + str(video_path))
+    container_id, uri = create_reel_container(ig_user_id, token, caption, **kwargs)
+    print("[Reels] 컨테이너 " + container_id)
+    size = upload_reel_bytes(uri, token, video_path)
+    print("[Reels] 영상 업로드 %d bytes" % size)
+    wait_reel_container(container_id, token)
+    media_id = publish_reel(container_id, ig_user_id, token)
+    print("[Reels] https://www.instagram.com/reel/ id=" + media_id)
+    return media_id
+
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 def prepare_images(script, post, workdir, target=4):
@@ -1435,6 +1592,9 @@ def build_parser():
                              "(default: %s)" % DEFAULT_STATE_FILE)
     parser.add_argument("--force", action="store_true",
                         help="render and upload even when the latest post was already uploaded")
+    parser.add_argument("--reels", action="store_true",
+                        help="also publish the same MP4 as an Instagram Reel "
+                             "(needs IG_UMSPORTS_USER_ID / IG_UMSPORTS_ACCESS_TOKEN)")
     return parser
 
 
@@ -1507,6 +1667,28 @@ def main(argv=None):
         # 업로드에 성공한 뒤에만 기록한다(다음 실행이 같은 글을 다시 올리지 않도록).
         saved = write_last_url(post["url"], args.state_file)
         print("[State] " + post["url"] + " -> " + saved)
+        # 같은 영상을 인스타그램 릴스로도 올린다. 릴스 실패는 유튜브 결과를 되돌리지
+        # 않으므로 이 실행을 실패로 끝내지 않고, 워크플로가 로그의 [Reels] 실패 줄을
+        # 보고 빨간 실행으로 표시한다(게시 여부는 meta json의 reels에 남긴다).
+        if args.reels:
+            ig_user_id, ig_token = reels_credentials()
+            if not (ig_user_id and ig_token):
+                print("[Reels] skipped: IG_UMSPORTS_USER_ID / IG_UMSPORTS_ACCESS_TOKEN 없음")
+            else:
+                try:
+                    reel_id = upload_reel(out_path, reels_caption(title, description))
+                    meta_reels = {"id": reel_id}
+                except (RuntimeError, requests.RequestException) as exc:
+                    print("[Reels] 실패: " + str(exc))
+                    meta_reels = {"error": str(exc)[:500]}
+                try:
+                    with open(meta_path, encoding="utf-8") as handle:
+                        meta = json.load(handle)
+                except (OSError, ValueError):
+                    meta = {}
+                meta["reels"] = meta_reels
+                with open(meta_path, "w", encoding="utf-8") as handle:
+                    json.dump(meta, handle, ensure_ascii=False, indent=2)
     return 0
 
 

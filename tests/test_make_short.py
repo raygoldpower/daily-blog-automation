@@ -766,5 +766,240 @@ class TextModelTests(unittest.TestCase):
         self.assertNotIn("temperature", sent)
 
 
+class ReelsUploadTests(unittest.TestCase):
+    """유튜브에 올린 MP4를 유엠스포츠 인스타(@umsportskorea) 릴스로 올리는 경로."""
+
+    ENV = {"IG_UMSPORTS_USER_ID": "17841468862744233",
+           "IG_UMSPORTS_ACCESS_TOKEN": "page-token"}
+
+    def _response(self, status=200, payload=None):
+        response = mock.MagicMock(status_code=status)
+        response.json.return_value = payload if payload is not None else {}
+        response.text = json.dumps(payload or {})
+        return response
+
+    def _video(self, workdir):
+        path = os.path.join(workdir, "short.mp4")
+        with open(path, "wb") as handle:
+            handle.write(b"fake-mp4-bytes")
+        return path
+
+    def test_credentials_come_only_from_the_um_sports_names(self):
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("IG_UMSPORTS_USER_ID", "IG_UMSPORTS_ACCESS_TOKEN")}
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(make_short.reels_credentials(), ("", ""))
+        with mock.patch.dict(os.environ, self.ENV, clear=True):
+            self.assertEqual(make_short.reels_credentials(),
+                             ("17841468862744233", "page-token"))
+
+    def test_caption_puts_title_first_and_clips_to_the_limit(self):
+        caption = make_short.reels_caption("발목이 아픈 진짜 이유", "요약 문장\n\n#발목")
+        self.assertTrue(caption.startswith("발목이 아픈 진짜 이유\n\n"))
+        self.assertIn("#발목", caption)
+        long = make_short.reels_caption("제목", "가" * 3000)
+        self.assertEqual(len(long), make_short.IG_CAPTION_LIMIT)
+        self.assertTrue(long.endswith("…"))
+
+    def test_container_asks_for_a_resumable_reel(self):
+        response = self._response(payload={"id": "c-1", "uri": "https://rupload.facebook.com/ig-api-upload/v23.0/c-1"})
+        with mock.patch.object(make_short.requests, "post", return_value=response) as post:
+            container_id, uri = make_short.create_reel_container(
+                "17841468862744233", "page-token", "캡션")
+        self.assertEqual(container_id, "c-1")
+        self.assertIn("rupload.facebook.com", uri)
+        sent = post.call_args.kwargs["data"]
+        self.assertEqual(sent["media_type"], "REELS")
+        self.assertEqual(sent["upload_type"], "resumable")
+        self.assertEqual(sent["access_token"], "page-token")
+        self.assertEqual(sent["caption"], "캡션")
+        self.assertIn("/17841468862744233/media", post.call_args.args[0])
+
+    def test_container_falls_back_to_the_rupload_url(self):
+        response = self._response(payload={"id": "c-2"})
+        with mock.patch.object(make_short.requests, "post", return_value=response):
+            _, uri = make_short.create_reel_container("1", "t", "c")
+        self.assertTrue(uri.endswith("/c-2"))
+
+    def test_container_error_carries_the_meta_code(self):
+        response = self._response(status=400, payload={"error": {"message": "Permission denied", "code": 10}})
+        with mock.patch.object(make_short.requests, "post", return_value=response):
+            with self.assertRaises(RuntimeError) as caught:
+                make_short.create_reel_container("1", "t", "c")
+        self.assertIn("(10)", str(caught.exception))
+        self.assertIn("Permission denied", str(caught.exception))
+
+    def test_upload_sends_the_file_with_oauth_and_size_headers(self):
+        response = self._response(payload={"success": True})
+        with tempfile.TemporaryDirectory() as workdir:
+            video = self._video(workdir)
+            with mock.patch.object(make_short.requests, "post", return_value=response) as post:
+                size = make_short.upload_reel_bytes("https://rupload.facebook.com/ig-api-upload/v23.0/c-1",
+                                                    "page-token", video)
+        self.assertEqual(size, len(b"fake-mp4-bytes"))
+        headers = post.call_args.kwargs["headers"]
+        self.assertEqual(headers["Authorization"], "OAuth page-token")
+        self.assertEqual(headers["offset"], "0")
+        self.assertEqual(headers["file_size"], str(size))
+
+    def test_wait_polls_until_finished(self):
+        statuses = [self._response(payload={"status_code": "IN_PROGRESS"}),
+                    self._response(payload={"status_code": "FINISHED"})]
+        with mock.patch.object(make_short.requests, "get", side_effect=statuses) as get:
+            payload = make_short.wait_reel_container("c-1", "t", seconds=0, sleep=lambda _: None)
+        self.assertEqual(payload["status_code"], "FINISHED")
+        self.assertEqual(get.call_count, 2)
+        self.assertEqual(get.call_args.kwargs["params"]["fields"], "status_code,status")
+
+    def test_wait_stops_on_error_status(self):
+        response = self._response(payload={"status_code": "ERROR", "status": "video too long"})
+        with mock.patch.object(make_short.requests, "get", return_value=response):
+            with self.assertRaises(RuntimeError) as caught:
+                make_short.wait_reel_container("c-1", "t", seconds=0, sleep=lambda _: None)
+        self.assertIn("video too long", str(caught.exception))
+
+    def test_upload_reel_runs_the_four_steps(self):
+        posts = [self._response(payload={"id": "c-9", "uri": "https://rupload.facebook.com/ig-api-upload/v23.0/c-9"}),
+                 self._response(payload={"success": True}),
+                 self._response(payload={"id": "1789"})]
+        gets = [self._response(payload={"status_code": "FINISHED"})]
+        buffer = io.StringIO()
+        with tempfile.TemporaryDirectory() as workdir:
+            video = self._video(workdir)
+            with mock.patch.dict(os.environ, self.ENV, clear=True), \
+                    mock.patch.object(make_short.requests, "post", side_effect=posts) as post, \
+                    mock.patch.object(make_short.requests, "get", side_effect=gets), \
+                    mock.patch.object(make_short, "IG_POLL_SECONDS", 0), \
+                    redirect_stdout(buffer):
+                media_id = make_short.upload_reel(video, "캡션")
+        self.assertEqual(media_id, "1789")
+        self.assertIn("id=1789", buffer.getvalue())
+        self.assertIn("/media_publish", post.call_args.args[0])
+        self.assertEqual(post.call_args.kwargs["data"]["creation_id"], "c-9")
+
+    def test_upload_reel_needs_both_environment_values(self):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("IG_UMSPORTS_")}
+        with mock.patch.dict(os.environ, env, clear=True):
+            with self.assertRaises(RuntimeError) as caught:
+                make_short.upload_reel("whatever.mp4", "캡션")
+        self.assertIn("IG_UMSPORTS_USER_ID", str(caught.exception))
+
+    def test_parser_accepts_the_reels_flag(self):
+        args = make_short.build_parser().parse_args(["--script", "x.json"])
+        self.assertFalse(args.reels)
+        self.assertTrue(make_short.build_parser().parse_args(["--reels"]).reels)
+
+    def test_main_publishes_the_same_file_to_reels_and_records_the_id(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            out = os.path.join(workdir, "short.mp4")
+            script = os.path.join(workdir, "script.json")
+            with open(script, "w", encoding="utf-8") as handle:
+                json.dump({"title": "제목", "sentences": ["첫 문장"], "tags": ["발목"]},
+                          handle, ensure_ascii=False)
+
+            def fake_render(script, post, out_path, workdir_, **kwargs):
+                with open(out_path, "wb") as handle:
+                    handle.write(b"video")
+                return out_path
+
+            reel_calls = []
+
+            def fake_reel(video_path, caption, **kwargs):
+                reel_calls.append((video_path, caption))
+                return "17890000000000000"
+
+            def fake_post(url, count=1, timeout=30):
+                return [{"title": "t", "url": "https://curiousmantor.blogspot.com/2026/12/reel.html",
+                         "published": "2026-12-07T00:00:00+09:00", "html": "<p>본문</p>"}]
+
+            buffer = io.StringIO()
+            with mock.patch.object(make_short, "fetch_posts", side_effect=fake_post), \
+                    mock.patch.object(make_short, "render", side_effect=fake_render), \
+                    mock.patch.object(make_short, "upload_video",
+                                      return_value=("https://youtu.be/abc", {"status": {"privacyStatus": "private"}})), \
+                    mock.patch.object(make_short, "upload_reel", side_effect=fake_reel), \
+                    mock.patch.dict(os.environ, self.ENV, clear=True), \
+                    redirect_stdout(buffer):
+                code = make_short.main(["--upload", "--reels", "--script", script, "--out", out,
+                                        "--no-bgm", "--state-file", os.path.join(workdir, "state.txt")])
+            self.assertEqual(code, 0)
+            self.assertEqual(len(reel_calls), 1)
+            self.assertEqual(reel_calls[0][0], out)
+            self.assertTrue(reel_calls[0][1].startswith("제목\n\n"))
+            with open(os.path.join(workdir, "short.json"), encoding="utf-8") as handle:
+                meta = json.load(handle)
+            self.assertEqual(meta["reels"]["id"], "17890000000000000")
+
+    def test_main_keeps_youtube_result_when_reels_fails(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            out = os.path.join(workdir, "short.mp4")
+            script = os.path.join(workdir, "script.json")
+            with open(script, "w", encoding="utf-8") as handle:
+                json.dump({"title": "제목", "sentences": ["첫 문장"], "tags": []},
+                          handle, ensure_ascii=False)
+
+            def fake_render(script, post, out_path, workdir_, **kwargs):
+                with open(out_path, "wb") as handle:
+                    handle.write(b"video")
+                return out_path
+
+            def fake_post(url, count=1, timeout=30):
+                return [{"title": "t", "url": "https://curiousmantor.blogspot.com/2026/12/reel2.html",
+                         "published": "2026-12-07T00:00:00+09:00", "html": "<p>본문</p>"}]
+
+            state = os.path.join(workdir, "state.txt")
+            buffer = io.StringIO()
+            with mock.patch.object(make_short, "fetch_posts", side_effect=fake_post), \
+                    mock.patch.object(make_short, "render", side_effect=fake_render), \
+                    mock.patch.object(make_short, "upload_video",
+                                      return_value=("https://youtu.be/abc", {"status": {"privacyStatus": "private"}})), \
+                    mock.patch.object(make_short, "upload_reel",
+                                      side_effect=RuntimeError("(10) Application does not have permission")), \
+                    mock.patch.dict(os.environ, self.ENV, clear=True), \
+                    redirect_stdout(buffer):
+                code = make_short.main(["--upload", "--reels", "--script", script, "--out", out,
+                                        "--no-bgm", "--state-file", state])
+            self.assertEqual(code, 0)
+            self.assertIn("[Upload] https://youtu.be/abc", buffer.getvalue())
+            self.assertIn("[Reels] 실패: (10) Application does not have permission", buffer.getvalue())
+            self.assertEqual(make_short.read_last_url(state),
+                             "https://curiousmantor.blogspot.com/2026/12/reel2.html")
+            with open(os.path.join(workdir, "short.json"), encoding="utf-8") as handle:
+                meta = json.load(handle)
+            self.assertIn("error", meta["reels"])
+
+    def test_main_skips_reels_without_credentials(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            out = os.path.join(workdir, "short.mp4")
+            script = os.path.join(workdir, "script.json")
+            with open(script, "w", encoding="utf-8") as handle:
+                json.dump({"title": "제목", "sentences": ["첫 문장"], "tags": []},
+                          handle, ensure_ascii=False)
+
+            def fake_render(script, post, out_path, workdir_, **kwargs):
+                with open(out_path, "wb") as handle:
+                    handle.write(b"video")
+                return out_path
+
+            def fake_post(url, count=1, timeout=30):
+                return [{"title": "t", "url": "https://curiousmantor.blogspot.com/2026/12/reel3.html",
+                         "published": "2026-12-07T00:00:00+09:00", "html": "<p>본문</p>"}]
+
+            env = {k: v for k, v in os.environ.items() if not k.startswith("IG_UMSPORTS_")}
+            buffer = io.StringIO()
+            with mock.patch.object(make_short, "fetch_posts", side_effect=fake_post), \
+                    mock.patch.object(make_short, "render", side_effect=fake_render), \
+                    mock.patch.object(make_short, "upload_video",
+                                      return_value=("https://youtu.be/abc", {"status": {"privacyStatus": "private"}})), \
+                    mock.patch.object(make_short, "upload_reel",
+                                      side_effect=AssertionError("must not call")), \
+                    mock.patch.dict(os.environ, env, clear=True), \
+                    redirect_stdout(buffer):
+                code = make_short.main(["--upload", "--reels", "--script", script, "--out", out,
+                                        "--no-bgm", "--state-file", os.path.join(workdir, "state.txt")])
+            self.assertEqual(code, 0)
+            self.assertIn("[Reels] skipped", buffer.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
