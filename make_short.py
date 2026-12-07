@@ -530,21 +530,45 @@ def _call_groq(prompt):
     return response.json()["choices"][0]["message"]["content"]
 
 
+ANSWER_NUDGE = (
+    "\n\n[다시] 방금 출력에서 answer·pose·muscles가 비어 있었다. 영상이 8초라 설명을 "
+    "못 하니, 설명란에서 답을 닫아야 한다. 증상에 대한 결론(answer), 자세·동작의 정확한 "
+    "이름(pose), 관련 근육·관절 명칭(muscles)을 반드시 채워 JSON만 다시 출력한다."
+)
+ANSWER_FIELDS = ("answer", "pose", "muscles")
+
+
 def generate_script(post):
-    """한 편의 문구 JSON. 쓸 수 있는 텍스트 모델이 없으면 예외."""
+    """한 편의 문구 JSON. 쓸 수 있는 텍스트 모델이 없으면 예외.
+
+    설명란에 답·자세·근육이 비어 오면 같은 모델에 한 번만 더 요구한다
+    (영상이 8초라 답을 말로 못 하므로 설명란이라도 비면 안 된다).
+    """
     prompt = QUOTE_PROMPT.format(title=post["title"], body=post_text(post))
     for caller in (_call_anthropic, _call_gemini, _call_groq):
-        try:
-            raw = caller(prompt)
-        except Exception as exc:
-            print("[Script] " + caller.__name__ + " failed: " + _short_error(exc))
-            continue
-        if raw.strip():
+        data = None
+        for attempt in (1, 2):
+            try:
+                raw = caller(prompt if attempt == 1 else prompt + ANSWER_NUDGE)
+            except Exception as exc:
+                print("[Script] " + caller.__name__ + " failed: " + _short_error(exc))
+                break
+            if not raw.strip():
+                break
             data = parse_script_json(raw)
-            if data:
+            if not data:
+                break
+            if all(str(data.get(field) or "").strip() for field in ANSWER_FIELDS):
                 data["post_title"] = post["title"]
                 data["post_url"] = post["url"]
                 return data
+        if data:
+            missing = [field for field in ANSWER_FIELDS
+                       if not str(data.get(field) or "").strip()]
+            print("[Script] 설명란 답이 비었습니다(" + ", ".join(missing) + ") - 그대로 진행")
+            data["post_title"] = post["title"]
+            data["post_url"] = post["url"]
+            return data
     raise RuntimeError("문구 생성 모델이 없습니다. --script 로 문구를 지정하세요.")
 
 

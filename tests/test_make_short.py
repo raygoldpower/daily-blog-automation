@@ -610,6 +610,54 @@ class MainTests(unittest.TestCase):
         self.assertEqual(args.state_file, "s.txt")
 
 
+class GenerateScriptTests(unittest.TestCase):
+    """설명란 답이 비어 오면 한 번 더 요구하고, 그래도 비면 경고를 남긴다."""
+
+    POST = {"title": "일어날 때 엉덩이가 찌릿", "url": "https://example.com/p",
+            "html": "<p>고관절이 뒤로 비틀리며 통증이 생깁니다.</p>"}
+    FULL = {"title": "T", "quote": "아침의 그 찌릿함은\n고관절이 보내는 신호다",
+            "answer": "일어날 때 엉덩이가 찌릿하면 고관절이 뒤로 비틀린 것입니다.",
+            "pose": "힙 힌지(Hip Hinge)", "muscles": "대둔근(Gluteus Maximus)"}
+    BARE = {"title": "T", "quote": "아침의 그 찌릿함은\n고관절이 보내는 신호다"}
+
+    def _caller(self, payloads):
+        calls = []
+
+        def caller(prompt):
+            calls.append(prompt)
+            return json.dumps(payloads[min(len(calls) - 1, len(payloads) - 1)],
+                              ensure_ascii=False)
+
+        return caller, calls
+
+    def test_generate_script_returns_when_the_answer_fields_are_filled(self):
+        caller, calls = self._caller([self.FULL])
+        with mock.patch.object(make_short, "_call_anthropic", caller):
+            data = make_short.generate_script(self.POST)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(data["pose"], "힙 힌지(Hip Hinge)")
+        self.assertEqual(data["post_url"], "https://example.com/p")
+
+    def test_generate_script_asks_again_when_the_answer_fields_are_missing(self):
+        caller, calls = self._caller([self.BARE, self.FULL])
+        buffer = io.StringIO()
+        with mock.patch.object(make_short, "_call_anthropic", caller), redirect_stdout(buffer):
+            data = make_short.generate_script(self.POST)
+        self.assertEqual(len(calls), 2)
+        self.assertIn("answer·pose·muscles가 비어 있었다", calls[1])
+        self.assertEqual(data["answer"], self.FULL["answer"])
+        self.assertEqual(buffer.getvalue(), "")
+
+    def test_generate_script_warns_but_keeps_the_post_when_still_missing(self):
+        caller, calls = self._caller([self.BARE])
+        buffer = io.StringIO()
+        with mock.patch.object(make_short, "_call_anthropic", caller), redirect_stdout(buffer):
+            data = make_short.generate_script(self.POST)
+        self.assertEqual(len(calls), 2)
+        self.assertIn("설명란 답이 비었습니다", buffer.getvalue())
+        self.assertEqual(data["quote_lines"], ["아침의 그 찌릿함은", "고관절이 보내는 신호다"])
+
+
 class TextModelTests(unittest.TestCase):
     """문구 생성: 503/429 순간 장애는 기다렸다 다시, 404(모델 없음)는 다음 모델로."""
 
