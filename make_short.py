@@ -25,7 +25,7 @@ Usage
     python3 make_short.py --dry-run                                 # 고른 명언 + 캡션만 출력
     python3 make_short.py --quote-id jordan-failure --out short.mp4 # 명언 지정
     python3 make_short.py --script script.json --out short.mp4      # 문구 직접 지정
-    python3 make_short.py --upload --privacy private --out short.mp4
+    python3 make_short.py --upload --privacy public --out short.mp4   # 기본값 public
     python3 make_short.py --upload --force                          # 이미 올린 글도 다시 만들기
     python3 make_short.py --upload --reels --out short.mp4          # 유튜브 + 인스타 릴스
 
@@ -1747,7 +1747,7 @@ def access_token_from_refresh():
     return response.json()["access_token"]
 
 
-def upload_video(video_path, title, description, tags, privacy="private", category="27"):
+def upload_video(video_path, title, description, tags, privacy="public", category="27"):
     token = access_token_from_refresh()
     size = os.path.getsize(video_path)
     session = requests.post(
@@ -2026,7 +2026,7 @@ def build_parser():
                         help="video length in seconds (default 22)")
     parser.add_argument("--dry-run", action="store_true", help="print the quote and stop")
     parser.add_argument("--upload", action="store_true")
-    parser.add_argument("--privacy", default="private",
+    parser.add_argument("--privacy", default="public",
                         choices=["private", "unlisted", "public"])
     parser.add_argument("--state-file", default=DEFAULT_STATE_FILE,
                         help="file remembering the blog post and quotes already used "
