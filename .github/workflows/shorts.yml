@@ -1,6 +1,7 @@
-name: YouTube Shorts (blog 1)
+name: YouTube Shorts (스포츠 명언)
 
-# 블로그 1(curiousmantor) 최신 글 1편을 한국어 쇼츠로 만들어 유튜브에 올린다.
+# 유명 명언 1편을 골라 한국어 스포츠 명언 쇼츠로 만들어 유튜브에 올린다.
+# 블로그 글과 무관하게 매일 독립 실행한다(블로그 새 글 여부를 보지 않는다).
 # 기본 공개 상태는 public — 만든 영상을 바로 공개로 올린다.
 # (수동 실행에서는 privacy 입력으로 private / unlisted / public 을 고를 수 있다.)
 # 실행 전 준비: 저장소 시크릿 YT_CLIENT_ID / YT_CLIENT_SECRET / YT_REFRESH_TOKEN
@@ -8,8 +9,11 @@ name: YouTube Shorts (blog 1)
 # 인스타 릴스 동시 발행: IG_UMSPORTS_USER_ID / IG_UMSPORTS_ACCESS_TOKEN
 # (유엠스포츠 공식 인스타 @umsportskorea 의 IG 비즈니스 계정 id 와 UM Sports 페이지 액세스 토큰.
 #  블로그 1번용 INSTAGRAM_ACCOUNT_ID / FACEBOOK_ACCESS_TOKEN 과는 다른 계정·다른 시크릿이다.)
-# 같은 글은 두 번 올리지 않는다: assets/last_short_url.txt에 마지막으로 올린 글 URL을 두고,
-# 최신 글이 그 URL과 같으면 make_short.py가 [Skip]으로 끝난다. 새 글이 올라가면 상태 파일을 커밋한다.
+# 같은 명언·같은 인물이 연달아 나오지 않는다: assets/recent_quotes.txt 에 마지막으로 쓴
+# 명언 id·인물·분위기를 남기고, make_short.py 가 최근 14일의 명언과 최근 8일의 인물을 피해
+# 오늘의 명언을 고른다(같은 날 두 번 올리면 [Skip]으로 끝난다).
+# 분위기(mood)마다 BGM·색보정이 다르다: assets/bgm_warm_piano.mp3 · bgm_epic_orchestra.mp3 ·
+# bgm_quiet_grit.mp3 (모두 자체 생성 오리지널, assets/BGM_LICENSE.md 참고).
 
 on:
   schedule:
@@ -23,7 +27,7 @@ on:
         type: choice
         options: [public, unlisted, private]
       force:
-        description: "이미 올린 글이어도 강제로 다시 만들기 (true/false)"
+        description: "오늘 이미 올렸어도 강제로 다시 만들기 (true/false)"
         required: false
         default: "false"
         type: string
@@ -52,13 +56,10 @@ jobs:
           sudo apt-get install -y -qq ffmpeg fonts-noto-cjk
 
       - name: Install Python packages
-        run: pip install --quiet requests pillow edge-tts
+        run: pip install --quiet requests pillow
 
       - name: Render short and upload (public)
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           UNSPLASH_ACCESS_KEY: ${{ secrets.UNSPLASH_ACCESS_KEY }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
@@ -80,17 +81,16 @@ jobs:
           python make_short.py \
             --out "downloads/short-${DAY}.mp4" \
             --frame "downloads/short-${DAY}-frame.png" \
-            --bgm assets/umsports_bgm.mp3 \
-            --state-file assets/last_short_url.txt \
+            --quote-state assets/recent_quotes.txt \
             --privacy "$PRIVACY" --upload --reels $FORCE_FLAG 2>&1 | tee "$LOG"
           echo "## 쇼츠 결과" >> "$GITHUB_STEP_SUMMARY"
-          grep -E '^\[(Upload|Reels|Done|Script|BGM|Skip|State|Image)\]' "$LOG" >> "$GITHUB_STEP_SUMMARY" || true
+          grep -E '^\[(Quote|Upload|Reels|Done|Meta|BGM|Skip|State|Photo)\]' "$LOG" >> "$GITHUB_STEP_SUMMARY" || true
           cat "downloads/short-${DAY}.json" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
 
-      # 업로드 성공으로 상태 파일(마지막으로 올린 글 URL)이 바뀌었으면 저장소에 기록한다.
-      - name: Commit the uploaded post URL (state file)
+      # 업로드 성공으로 최근 명언 기록이 바뀌었으면 저장소에 남긴다.
+      - name: Commit the quote history (state file)
         run: |
-          STATE="assets/last_short_url.txt"
+          STATE="assets/recent_quotes.txt"
           if git diff --quiet -- "$STATE"; then
             echo "상태 파일 변경 없음 - 커밋하지 않습니다"
             exit 0
@@ -99,7 +99,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git pull --rebase --autostash origin main || true
           git add "$STATE"
-          git commit -m "chore(shorts): 쇼츠 업로드 완료 글 기록 [skip ci]" || true
+          git commit -m "chore(shorts): 오늘 쓴 명언 기록 [skip ci]" || true
           git push || true
 
       # 유튜브는 올라갔는데 인스타 릴스만 실패한 경우에는 상태 기록을 마친 뒤
