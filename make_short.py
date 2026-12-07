@@ -2284,7 +2284,7 @@ def upload_reel(video_path, caption, ig_user_id=None, token=None, **kwargs):
     print("[Reels] 영상 업로드 %d bytes" % size)
     wait_reel_container(container_id, token)
     media_id = publish_reel(container_id, ig_user_id, token)
-    print("[Reels] https://www.instagram.com/reel/ id=" + media_id)
+    print("[Reels] media id=" + media_id)
     return media_id
 
 
