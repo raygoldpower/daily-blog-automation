@@ -1,51 +1,56 @@
-"""블로그 글 -> 22초 기승전결 스포츠 명언 릴스 (1080x1920, 나레이션 없음).
+"""유명 명언 → 20초 스포츠 명언 릴스 (1080x1920, 나레이션 없음).
 
 흐름
-    블로그 1(curiousmantor) 최신 글 1편
-      -> 저장소에 큐레이션한 '실제 명언' 하나를 고른다(지어낸 문구 없음).
-         글 주제(요일)와 어울리는 명언을 고르고, 최근 쓴 명언은 피한다.
-      -> 4컷 기승전결(각 5·6·6·5초, 총 22초, 크로스페이드 0.5초)
-           기 0~5초   고요한 준비 장면 + 인물 소개 ("SPORTS QUOTE / 마이클 조던 / 농구 …")
-           승 5~11초  훈련·땀 장면 + 명언 앞부분
-           전 11~17초 한계 돌파 장면 + 명언 뒷부분 + "— 인물"
-           결 17~22초 고요한 마무리 장면 + 여운 한 줄 + @umsportskorea
-      -> 컷마다 무료 스톡 실사 사진(세로) + 느린 Ken Burns 줌 + 크로스페이드
-      -> 자막은 저장소 동봉 Pretendard ExtraBold로 PIL에서 그려 투명 PNG 4장으로 얹는다
-      -> BGM(assets/umsports_bgm.mp3)만 소리로 흐른다(자체 생성 오리지널, AI 음성 없음)
-      -> 설명란: 명언 원문 + 인물 소개 + 배경 한 줄 + 핵심 키워드 + 해시태그
-      -> (선택) 유튜브 쇼츠 업로드, 같은 파일을 유엠스포츠 인스타(@umsportskorea) 릴스로도 게시
+    명언 하나를 고른다(저장소에 큐레이션한 '실제로 남겨진' 명언, 창작·왜곡 없음).
+      - 블로그와 무관하게 매일 독립 실행한다. 요일 회전으로 시작해 최근 쓴
+        명언(id)과 인물(author), 분위기(mood)를 피한다.
+      - 명언은 운동선수 발언에 한정하지 않는다. 철학자·작가·지도자·과학자·스포츠인의
+        유명한 말을 고르되, 화면과 연출은 언제나 스포츠(트랙·코트·체육관·재기)다.
+      - 명언마다 mood(따뜻한 피아노 / 웅장한 오케스트라 / 고독한 그릿)가 붙고
+        그 mood의 BGM·색보정·비네트·사진 검색어가 함께 따라간다.
+    -> 네 박자(총 20초, 크로스페이드 0.5초)
+        intro  4.3s   인물 소개 (SPORTS QUOTE / 이름 / 한 줄 소개)
+        build  5.2s   명언의 앞부분 — 빌드업
+        kill   7.0s   명언의 킬 포인트 — 가장 크게. 설명도 교훈도 덧붙이지 않는다
+        linger 3.5s   글자 없음. 이미지와 BGM, 작은 @umsportskorea 워터마크만 남긴다
+    -> 컷마다 무료 스톡 실사 사진(스포츠 장면) + 느린 Ken Burns 줌 + 크로스페이드
+    -> 자막은 저장소 동봉 Pretendard ExtraBold로 PIL에서 그려 투명 PNG로 얹는다
+    -> BGM은 mood별 트랙(assets/bgm_*.mp3)만. AI 음성 없음.
 
 원칙
-    - 명언은 창작·왜곡하지 않는다. QUOTES 풀의 문장은 실제 발언이고,
-      화면에 올리는 글(screen)은 그 번역문에서 잘라낸 부분만 쓴다.
+    - 명언은 창작·왜곡하지 않는다. QUOTES의 문장은 실제 발언이고,
+      화면에 올리는 문구(build + kill)는 그 번역문에서 잘라 쓴 부분만 쓴다.
     - 영상에는 말소리가 없다. 사진과 글자, 음악이 전부다.
+    - 억지 기승전결을 만들지 않는다. 킬 포인트 뒤에는 맺음말 없이 여운만 둔다.
 
 Usage
     python3 make_short.py --out downloads/short.mp4                 # 오늘의 명언
     python3 make_short.py --dry-run                                 # 고른 명언 + 캡션만 출력
-    python3 make_short.py --quote-id jordan-failure --out short.mp4 # 명언 지정
+    python3 make_short.py --list-quotes                             # 명언 풀 전체 보기
+    python3 make_short.py --quote-id churchill-never-give-in --out short.mp4
+    python3 make_short.py --mood quiet_grit --out short.mp4         # 분위기 지정
     python3 make_short.py --script script.json --out short.mp4      # 문구 직접 지정
-    python3 make_short.py --upload --privacy public --out short.mp4   # 기본값 public
-    python3 make_short.py --upload --force                          # 이미 올린 글도 다시 만들기
+    python3 make_short.py --upload --privacy public --out short.mp4
+    python3 make_short.py --upload --force                          # 오늘 이미 올렸어도 다시
     python3 make_short.py --upload --reels --out short.mp4          # 유튜브 + 인스타 릴스
 
-같은 글을 두 번 올리지 않는다: --state-file(기본 assets/last_short_url.txt)에 기록된
-글 URL과 최신 글이 같으면 영상 생성·업로드를 건너뛰고 `[Skip] Already uploaded for ...`
-를 출력한 뒤 exit 0으로 끝난다. 업로드에 성공하면 그 글 URL과 쓴 명언 id를 기록한다.
+같은 날 두 번 올리지 않는다: 업로드에 성공하면 assets/recent_quotes.txt에 그날 날짜와
+명언 id·인물·분위기를 남긴다. --upload 실행에서 오늘 날짜 기록이 이미 있으면 영상을
+만들지 않고 `[Skip] Already published today (...)`를 출력한 뒤 exit 0으로 끝난다
+(--force 로 무시). 다음 날 실행은 이 기록을 보고 다른 명언·다른 인물을 고른다.
 
 Environment (all optional)
     UNSPLASH_ACCESS_KEY / PEXELS_API_KEY / PIXABAY_API_KEY  stock photos
     YT_CLIENT_ID / YT_CLIENT_SECRET / YT_REFRESH_TOKEN     upload (YouTube)
     IG_UMSPORTS_USER_ID / IG_UMSPORTS_ACCESS_TOKEN        --reels upload
     IG_GRAPH_VERSION (default v23.0)                        Graph API 버전
-    SHORTS_SECONDS (default 22)        영상 길이(초)
-    SHORTS_BGM (default assets/umsports_bgm.mp3), SHORTS_BGM_VOLUME (default 1.0)
-    SHORTS_STATE_FILE (default assets/last_short_url.txt)   already-uploaded post URL
+    SHORTS_SECONDS (default 20)        영상 길이(초, 15~22 권장)
+    SHORTS_BGM_VOLUME (default 1.0)
+    SHORTS_QUOTE_STATE (default assets/recent_quotes.txt)   최근 명언 기록
 """
 
 import argparse
 import datetime
-import html as html_lib
 import http.client
 import json
 import os
@@ -59,31 +64,33 @@ import urllib.parse
 
 import requests
 
-DEFAULT_FEED = "https://curiousmantor.blogspot.com/feeds/posts/default"
-DEFAULT_BGM = os.environ.get("SHORTS_BGM", "assets/umsports_bgm.mp3")
-DEFAULT_STATE_FILE = os.environ.get("SHORTS_STATE_FILE", "assets/last_short_url.txt")
-# 동봉 BGM은 자체 생성 오리지널을 -14 LUFS로 맞춰 두었다. 그 위에 사용자가 조절하는 배율만 곱한다.
+DEFAULT_QUOTE_STATE = os.environ.get("SHORTS_QUOTE_STATE", "assets/recent_quotes.txt")
 DEFAULT_BGM_VOLUME = float(os.environ.get("SHORTS_BGM_VOLUME", "1.0"))
-DURATION = float(os.environ.get("SHORTS_SECONDS", "22"))
+DURATION = float(os.environ.get("SHORTS_SECONDS", "20"))
 WIDTH, HEIGHT, FPS = 1080, 1920, 30
 BRAND_HANDLE = "@umsportskorea"
 BGM_FADE_IN = 0.4        # seconds: 조용한 도입을 살리려고 아주 짧게
 BGM_FADE_OUT = 1.6       # seconds: 마지막 컷에서 여운을 남기며 사라진다
 BGM_PEAK_LIMIT = 0.97    # true peak 방어(리미터)
 ACT_GAP = 0.5            # 컷 사이 크로스페이드(초)
-ACTS = ("기", "승", "전", "결")
-ACT_SECONDS = (5.0, 6.0, 6.0, 5.0)     # 합 22초
-ACT_ZOOM = (0.05, 0.08, 0.11, 0.045)   # 컷마다 Ken Burns 줌 강도(전에서 가장 세게)
-MAX_LINE_CHARS = 15      # 화면 한 줄 길이
-MAX_PART_LINES = 3       # 승·전 각 컷에 올리는 최대 줄 수
+BEATS = ("intro", "build", "kill", "linger")
+BEAT_SECONDS = (4.3, 5.2, 7.0, 3.5)      # 합 20초 — 킬 포인트가 가장 길다
+MAX_LINE_CHARS = 17      # 화면 한 줄 길이
+MAX_BUILD_LINES = 3      # build 컷에 올리는 최대 줄 수
+MAX_KILL_LINES = 4       # kill 컷에 올리는 최대 줄 수
+MAX_PART_LINES = MAX_KILL_LINES   # --script 로 온 문구를 나눌 때의 한 컷 최대 줄 수
 MAX_QUOTE_WIDTH = 940    # 좌우 70px 여백 사이 사용 폭
 MIN_FONT_SIZE, MAX_FONT_SIZE = 48, 92
-QUOTE_CENTER_Y = 0.715   # 승·전 자막 블록 중심(화면 높이 비율)
-INTRO_CENTER_Y = 0.47    # 기: 인물 소개 블록 중심
-LINGER_CENTER_Y = 0.70   # 결: 여운 한 줄 중심
-EYEBROW_SIZE, SUB_SIZE, BRAND_SIZE = 30, 33, 28
-QUOTE_ROTATION_WINDOW = 12   # 회전 순서에서 이 안쪽에서 글 주제와 맞는 명언을 찾는다
-RECENT_QUOTE_HISTORY = 7     # 상태 파일에 남겨 두는 최근 명언 수
+BUILD_MAX_FONT, BUILD_MIN_FONT = 74, 42
+KILL_MAX_FONT, KILL_MIN_FONT = 104, 54
+QUOTE_CENTER_Y = 0.715   # build 자막 블록 중심(화면 높이 비율)
+KILL_CENTER_Y = 0.60     # kill 자막 블록 중심 — 물러난 만큼 여운이 남는다
+INTRO_CENTER_Y = 0.47    # intro: 인물 소개 블록 중심
+EYEBROW_SIZE, SUB_SIZE = 30, 33
+WATERMARK_SIZE = 26      # @umsportskorea 작은 워터마크
+WATERMARK_MARGIN = 54    # 오른쪽·아래 여백(px)
+RECENT_QUOTE_HISTORY = 14    # 같은 명언이 다시 나오지 않는 기간(일)
+RECENT_AUTHOR_HISTORY = 8    # 같은 인물이 다시 나오지 않는 기간(일)
 # 저장소에 Pretendard ExtraBold(OFL)를 함께 두어 로컬·GitHub Actions가 같은 글자를 쓴다.
 FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "fonts")
 FONT_FILE_HINTS = (
@@ -106,26 +113,396 @@ STOCK_QUERY_STOPWORDS = frozenset(
 
 
 # ---------------------------------------------------------------------------
+# 분위기(mood): BGM · 색보정 · 비네트 · 줌을 한 묶음으로 정한다
+# ---------------------------------------------------------------------------
+# warm_piano     위로·격려·다시 일어남 — 따뜻한 피아노와 스트링, 새벽빛 골든톤
+# epic_orchestra 한계 돌파·결의·승부 — 묵직한 오케스트라, 높은 대비의 밤 경기장
+# quiet_grit     고독한 훈련·인내·버팀 — 절제된 첼로와 피아노 맥박, 어두운 체육관
+MOODS = {
+    "warm_piano": {
+        "label": "위로 · 격려 · 다시 일어남",
+        "bgm": "assets/bgm_warm_piano.mp3",
+        "eq": "eq=saturation=1.04:contrast=1.04:brightness=0.03:gamma=1.03",
+        "colorbalance": "colorbalance=rs=0.06:gs=0.02:bs=-0.06:rm=0.03:bm=-0.02",
+        "zoom": 0.05,
+        "vignette": 0.85,
+    },
+    "epic_orchestra": {
+        "label": "한계 돌파 · 결의 · 승부",
+        "bgm": "assets/bgm_epic_orchestra.mp3",
+        "eq": "eq=saturation=0.92:contrast=1.18:brightness=-0.06:gamma=0.94",
+        "colorbalance": "colorbalance=rs=-0.02:bs=0.06:rm=-0.01:bm=0.03",
+        "zoom": 0.09,
+        "vignette": 1.05,
+    },
+    "quiet_grit": {
+        "label": "고독한 훈련 · 인내 · 버팀",
+        "bgm": "assets/bgm_quiet_grit.mp3",
+        "eq": "eq=saturation=0.68:contrast=1.20:brightness=-0.09:gamma=0.92",
+        "colorbalance": "colorbalance=rs=-0.05:gs=0.01:bs=0.05:rm=-0.03:bm=0.04",
+        "zoom": 0.065,
+        "vignette": 1.15,
+    },
+}
+DEFAULT_MOOD = "warm_piano"
+
+# 명언에 queries가 없을 때 mood별로 쓰는 스포츠 장면(intro · build · kill · linger).
+MOOD_QUERIES = {
+    "warm_piano": ("running track sunrise", "runner stretching dawn",
+                    "runner crossing finish", "track golden hour"),
+    "epic_orchestra": ("stadium tunnel empty", "team huddle pitch",
+                      "sprint finish line", "stadium floodlights night"),
+    "quiet_grit": ("gym weights dark", "athlete training sweat",
+                   "barbell lockout", "gym window dawn"),
+}
+# 컷마다 Ken Burns 줌 강도 배율 — 킬 포인트 컷을 가장 세게 민다.
+BEAT_ZOOM = (0.7, 1.0, 1.3, 0.6)
+# 명언 검색어가 비었을 때 마지막으로 쓰는 스포츠 장면.
+ACT_FALLBACK_QUERIES = ("stadium dawn empty", "athlete training",
+                        "athlete competition", "stadium night")
+
+
+def mood_of(quote):
+    """명언의 분위기 이름. 모르는 값이면 기본값."""
+    mood = str((quote or {}).get("mood") or "").strip()
+    return mood if mood in MOODS else DEFAULT_MOOD
+
+
+def mood_bgm(quote):
+    """그 분위기의 BGM 경로(저장소 기준 상대 경로)."""
+    return MOODS[mood_of(quote)]["bgm"]
+
+
+# ---------------------------------------------------------------------------
 # 명언 데이터베이스 (실제 발언만. 화면 문구는 아래 번역문에서 잘라 쓴다)
 # ---------------------------------------------------------------------------
 # 각 항목
 #   id       상태 파일에 남는 식별자
 #   author   화면·설명란에 쓰는 이름 / author_en 영문 이름
-#   role     한 줄 소개(종목·기록)
-#   original 원문(영문 등). 확인된 원문이 없으면 빈 문자열
+#   role     한 줄 소개
+#   mood     warm_piano · epic_orchestra · quiet_grit
+#   original 원문. 확인된 원문이 없으면 빈 문자열
 #   ko       번역 전문(설명란에 그대로 싣는다)
-#   screen   화면에 올리는 부분: ko에서 잘라낸 연속 구간
+#   build    화면 build 컷에 올리는 앞부분: ko에서 잘라낸 연속 구간
+#   kill     화면 kill 컷에 올리는 킬 포인트: build 뒤에 바로 이어지는 구간
 #   context  이 말이 나온 자리(설명란 한 줄)
-#   themes   글 주제와 맞출 결
-#   category 사진 검색 묶음
+#   themes   결(설명·검색용)
+#   queries  스포츠 장면 사진 검색어 네 개 — intro · build · kill · linger 순서
 #   title    유튜브 제목용 핵심 구절
-#   linger   마지막 컷의 여운 한 줄(우리 문장. 인물에게 돌리지 않는다)
 #   keywords 설명란 핵심 키워드
 QUOTES = [
+    # --- 다시 일어남 · 포기 직전의 버팀 -------------------------------------
+    {
+        "id": "churchill-never-give-in",
+        "author": "윈스턴 처칠", "author_en": "Winston Churchill",
+        "role": "영국 총리 · 제2차 세계대전 지도자",
+        "mood": "epic_orchestra",
+        "original": "…never give in, never give in, never, never, never—in nothing, "
+                    "great or small, large or petty—never give in except to "
+                    "convictions of honour and good sense.",
+        "ko": "크든 작든, 어떤 일에도 결코 굴하지 마라. 결코, 결코, 결코. "
+              "명예와 양심에 어긋나는 일이 아니라면 결코 굴하지 마라.",
+        "build": "크든 작든, 어떤 일에도",
+        "kill": "결코 굴하지 마라.",
+        "context": "1941년 10월 29일 해로우 스쿨 연설. '결코 굴하지 마라'로 남은 문장.",
+        "themes": ["perseverance", "courage", "resilience"],
+        "queries": ("stadium tunnel players", "athlete stair sprint",
+                    "boxing training ring", "stadium floodlights night"),
+        "title": "결코 굴하지 마라",
+        "keywords": ["버팀", "용기", "포기"],
+    },
+    {
+        "id": "seneca-difficult",
+        "author": "세네카", "author_en": "Seneca",
+        "role": "로마 철학자 · 스토아",
+        "mood": "epic_orchestra",
+        "original": "It is not because things are difficult that we do not dare; "
+                    "it is because we do not dare that they are difficult.",
+        "ko": "일이 어려워서 시작하지 못하는 것이 아니다. 시작하지 않아서 "
+              "그 일이 어려워지는 것이다.",
+        "build": "일이 어려워서 시작하지 못하는 것이 아니다.",
+        "kill": "시작하지 않아서 그 일이 어려워지는 것이다.",
+        "context": "세네카가 루킬리우스에게 보낸 편지 104번.",
+        "themes": ["courage", "action", "fear"],
+        "queries": ("running track dawn", "athlete lacing shoes",
+                    "sprinter starting blocks", "empty track dusk"),
+        "title": "시작하지 않아서 어려워진다",
+        "keywords": ["시작", "용기", "도전"],
+    },
+    {
+        "id": "seneca-time",
+        "author": "세네카", "author_en": "Seneca",
+        "role": "로마 철학자 · 스토아",
+        "mood": "quiet_grit",
+        "original": "It is not that we have a short time to live, but that we "
+                    "waste a lot of it.",
+        "ko": "삶이 짧은 것이 아니라, 우리가 그것을 많이 흘려보내는 것이다.",
+        "build": "삶이 짧은 것이 아니라,",
+        "kill": "우리가 그것을 많이 흘려보내는 것이다.",
+        "context": "세네카 『삶의 짧음에 대하여』 첫머리.",
+        "themes": ["time", "focus", "habit"],
+        "queries": ("swimming pool lane", "swimmer training laps",
+                    "swimmer racing dive", "pool water surface"),
+        "title": "삶이 짧은 게 아니라 흘려보낸다",
+        "keywords": ["시간", "오늘", "집중"],
+    },
+    {
+        "id": "aurelius-mind",
+        "author": "마르쿠스 아우렐리우스", "author_en": "Marcus Aurelius",
+        "role": "로마 황제 · 『명상록』",
+        "mood": "quiet_grit",
+        "original": "You have power over your mind — not outside events. Realize "
+                    "this, and you will find strength.",
+        "ko": "당신은 마음은 다스릴 수 있다. 바깥의 일은 그렇지 않다. 이것을 알면 "
+              "힘이 생긴다.",
+        "build": "당신은 마음은 다스릴 수 있다. 바깥의 일은 그렇지 않다.",
+        "kill": "이것을 알면 힘이 생긴다.",
+        "context": "마르쿠스 아우렐리우스 『명상록』.",
+        "themes": ["focus", "resilience", "mind"],
+        "queries": ("weight room dark", "barbell chalk lift",
+                    "deadlift lockout", "gym window dawn"),
+        "title": "마음은 다스릴 수 있다",
+        "keywords": ["마음", "멘탈", "집중"],
+    },
+    {
+        "id": "epictetus-view",
+        "author": "에픽테토스", "author_en": "Epictetus",
+        "role": "그리스 철학자 · 스토아",
+        "mood": "warm_piano",
+        "original": "Men are disturbed not by things, but by the views which they "
+                    "take of them.",
+        "ko": "사람을 흔드는 것은 일이 아니라, 그 일을 보는 생각이다.",
+        "build": "사람을 흔드는 것은 일이 아니라,",
+        "kill": "그 일을 보는 생각이다.",
+        "context": "에픽테토스 『엥키리디온』 5장의 가르침.",
+        "themes": ["mind", "resilience", "focus"],
+        "queries": ("climbing wall gym", "climber training grip",
+                    "climber summit reach", "climbing gym quiet"),
+        "title": "사람을 흔드는 것은 생각이다",
+        "keywords": ["반응", "마음", "태도"],
+    },
+    {
+        "id": "helen-keller-overcoming",
+        "author": "헬렌 켈러", "author_en": "Helen Keller",
+        "role": "작가 · 활동가",
+        "mood": "warm_piano",
+        "original": "Although the world is full of suffering, it is full also of "
+                    "the overcoming of it.",
+        "ko": "세상은 고통으로 가득하지만, 그것을 이겨내는 사람들로도 가득하다.",
+        "build": "세상은 고통으로 가득하지만,",
+        "kill": "그것을 이겨내는 사람들로도 가득하다.",
+        "context": "헬렌 켈러의 수필 『낙천주의』(1903).",
+        "themes": ["resilience", "hope", "courage"],
+        "queries": ("running track sunrise", "runner stretching dawn",
+                    "runner crossing finish", "track golden hour"),
+        "title": "고통을 이겨내는 사람들",
+        "keywords": ["위로", "회복", "사람"],
+    },
+    {
+        "id": "hugo-night",
+        "author": "빅토르 위고", "author_en": "Victor Hugo",
+        "role": "프랑스 작가 · 『레 미제라블』",
+        "mood": "warm_piano",
+        "original": "Even the darkest night will end and the sun will rise.",
+        "ko": "가장 어두운 밤도 끝나고, 해는 뜬다.",
+        "build": "가장 어두운 밤도 끝나고,",
+        "kill": "해는 뜬다.",
+        "context": "빅토르 위고 『레 미제라블』에 나오는 문장.",
+        "themes": ["hope", "resilience", "time"],
+        "queries": ("mountain trail dawn", "trail runner climbing",
+                    "runner crest ridge", "trail ridge sunrise"),
+        "title": "가장 어두운 밤도 끝난다",
+        "keywords": ["희망", "새벽", "재기"],
+    },
+    {
+        "id": "nietzsche-stronger",
+        "author": "프리드리히 니체", "author_en": "Friedrich Nietzsche",
+        "role": "독일 철학자",
+        "mood": "quiet_grit",
+        "original": "What does not kill me makes me stronger.",
+        "ko": "나를 죽이지 못하는 것은 나를 더 강하게 만든다.",
+        "build": "나를 죽이지 못하는 것은",
+        "kill": "나를 더 강하게 만든다.",
+        "context": "니체 『우상의 황혼』 잠언 8번.",
+        "themes": ["endurance", "resilience", "growth"],
+        "queries": ("boxing gym heavy bag", "boxer training sweat",
+                    "boxer sparring ring", "boxing gym dark"),
+        "title": "나를 더 강하게 만든다",
+        "keywords": ["인내", "강함", "회복"],
+    },
+    {
+        "id": "beckett-fail-better",
+        "author": "사무엘 베케트", "author_en": "Samuel Beckett",
+        "role": "아일랜드 작가 · 노벨문학상",
+        "mood": "quiet_grit",
+        "original": "Try again. Fail again. Fail better.",
+        "ko": "또 시도해라. 또 실패해라. 더 잘 실패해라.",
+        "build": "또 시도해라. 또 실패해라.",
+        "kill": "더 잘 실패해라.",
+        "context": "베케트의 산문 『Worstward Ho』(1983).",
+        "themes": ["failure", "perseverance", "effort"],
+        "queries": ("gymnastics gym chalk", "gymnast practice fall",
+                    "gymnast landing mat", "gym empty evening"),
+        "title": "더 잘 실패해라",
+        "keywords": ["실패", "재도전", "성장"],
+    },
+    {
+        "id": "maya-defeats",
+        "author": "마야 안젤로", "author_en": "Maya Angelou",
+        "role": "미국 시인 · 작가",
+        "mood": "warm_piano",
+        "original": "You may encounter many defeats, but you must not be defeated.",
+        "ko": "패배는 여러 번 만나도, 패배자가 되지는 마라.",
+        "build": "패배는 여러 번 만나도,",
+        "kill": "패배자가 되지는 마라.",
+        "context": "마야 안젤로가 인터뷰에서 남긴 말.",
+        "themes": ["failure", "resilience", "courage"],
+        "queries": ("running track rain", "runner hill repeats",
+                    "runner finish line", "track rain dusk"),
+        "title": "패배자가 되지는 마라",
+        "keywords": ["패배", "재기", "버팀"],
+    },
+    {
+        "id": "mlk-measure",
+        "author": "마틴 루서 킹", "author_en": "Martin Luther King Jr.",
+        "role": "목사 · 시민권 운동 지도자",
+        "mood": "epic_orchestra",
+        "original": "The ultimate measure of a man is not where he stands in "
+                    "moments of comfort and convenience, but where he stands at "
+                    "times of challenge and controversy.",
+        "ko": "사람의 가치는 편안할 때가 아니라, 도전과 논쟁의 한가운데서 드러난다.",
+        "build": "사람의 가치는 편안할 때가 아니라,",
+        "kill": "도전과 논쟁의 한가운데서 드러난다.",
+        "context": "마틴 루서 킹 『사랑의 힘』(1963)의 한 구절.",
+        "themes": ["courage", "purpose", "pressure"],
+        "queries": ("stadium crowd dusk", "team huddle pitch",
+                    "soccer tackle match", "stadium lights night"),
+        "title": "가치는 도전 한가운데서",
+        "keywords": ["가치", "도전", "용기"],
+    },
+    {
+        "id": "edison-perspiration",
+        "author": "토머스 에디슨", "author_en": "Thomas Edison",
+        "role": "발명가",
+        "mood": "quiet_grit",
+        "original": "Genius is one percent inspiration and ninety-nine percent "
+                    "perspiration.",
+        "ko": "천재는 1퍼센트의 영감과 99퍼센트의 땀이다.",
+        "build": "천재는 1퍼센트의 영감과",
+        "kill": "99퍼센트의 땀이다.",
+        "context": "에디슨이 1903년 인터뷰에서 한 말.",
+        "themes": ["effort", "discipline", "perseverance"],
+        "queries": ("gym weights floor", "athlete sweat towel",
+                    "heavy barbell squat", "gym mirror steam"),
+        "title": "99퍼센트의 땀",
+        "keywords": ["땀", "노력", "훈련"],
+    },
+    {
+        "id": "einstein-moving",
+        "author": "알베르트 아인슈타인", "author_en": "Albert Einstein",
+        "role": "물리학자",
+        "mood": "warm_piano",
+        "original": "It is the same with people as it is with riding a bike. Only "
+                    "when moving can one comfortably maintain one's balance.",
+        "ko": "자전거처럼, 계속 움직여야 균형을 잡는다.",
+        "build": "자전거처럼,",
+        "kill": "계속 움직여야 균형을 잡는다.",
+        "context": "아인슈타인이 1930년 아들 에두아르에게 보낸 편지.",
+        "themes": ["action", "perseverance", "habit"],
+        "queries": ("cycling road sunrise", "cyclist climbing hill",
+                    "cyclist sprint finish", "road bike sunset"),
+        "title": "움직여야 균형을 잡는다",
+        "keywords": ["계속", "균형", "전진"],
+    },
+    {
+        "id": "goethe-apply",
+        "author": "요한 볼프강 폰 괴테", "author_en": "Johann Wolfgang von Goethe",
+        "role": "독일 작가 · 『파우스트』",
+        "mood": "epic_orchestra",
+        "original": "Es ist nicht genug zu wissen, man muss auch anwenden; es ist "
+                    "nicht genug zu wollen, man muss auch tun.",
+        "ko": "아는 것만으로는 부족하다. 적용해야 한다. 바라는 것만으로는 부족하다. "
+              "해야 한다.",
+        "build": "아는 것만으로는 부족하다. 적용해야 한다.",
+        "kill": "바라는 것만으로는 부족하다. 해야 한다.",
+        "context": "괴테 『빌헬름 마이스터의 편력시대』.",
+        "themes": ["action", "discipline", "effort"],
+        "queries": ("swimming pool blocks", "swimmer underwater turn",
+                    "swimmer touch wall", "pool lane lines"),
+        "title": "알아도 해야 한다",
+        "keywords": ["실행", "행동", "결심"],
+    },
+    {
+        "id": "gandhi-will",
+        "author": "마하트마 간디", "author_en": "Mahatma Gandhi",
+        "role": "인도 독립운동 지도자",
+        "mood": "epic_orchestra",
+        "original": "Strength does not come from physical capacity. It comes from "
+                    "an indomitable will.",
+        "ko": "힘은 몸에서 나오지 않는다. 굴하지 않는 의지에서 나온다.",
+        "build": "힘은 몸에서 나오지 않는다.",
+        "kill": "굴하지 않는 의지에서 나온다.",
+        "context": "간디가 1920년 『영 인디아』에 쓴 글 '칼의 교리'.",
+        "themes": ["courage", "resilience", "mind"],
+        "queries": ("rowing river dawn", "rower training erg",
+                    "rowing race sprint", "river rowing dusk"),
+        "title": "의지에서 나오는 힘",
+        "keywords": ["의지", "힘", "버팀"],
+    },
+    {
+        "id": "wooden-do",
+        "author": "존 우든", "author_en": "John Wooden",
+        "role": "농구 감독 · NCAA 10회 우승",
+        "mood": "warm_piano",
+        "original": "Do not let what you cannot do interfere with what you can do.",
+        "ko": "할 수 없는 것이, 할 수 있는 일을 가로막게 하지 마라.",
+        "build": "할 수 없는 것이,",
+        "kill": "할 수 있는 일을 가로막게 하지 마라.",
+        "context": "존 우든 감독이 선수들에게 남긴 말.",
+        "themes": ["focus", "growth", "effort"],
+        "queries": ("basketball gym morning", "player free throws",
+                    "player layup drill", "empty court night"),
+        "title": "할 수 있는 일에 집중하라",
+        "keywords": ["집중", "최선", "성장"],
+    },
+    {
+        "id": "jeong-ju-young",
+        "author": "정주영", "author_en": "Chung Ju-yung",
+        "role": "현대그룹 창업자",
+        "mood": "epic_orchestra",
+        "original": "시련은 있어도 실패는 없다.",
+        "ko": "시련은 있어도 실패는 없다.",
+        "build": "시련은 있어도",
+        "kill": "실패는 없다.",
+        "context": "정주영 현대그룹 창업자의 말로 널리 알려진 문장.",
+        "themes": ["perseverance", "courage", "action"],
+        "queries": ("marathon start line", "runner early miles",
+                    "runner final stretch", "finish line crowd"),
+        "title": "시련은 있어도 실패는 없다",
+        "keywords": ["시련", "실패", "도전"],
+    },
+    {
+        "id": "yi-sun-sin",
+        "author": "이순신", "author_en": "Yi Sun-sin",
+        "role": "조선 수군 장군",
+        "mood": "epic_orchestra",
+        "original": "죽고자 하면 살고, 살고자 하면 죽는다.",
+        "ko": "죽고자 하면 살고, 살고자 하면 죽는다.",
+        "build": "죽고자 하면 살고,",
+        "kill": "살고자 하면 죽는다.",
+        "context": "이순신 장군의 『난중일기』에 남은 말.",
+        "themes": ["courage", "risk", "purpose"],
+        "queries": ("archery range dawn", "archer drawing bow",
+                    "arrow hitting target", "archery range quiet"),
+        "title": "죽고자 하면 살고",
+        "keywords": ["결의", "용기", "각오"],
+    },
+    # --- 스포츠인 -----------------------------------------------------------
     {
         "id": "jordan-failure",
         "author": "마이클 조던", "author_en": "Michael Jordan",
         "role": "농구 · NBA 6회 우승",
+        "mood": "quiet_grit",
         "original": "I've missed more than 9,000 shots in my career. I've lost almost "
                     "300 games. Twenty-six times, I've been trusted to take the "
                     "game-winning shot and missed. I've failed over and over and over "
@@ -133,507 +510,353 @@ QUOTES = [
         "ko": "나는 커리어에서 9,000개가 넘는 슛을 놓쳤다. 경기에서 거의 300번 졌다. "
               "결승슛을 맡은 26번의 순간에도 놓쳤다. 나는 인생에서 계속, 계속, 또 계속 "
               "실패했다. 그래서 내가 성공한 것이다.",
-        "screen": "나는 인생에서 계속, 계속, 또 계속 실패했다. 그래서 내가 성공한 것이다.",
+        "build": "나는 인생에서 계속, 계속, 또 계속 실패했다.",
+        "kill": "그래서 내가 성공한 것이다.",
         "context": "나이키 'Failure' 광고에서 자신의 실패 기록을 직접 읊은 문장.",
         "themes": ["failure", "perseverance", "effort"],
-        "category": "basketball",
+        "queries": ("basketball arena", "basketball training",
+                    "basketball game dunk", "basketball court night"),
         "title": "계속 실패했기에 성공했다",
-        "linger": "실패는 끝이 아니라 기록이다",
         "keywords": ["실패", "끈기", "도전"],
     },
     {
         "id": "jordan-accept",
         "author": "마이클 조던", "author_en": "Michael Jordan",
         "role": "농구 · NBA 6회 우승",
+        "mood": "epic_orchestra",
         "original": "I can accept failure, everyone fails at something. "
                     "But I can't accept not trying.",
         "ko": "나는 실패는 받아들일 수 있다. 누구나 무언가에 실패한다. "
               "하지만 시도하지 않는 것은 받아들일 수 없다.",
-        "screen": "누구나 무언가에 실패한다. 하지만 시도하지 않는 것은 받아들일 수 없다.",
+        "build": "누구나 무언가에 실패한다.",
+        "kill": "하지만 시도하지 않는 것은 받아들일 수 없다.",
         "context": "조던이 여러 인터뷰에서 되풀이한 말.",
         "themes": ["failure", "courage", "action"],
-        "category": "basketball",
+        "queries": ("basketball arena", "basketball training",
+                    "basketball game dunk", "basketball court night"),
         "title": "시도하지 않는 것만은 못 받아들인다",
-        "linger": "오늘의 한 걸음이 내일의 답이 된다",
         "keywords": ["시도", "실패", "도전"],
     },
     {
         "id": "jordan-make-it-happen",
         "author": "마이클 조던", "author_en": "Michael Jordan",
         "role": "농구 · NBA 6회 우승",
+        "mood": "epic_orchestra",
         "original": "Some people want it to happen, some wish it would happen, "
                     "others make it happen.",
         "ko": "어떤 사람은 일이 일어나길 바란다. 어떤 사람은 일어나길 빌고, "
               "어떤 사람은 일어나게 만든다.",
-        "screen": "어떤 사람은 일어나길 빌고, 어떤 사람은 일어나게 만든다.",
+        "build": "어떤 사람은 일어나길 빌고,",
+        "kill": "어떤 사람은 일어나게 만든다.",
         "context": "조던이 자신의 훈련 태도를 설명하며 남긴 말.",
         "themes": ["action", "discipline", "effort"],
-        "category": "basketball",
+        "queries": ("basketball arena", "basketball training",
+                    "basketball game dunk", "basketball court night"),
         "title": "일어나게 만드는 사람",
-        "linger": "바라는 사람과 만드는 사람",
         "keywords": ["행동", "실행", "태도"],
     },
     {
         "id": "kobe-pressure",
         "author": "코비 브라이언트", "author_en": "Kobe Bryant",
         "role": "농구 · NBA 5회 우승",
+        "mood": "epic_orchestra",
         "original": "Everything negative — pressure, challenges — is all an "
                     "opportunity for me to rise.",
         "ko": "모든 부정적인 것, 압박과 도전은 나를 더 높이 올려줄 기회일 뿐이다.",
-        "screen": "모든 부정적인 것, 압박과 도전은 나를 더 높이 올려줄 기회일 뿐이다.",
+        "build": "모든 부정적인 것, 압박과 도전은",
+        "kill": "나를 더 높이 올려줄 기회일 뿐이다.",
         "context": "코비가 압박을 대하는 태도를 설명하며 한 말.",
         "themes": ["courage", "pressure", "resilience"],
-        "category": "basketball",
+        "queries": ("basketball arena", "basketball training",
+                    "basketball game dunk", "basketball court night"),
         "title": "압박은 나를 올려줄 기회일 뿐",
-        "linger": "무게가 나를 들어 올린다",
         "keywords": ["압박", "멘탈", "반등"],
     },
     {
         "id": "kobe-work",
         "author": "코비 브라이언트", "author_en": "Kobe Bryant",
         "role": "농구 · NBA 5회 우승",
+        "mood": "quiet_grit",
         "original": "Great things come from hard work and perseverance. No excuses.",
         "ko": "위대한 일은 노력과 끈기에서 나온다. 변명은 없다.",
-        "screen": "위대한 일은 노력과 끈기에서 나온다. 변명은 없다.",
+        "build": "위대한 일은 노력과 끈기에서 나온다.",
+        "kill": "변명은 없다.",
         "context": "코비가 '맘바 멘탈리티'를 설명할 때 자주 쓴 문장.",
         "themes": ["effort", "discipline", "perseverance"],
-        "category": "basketball",
+        "queries": ("basketball arena", "basketball training",
+                    "basketball game dunk", "basketball court night"),
         "title": "위대한 일은 노력과 끈기에서",
-        "linger": "변명 없는 하루가 쌓인다",
         "keywords": ["노력", "끈기", "훈련"],
-    },
-    {
-        "id": "kobe-inspire",
-        "author": "코비 브라이언트", "author_en": "Kobe Bryant",
-        "role": "농구 · NBA 5회 우승",
-        "original": "The most important thing is to try and inspire people so that "
-                    "they can be great in whatever they want to do.",
-        "ko": "가장 중요한 것은 노력하고, 사람들이 무엇을 하든 위대해질 수 있도록 "
-              "영감을 주는 것이다.",
-        "screen": "사람들이 무엇을 하든 위대해질 수 있도록 영감을 주는 것이다.",
-        "context": "은퇴를 앞둔 코비가 남긴 말.",
-        "themes": ["dream", "leadership", "growth"],
-        "category": "basketball",
-        "title": "누군가를 위대하게 만드는 일",
-        "linger": "먼저 걸어간 사람의 몫",
-        "keywords": ["영감", "리더십", "성장"],
     },
     {
         "id": "ali-suffer",
         "author": "무하마드 알리", "author_en": "Muhammad Ali",
         "role": "복싱 · 헤비급 세계 챔피언",
+        "mood": "quiet_grit",
         "original": "I hated every minute of training, but I said, 'Don't quit. "
                     "Suffer now and live the rest of your life as a champion.'",
         "ko": "훈련의 매 순간이 싫었다. 하지만 나는 말했다. 그만두지 마. 지금 고통을 "
               "견디고, 남은 인생을 챔피언으로 살아.",
-        "screen": "그만두지 마. 지금 고통을 견디고, 남은 인생을 챔피언으로 살아.",
+        "build": "그만두지 마.",
+        "kill": "지금 고통을 견디고, 남은 인생을 챔피언으로 살아.",
         "context": "알리가 훈련을 견디며 스스로에게 한 말.",
         "themes": ["endurance", "effort", "perseverance"],
-        "category": "boxing",
+        "queries": ("boxing gym", "boxer training",
+                    "boxing match ring", "boxing ring night"),
         "title": "지금 견디고, 챔피언으로 살아라",
-        "linger": "오늘의 땀이 남은 인생을 바꾼다",
         "keywords": ["인내", "훈련", "챔피언"],
     },
     {
         "id": "ali-pebble",
         "author": "무하마드 알리", "author_en": "Muhammad Ali",
         "role": "복싱 · 헤비급 세계 챔피언",
+        "mood": "quiet_grit",
         "original": "It isn't the mountains ahead to climb that wear you out; "
                     "it's the pebble in your shoe.",
         "ko": "너를 지치게 하는 것은 눈앞의 큰 산이 아니라, 신발 속의 작은 돌멩이다.",
-        "screen": "너를 지치게 하는 것은 눈앞의 큰 산이 아니라, 신발 속의 작은 돌멩이다.",
+        "build": "너를 지치게 하는 것은 눈앞의 큰 산이 아니라,",
+        "kill": "신발 속의 작은 돌멩이다.",
         "context": "알리가 어려움의 정체를 짚으며 남긴 말.",
         "themes": ["focus", "patience", "habit"],
-        "category": "boxing",
+        "queries": ("boxing gym", "boxer training",
+                    "boxing match ring", "boxing ring night"),
         "title": "신발 속 작은 돌멩이",
-        "linger": "큰 산보다 작은 돌이 먼저다",
         "keywords": ["집중", "습관", "디테일"],
-    },
-    {
-        "id": "ali-service",
-        "author": "무하마드 알리", "author_en": "Muhammad Ali",
-        "role": "복싱 · 헤비급 세계 챔피언",
-        "original": "Service to others is the rent you pay for your room here on earth.",
-        "ko": "남을 돕는 일은 이 땅에서 살아가는 방세다.",
-        "screen": "남을 돕는 일은 이 땅에서 살아가는 방세다.",
-        "context": "알리가 은퇴 뒤 사회 활동에서 자주 인용한 말.",
-        "themes": ["humility", "teamwork", "purpose"],
-        "category": "boxing",
-        "title": "이 땅에서 살아가는 방세",
-        "linger": "혼자 잘해서는 못 사는 하루",
-        "keywords": ["나눔", "겸손", "태도"],
     },
     {
         "id": "serena-recover",
         "author": "세레나 윌리엄스", "author_en": "Serena Williams",
         "role": "테니스 · 그랜드슬램 23회 우승",
+        "mood": "warm_piano",
         "original": "I really think a champion is defined not by their wins but by "
                     "how they can recover when they fall.",
         "ko": "챔피언은 이긴 횟수가 아니라, 넘어진 뒤 어떻게 다시 일어서는지로 결정된다.",
-        "screen": "챔피언은 이긴 횟수가 아니라, 넘어진 뒤 어떻게 다시 일어서는지로 결정된다.",
-        "context": "세레나가 패배 뒤의 재기에 대해 한 말.",
+        "build": "챔피언은 이긴 횟수가 아니라,",
+        "kill": "넘어진 뒤 어떻게 다시 일어서는지로 결정된다.",
+        "context": "2012년 US오픈 우승 직후 인터뷰에서 한 말.",
         "themes": ["resilience", "failure", "perseverance"],
-        "category": "tennis",
+        "queries": ("tennis court", "tennis training",
+                    "tennis serve", "tennis court night"),
         "title": "넘어진 뒤에 결정된다",
-        "linger": "일어서는 방식이 실력이다",
         "keywords": ["재기", "회복", "끈기"],
-    },
-    {
-        "id": "bruce-lee-kick",
-        "author": "이소룡", "author_en": "Bruce Lee",
-        "role": "무술 · 배우",
-        "original": "I fear not the man who has practiced 10,000 kicks once, but I "
-                    "fear the man who has practiced one kick 10,000 times.",
-        "ko": "1만 가지 발차기를 한 번씩 연습한 사람이 두렵지 않다. 한 가지 발차기를 "
-              "1만 번 연습한 사람이 두렵다.",
-        "screen": "1만 가지 발차기를 한 번씩 연습한 사람이 두렵지 않다. "
-                  "한 가지 발차기를 1만 번 연습한 사람이 두렵다.",
-        "context": "이소룡이 반복의 힘을 설명하며 남긴 말.",
-        "themes": ["discipline", "repetition", "effort"],
-        "category": "martial",
-        "title": "한 동작을 1만 번",
-        "linger": "넓이보다 깊이",
-        "keywords": ["반복", "기본기", "깊이"],
-    },
-    {
-        "id": "bruce-lee-endure",
-        "author": "이소룡", "author_en": "Bruce Lee",
-        "role": "무술 · 배우",
-        "original": "Don't pray for an easy life; pray for the strength to endure a "
-                    "difficult one.",
-        "ko": "편안한 삶을 빌지 마라. 어려운 삶을 견딜 힘을 빌어라.",
-        "screen": "편안한 삶을 빌지 마라. 어려운 삶을 견딜 힘을 빌어라.",
-        "context": "이소룡이 남긴 말로 전해지는 문장.",
-        "themes": ["endurance", "resilience", "courage"],
-        "category": "martial",
-        "title": "견딜 힘을 빌어라",
-        "linger": "편한 길 대신 단단한 마음",
-        "keywords": ["인내", "마음", "태도"],
-    },
-    {
-        "id": "seneca-difficult",
-        "author": "세네카", "author_en": "Seneca",
-        "role": "로마 철학자 · 스토아",
-        "original": "It is not because things are difficult that we do not dare; "
-                    "it is because we do not dare that they are difficult.",
-        "ko": "일이 어려워서 우리가 시작하지 못하는 것이 아니다. 시작하지 않아서 "
-              "그 일이 어려워지는 것이다.",
-        "screen": "일이 어려워서 우리가 시작하지 못하는 것이 아니다. 시작하지 않아서 "
-                  "그 일이 어려워지는 것이다.",
-        "context": "세네카가 루킬리우스에게 보낸 편지 104번.",
-        "themes": ["courage", "action", "fear"],
-        "category": "philosophy",
-        "title": "시작하지 않아서 어려워진다",
-        "linger": "어려움은 시작 전에 자란다",
-        "keywords": ["시작", "용기", "도전"],
-    },
-    {
-        "id": "seneca-time",
-        "author": "세네카", "author_en": "Seneca",
-        "role": "로마 철학자 · 스토아",
-        "original": "It is not that we have a short time to live, but that we waste "
-                    "a lot of it.",
-        "ko": "삶이 짧은 것이 아니라, 우리가 그것을 많이 흘려보내는 것이다.",
-        "screen": "삶이 짧은 것이 아니라, 우리가 그것을 많이 흘려보내는 것이다.",
-        "context": "세네카 『삶의 짧음에 대하여』.",
-        "themes": ["time", "focus", "habit"],
-        "category": "philosophy",
-        "title": "삶이 짧은 게 아니라 흘려보낸다",
-        "linger": "오늘은 아직 남아 있다",
-        "keywords": ["시간", "오늘", "집중"],
-    },
-    {
-        "id": "aurelius-mind",
-        "author": "마르쿠스 아우렐리우스", "author_en": "Marcus Aurelius",
-        "role": "로마 황제 · 『명상록』",
-        "original": "You have power over your mind — not outside events. Realize "
-                    "this, and you will find strength.",
-        "ko": "당신은 마음은 다스릴 수 있다. 바깥의 일은 그렇지 않다. 이것을 알면 "
-              "힘이 생긴다.",
-        "screen": "당신은 마음은 다스릴 수 있다. 바깥의 일은 그렇지 않다. "
-                  "이것을 알면 힘이 생긴다.",
-        "context": "마르쿠스 아우렐리우스 『명상록』.",
-        "themes": ["focus", "resilience", "mind"],
-        "category": "philosophy",
-        "title": "마음은 다스릴 수 있다",
-        "linger": "바깥이 아니라 안을 본다",
-        "keywords": ["마음", "멘탈", "집중"],
-    },
-    {
-        "id": "epictetus-react",
-        "author": "에픽테토스", "author_en": "Epictetus",
-        "role": "그리스 철학자 · 스토아",
-        "original": "It's not what happens to you, but how you react to it that matters.",
-        "ko": "중요한 것은 무슨 일이 일어났느냐가 아니라, 그 일에 어떻게 반응하느냐다.",
-        "screen": "중요한 것은 무슨 일이 일어났느냐가 아니라, 그 일에 어떻게 반응하느냐다.",
-        "context": "에픽테토스의 가르침을 옮긴 문장.",
-        "themes": ["mind", "resilience", "focus"],
-        "category": "philosophy",
-        "title": "반응이 결과를 바꾼다",
-        "linger": "상황보다 반응을 고른다",
-        "keywords": ["반응", "마음", "태도"],
-    },
-    {
-        "id": "messi-sacrifice",
-        "author": "리오넬 메시", "author_en": "Lionel Messi",
-        "role": "축구 · 발롱도르 8회",
-        "original": "You have to fight to reach your dream. You have to sacrifice and "
-                    "work hard for it.",
-        "ko": "꿈에 닿으려면 싸워야 한다. 그것을 위해 희생하고 치열하게 노력해야 한다.",
-        "screen": "꿈에 닿으려면 싸워야 한다. 그것을 위해 희생하고 치열하게 노력해야 한다.",
-        "context": "메시가 어린 시절을 돌아보며 한 말.",
-        "themes": ["dream", "effort", "sacrifice"],
-        "category": "soccer",
-        "title": "꿈에 닿으려면 싸워야 한다",
-        "linger": "꿈에는 값이 있다",
-        "keywords": ["꿈", "노력", "희생"],
-    },
-    {
-        "id": "senna-gap",
-        "author": "아이르통 세나", "author_en": "Ayrton Senna",
-        "role": "포뮬러 원 · 세계 챔피언 3회",
-        "original": "If you no longer go for a gap that exists, you're no longer a "
-                    "racing driver.",
-        "ko": "존재하는 틈으로 더 이상 달려들지 않는다면, 그 사람은 더 이상 레이서가 아니다.",
-        "screen": "존재하는 틈으로 더 이상 달려들지 않는다면, 그 사람은 더 이상 레이서가 아니다.",
-        "context": "세나가 1990년대 인터뷰에서 한 말.",
-        "themes": ["courage", "risk", "action"],
-        "category": "motorsport",
-        "title": "틈으로 달려들지 않으면 레이서가 아니다",
-        "linger": "기회는 비집고 들어갈 때 열린다",
-        "keywords": ["용기", "과감함", "기회"],
-    },
-    {
-        "id": "owens-dreams",
-        "author": "제시 오언스", "author_en": "Jesse Owens",
-        "role": "육상 · 1936년 올림픽 금메달 4개",
-        "original": "We all have dreams. But in order to make dreams come into reality, "
-                    "it takes an awful lot of determination, dedication, "
-                    "self-discipline, and effort.",
-        "ko": "누구나 꿈이 있다. 하지만 꿈을 현실로 만들려면 엄청난 결심과 헌신, "
-              "자기 절제와 노력이 필요하다.",
-        "screen": "누구나 꿈이 있다. 하지만 꿈을 현실로 만들려면 엄청난 결심과 헌신, "
-                  "자기 절제와 노력이 필요하다.",
-        "context": "오언스가 꿈과 노력에 대해 남긴 말.",
-        "themes": ["discipline", "dream", "effort"],
-        "category": "track",
-        "title": "꿈을 현실로 만드는 네 가지",
-        "linger": "결심은 매일의 형태로 남는다",
-        "keywords": ["결심", "절제", "꾸준함"],
     },
     {
         "id": "bannister-pain",
         "author": "로저 배니스터", "author_en": "Roger Bannister",
         "role": "육상 · 1마일 4분 벽을 처음 깬 선수",
+        "mood": "quiet_grit",
         "original": "The man who can drive himself further once the effort gets "
                     "painful is the man who will win.",
         "ko": "힘겨워진 뒤에도 스스로를 더 밀어붙이는 사람이 결국 이긴다.",
-        "screen": "힘겨워진 뒤에도 스스로를 더 밀어붙이는 사람이 결국 이긴다.",
+        "build": "힘겨워진 뒤에도 스스로를 더 밀어붙이는 사람이",
+        "kill": "결국 이긴다.",
         "context": "배니스터가 4분의 벽을 깬 뒤 한 말.",
         "themes": ["endurance", "effort", "resilience"],
-        "category": "running",
+        "queries": ("running track dusk", "runner mid race",
+                    "runner final sprint", "running track night"),
         "title": "힘겨워진 뒤에 한 걸음 더",
-        "linger": "고통 다음에 순서가 바뀐다",
         "keywords": ["인내", "러닝", "한계"],
     },
     {
         "id": "zatopek-marathon",
         "author": "에밀 자토펙", "author_en": "Emil Zátopek",
         "role": "육상 · 올림픽 금메달 4개",
+        "mood": "warm_piano",
         "original": "If you want to run, run a mile. If you want to experience a "
                     "different life, run a marathon.",
         "ko": "달리고 싶다면 1마일을 뛰어라. 다른 삶을 겪고 싶다면 마라톤을 뛰어라.",
-        "screen": "달리고 싶다면 1마일을 뛰어라. 다른 삶을 겪고 싶다면 마라톤을 뛰어라.",
+        "build": "달리고 싶다면 1마일을 뛰어라.",
+        "kill": "다른 삶을 겪고 싶다면 마라톤을 뛰어라.",
         "context": "자토펙이 마라톤의 의미를 설명하며 한 말.",
         "themes": ["endurance", "journey", "running"],
-        "category": "running",
+        "queries": ("marathon road dawn", "runner early miles",
+                    "runner final stretch", "finish line crowd"),
         "title": "다른 삶을 겪고 싶다면 마라톤",
-        "linger": "긴 길이 사람을 바꾼다",
         "keywords": ["마라톤", "러닝", "지구력"],
     },
     {
         "id": "pele-success",
         "author": "펠레", "author_en": "Pelé",
         "role": "축구 · 월드컵 3회 우승",
+        "mood": "warm_piano",
         "original": "Success is no accident. It is hard work, perseverance, learning, "
                     "studying, sacrifice and most of all, love of what you are doing "
                     "or learning to do.",
-        "ko": "성공은 우연이 아니다. 노력과 끈기, 배움과 공부, 희생, 그리고 무엇보다 "
-              "자신이 하는 일에 대한 사랑이다.",
-        "screen": "성공은 우연이 아니다. 노력과 끈기, 배움과 공부, 희생, 그리고 무엇보다 "
-                  "자신이 하는 일에 대한 사랑이다.",
+        "ko": "성공은 우연이 아니다. 노력과 끈기, 배움, 희생, 그리고 그 일에 대한 "
+              "사랑이다.",
+        "build": "성공은 우연이 아니다.",
+        "kill": "노력과 끈기, 배움, 희생, 그리고 그 일에 대한 사랑이다.",
         "context": "펠레가 성공의 조건을 정리해 남긴 말.",
         "themes": ["effort", "love", "perseverance"],
-        "category": "soccer",
+        "queries": ("soccer stadium", "soccer training",
+                    "soccer match goal", "soccer stadium night"),
         "title": "성공은 우연이 아니다",
-        "linger": "사랑하는 일은 오래 간다",
         "keywords": ["노력", "사랑", "꾸준함"],
     },
     {
-        "id": "mandela-impossible",
-        "author": "넬슨 만델라", "author_en": "Nelson Mandela",
-        "role": "남아프리카공화국 대통령",
-        "original": "It always seems impossible until it's done.",
-        "ko": "무슨 일이든 해내고 나면, 그 전까지는 늘 불가능해 보인다.",
-        "screen": "무슨 일이든 해내고 나면, 그 전까지는 늘 불가능해 보인다.",
-        "context": "만델라가 여러 연설에서 되풀이한 문장.",
-        "themes": ["perseverance", "limits", "courage"],
-        "category": "leadership",
-        "title": "해내기 전까지는 불가능해 보인다",
-        "linger": "끝나고 나면 아무 일도 아니다",
-        "keywords": ["불가능", "끈기", "도전"],
-    },
-    {
-        "id": "wooden-success",
-        "author": "존 우든", "author_en": "John Wooden",
-        "role": "농구 감독 · NCAA 10회 우승",
-        "original": "Success is peace of mind which is a direct result of "
-                    "self-satisfaction in knowing you did your best to become the "
-                    "best you are capable of becoming.",
-        "ko": "성공은 남보다 나은 것이 아니다. 자신이 할 수 있는 최선을 다했다는 자각에서 "
-              "오는 마음의 평화다.",
-        "screen": "성공은 남보다 나은 것이 아니다. 자신이 할 수 있는 최선을 다했다는 "
-                  "자각에서 오는 마음의 평화다.",
-        "context": "우든 감독이 직접 정의한 '성공'의 뜻.",
-        "themes": ["growth", "effort", "mind"],
-        "category": "basketball",
-        "title": "성공은 최선을 다했다는 자각",
-        "linger": "비교 대신 최선",
-        "keywords": ["성공", "최선", "평화"],
-    },
-    {
-        "id": "son-talent",
-        "author": "손흥민", "author_en": "Son Heung-min",
-        "role": "축구 · 토트넘 통산 100골",
-        "original": "",
-        "ko": "프로가 되는 것은 재능 이상의 것이 필요하다는 것을 알고 있다. "
-              "호날두는 지금도 자신이 가진 재능 이상의 노력을 하고 있다.",
-        "screen": "프로가 되는 것은 재능 이상의 것이 필요하다는 것을 알고 있다. "
-                  "호날두는 지금도 자신이 가진 재능 이상의 노력을 하고 있다.",
-        "context": "가디언 단독 인터뷰(2019)에서 호날두를 보며 한 말.",
-        "themes": ["effort", "discipline", "growth"],
-        "category": "soccer",
-        "title": "재능 이상의 것이 필요하다",
-        "linger": "재능 다음에 오는 것",
-        "keywords": ["노력", "재능", "프로"],
+        "id": "owens-dreams",
+        "author": "제시 오언스", "author_en": "Jesse Owens",
+        "role": "육상 · 1936년 올림픽 금메달 4개",
+        "mood": "epic_orchestra",
+        "original": "We all have dreams. But in order to make dreams come into reality, "
+                    "it takes an awful lot of determination, dedication, "
+                    "self-discipline, and effort.",
+        "ko": "누구나 꿈이 있다. 하지만 꿈을 현실로 만들려면 엄청난 결심과 헌신, "
+              "자기 절제와 노력이 필요하다.",
+        "build": "꿈을 현실로 만들려면",
+        "kill": "엄청난 결심과 헌신, 자기 절제와 노력이 필요하다.",
+        "context": "오언스가 꿈과 노력에 대해 남긴 말.",
+        "themes": ["discipline", "dream", "effort"],
+        "queries": ("athletics track", "sprinter start",
+                    "sprint race finish", "stadium night"),
+        "title": "꿈을 현실로 만드는 네 가지",
+        "keywords": ["결심", "절제", "꾸준함"],
     },
     {
         "id": "phelps-limit",
         "author": "마이클 펠프스", "author_en": "Michael Phelps",
         "role": "수영 · 올림픽 금메달 23개",
+        "mood": "epic_orchestra",
         "original": "You can't put a limit on anything. The more you dream, the "
                     "farther you get.",
         "ko": "무엇에도 한계를 정할 수 없다. 더 크게 꿈꿀수록 더 멀리 간다.",
-        "screen": "무엇에도 한계를 정할 수 없다. 더 크게 꿈꿀수록 더 멀리 간다.",
+        "build": "무엇에도 한계를 정할 수 없다.",
+        "kill": "더 크게 꿈꿀수록 더 멀리 간다.",
         "context": "펠프스가 올림픽을 앞두고 한 말.",
         "themes": ["dream", "limits", "courage"],
-        "category": "swimming",
+        "queries": ("swimming pool", "swimmer training",
+                    "swimming race dive", "swimming pool night"),
         "title": "더 크게 꿈꿀수록 더 멀리",
-        "linger": "한계선은 내가 긋는다",
         "keywords": ["꿈", "한계", "도전"],
+    },
+    {
+        "id": "son-talent",
+        "author": "손흥민", "author_en": "Son Heung-min",
+        "role": "축구 · 토트넘 통산 100골",
+        "mood": "quiet_grit",
+        "original": "",
+        "ko": "프로가 되려면 재능 이상의 노력이 필요하다. 호날두는 지금도 자신의 "
+              "재능 이상의 노력을 한다.",
+        "build": "프로가 되려면 재능 이상의 노력이 필요하다.",
+        "kill": "호날두는 지금도 자신의 재능 이상의 노력을 한다.",
+        "context": "가디언 단독 인터뷰(2019)에서 호날두를 보며 한 말.",
+        "themes": ["effort", "discipline", "growth"],
+        "queries": ("soccer stadium", "soccer training",
+                    "soccer match goal", "soccer stadium night"),
+        "title": "재능 이상의 것이 필요하다",
+        "keywords": ["노력", "재능", "프로"],
+    },
+    {
+        "id": "bruce-lee-kick",
+        "author": "이소룡", "author_en": "Bruce Lee",
+        "role": "무술 · 배우",
+        "mood": "quiet_grit",
+        "original": "I fear not the man who has practiced 10,000 kicks once, but I "
+                    "fear the man who has practiced one kick 10,000 times.",
+        "ko": "1만 가지 발차기를 한 번씩 연습한 사람이 두렵지 않다. 한 가지 발차기를 "
+              "1만 번 연습한 사람이 두렵다.",
+        "build": "1만 가지 발차기를 한 번씩 연습한 사람이 두렵지 않다.",
+        "kill": "한 가지 발차기를 1만 번 연습한 사람이 두렵다.",
+        "context": "이소룡이 반복의 힘을 설명하며 남긴 말.",
+        "themes": ["discipline", "repetition", "effort"],
+        "queries": ("martial arts dojo", "martial arts training",
+                    "martial arts kick", "dojo window"),
+        "title": "한 동작을 1만 번",
+        "keywords": ["반복", "기본기", "깊이"],
     },
 ]
 
-# 명언의 종목에 맞춰 기·승·전·결 네 컷의 사진 검색어를 고른다.
-# 스톡 검색이 실제로 찾아내도록 2~3단어로 짧고 구체적으로 둔다.
-ACT_QUERIES = {
-    "basketball": ("basketball arena", "basketball training",
-                   "basketball game dunk", "basketball court night"),
-    "boxing": ("boxing gym", "boxer training",
-               "boxing match ring", "boxing ring night"),
-    "running": ("running track dawn", "runner training",
-                "runner finish line", "running track night"),
-    "track": ("athletics track", "sprinter start",
-              "sprint race finish", "stadium night"),
-    "tennis": ("tennis court", "tennis training",
-               "tennis serve", "tennis court night"),
-    "soccer": ("soccer stadium", "soccer training",
-               "soccer match goal", "soccer stadium night"),
-    "swimming": ("swimming pool", "swimmer training",
-                 "swimming race dive", "swimming pool night"),
-    "martial": ("martial arts dojo", "martial arts training",
-                "martial arts kick", "dojo window"),
-    "motorsport": ("race track", "race garage",
-                   "race car corner", "race track night"),
-    "philosophy": ("mountain ridge dawn", "stairs training",
-                   "summit sunrise", "empty road dusk"),
-    "leadership": ("stadium empty", "team huddle",
-                   "athletes victory", "stadium tunnel"),
-}
-ACT_FALLBACK_QUERIES = ("stadium dawn empty", "athlete training",
-                        "athlete competition", "stadium night")
 
-# 블로그 글 제목·본문에 이 말이 있으면 그 결의 명언을 먼저 고른다.
-THEME_KEYWORDS = {
-    "failure": ("실패", "실수", "넘어", "좌절", "fail", "mistake"),
-    "perseverance": ("꾸준", "계속", "포기", "버티", "persist", "consistent"),
-    "effort": ("노력", "훈련", "연습", "땀", "effort", "train", "practice"),
-    "endurance": ("지구력", "마라톤", "러닝", "달리", "오래", "endurance", "run"),
-    "running": ("러닝", "달리기", "조깅", "뛰", "running", "jog"),
-    "journey": ("여정", "긴 길", "과정", "journey"),
-    "discipline": ("습관", "루틴", "규칙", "절제", "discipline", "routine", "habit"),
-    "courage": ("두려", "용기", "겁", "도전", "fear", "courage", "challenge"),
-    "fear": ("무서", "두려움", "겁이", "fear"),
-    "focus": ("집중", "focus", "attention"),
-    "mind": ("멘탈", "마음", "스트레스", "불안", "mind", "stress"),
-    "dream": ("꿈", "목표", "goal", "dream"),
-    "resilience": ("회복", "재활", "통증", "아프", "부상", "recover", "injury", "pain"),
-    "habit": ("자세", "정렬", "posture", "alignment"),
-    "growth": ("성장", "근육", "근력", "strength", "muscle", "growth"),
-    "teamwork": ("팀", "함께", "team", "together"),
-    "time": ("시간", "아침", "루틴", "morning", "time"),
-    "sacrifice": ("희생", "식단", "다이어트", "diet", "sacrifice"),
-    "love": ("즐기", "재미", "좋아", "fun", "love", "enjoy"),
-    "limits": ("한계", "한 번 더", "limit"),
-    "action": ("시작", "행동", "실행", "start", "action"),
-    "pressure": ("압박", "시합", "경기", "pressure", "game"),
-    "risk": ("위험", "모험", "risk"),
-    "humility": ("겸손", "배움", "humility"),
-    "purpose": ("목적", "의미", "purpose", "meaning"),
-    "leadership": ("리더", "지도", "leader", "coach"),
-    "patience": ("기다", "천천히", "patience"),
-    "repetition": ("반복", "기본", "repeat", "basics"),
-}
+def _line_units(sentence):
+    """한 글자 관형어(이·그·한·두)가 다음 단어와 떨어지지 않게 묶은 단어 목록."""
+    determiners = {"이", "그", "한", "저", "두", "세", "네", "몇", "온", "옛"}
+    units, pending = [], ""
+    for word in sentence.split():
+        if pending:
+            units.append(pending + " " + word)
+            pending = ""
+        elif word in determiners:
+            pending = word
+        elif len(word) == 1 and units and len(units[-1]) > 1:
+            units[-1] = units[-1] + " " + word
+        else:
+            units.append(word)
+    if pending:
+        units.append(pending)
+    return units
 
 
-# ---------------------------------------------------------------------------
-# Blog post
-# ---------------------------------------------------------------------------
-def fetch_posts(feed_url=DEFAULT_FEED, count=5, timeout=30):
-    """Return the newest posts of a public Blogger feed."""
-    response = requests.get(
-        feed_url, params={"alt": "json", "max-results": count}, headers=UA, timeout=timeout
-    )
-    response.raise_for_status()
-    entries = response.json()["feed"].get("entry", [])
-    posts = []
-    for entry in entries:
-        alternate = [link["href"] for link in entry.get("link", [])
-                     if link.get("rel") == "alternate"]
-        posts.append({
-            "title": entry["title"]["$t"],
-            "url": alternate[0] if alternate else "",
-            "published": entry["published"]["$t"],
-            "html": entry.get("content", {}).get("$t", ""),
-        })
-    return posts
+def _partition(units, lines, max_chars):
+    """단어 경계를 지키며 lines줄로 나누는 가장 고른 분할(각 줄 <= max_chars)."""
+    count = len(units)
+    if lines > count:
+        return None
+    prefix = [0]
+    for index, unit in enumerate(units):
+        prefix.append(prefix[-1] + len(unit) + (1 if index else 0))
+
+    def width(start, end):
+        return prefix[end] - prefix[start]
+
+    target = max_chars * 0.75
+    infinity = float("inf")
+    best = [[infinity] * (lines + 1) for _ in range(count + 1)]
+    back = [[None] * (lines + 1) for _ in range(count + 1)]
+    best[0][0] = 0.0
+    for line in range(1, lines + 1):
+        for end in range(1, count + 1):
+            for start in range(0, end):
+                current = width(start, end)
+                if current > max_chars or best[start][line - 1] == infinity:
+                    continue
+                cost = (current - target) ** 2
+                # "시작하지 / 못하는", "할 수 / 있다"처럼 말이 끊기는 자리를 피한다.
+                next_unit = units[end] if end < count else ""
+                if next_unit.startswith(("못하", "않", "것이", "것은", "줄", "듯", "데",
+                                         "이상", "대한", "위한", "관한", "같은", "통한")) \
+                        or units[end - 1].endswith(("할", "될", "인", "ㄹ")):
+                    cost += 2500
+                # 마지막 줄에 한 단어만 덜렁 남는 모양을 피한다.
+                if line == lines and end == count and lines > 1 and current < 4:
+                    cost += 10000
+                total = best[start][line - 1] + cost
+                if total < best[end][line]:
+                    best[end][line] = total
+                    back[end][line] = start
+    if best[count][lines] == infinity:
+        return None
+    rows, end = [], count
+    for line in range(lines, 0, -1):
+        start = back[end][line]
+        rows.append(" ".join(units[start:end]))
+        end = start
+    return list(reversed(rows))
 
 
-def strip_html(html):
-    text = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", html or "", flags=re.S | re.I)
-    text = re.sub(r"<br\s*/?>", "\n", text, flags=re.I)
-    text = re.sub(r"</(p|div|h[1-6]|li|tr)>", "\n", text, flags=re.I)
-    text = re.sub(r"<[^>]+>", " ", text)
-    text = html_lib.unescape(text)
-    text = re.sub(r"[ \t]+", " ", text)
-    text = re.sub(r"\n\s*\n+", "\n", text)
-    return text.strip()
+def wrap_balanced(text, max_chars=MAX_LINE_CHARS, max_lines=MAX_KILL_LINES):
+    """문장을 가장 고른 줄로 나눈다(킬 포인트가 마지막 한 단어로 떨어지지 않게)."""
+    rows = []
+    for sentence in split_sentences(_normalize_space(text)):
+        units = _line_units(sentence)
+        if not units:
+            continue
+        chosen = None
+        for lines in range(1, max_lines + 1):
+            chosen = _partition(units, lines, max_chars)
+            if chosen:
+                break
+        if chosen is None:      # 한 단어가 줄 폭보다 긴 경우: 글자로 자른다
+            joined = " ".join(units)
+            chosen = [joined[i:i + max_chars] for i in range(0, len(joined), max_chars)]
+        rows.extend(chosen)
+    return rows[:max_lines]
 
 
-def post_text(post, limit=6000):
-    return strip_html(post.get("html", ""))[:limit]
-
-
+def find_quote(quote_id):
+    for quote in QUOTES:
+        if quote["id"] == quote_id:
+            return quote
+    raise SystemExit("알 수 없는 명언 id: " + str(quote_id))
 # ---------------------------------------------------------------------------
 # Stock photos (Pexels -> Unsplash -> Pixabay -> Wikimedia Commons)
 # ---------------------------------------------------------------------------
@@ -939,13 +1162,13 @@ def image_matches_query(image, query):
 
 def prepare_act_photos(script, timeout=25, queries=None):
     """기·승·전·결 네 컷에 쓸 사진을 컷 순서대로 고른다(못 찾은 컷은 None)."""
-    plan = list(queries or script.get("act_queries") or [])
-    plan = [str(query or "").strip() for query in plan][:len(ACTS)]
-    while len(plan) < len(ACTS):
+    plan = list(queries or script.get("queries") or script.get("act_queries") or [])
+    plan = [str(query or "").strip() for query in plan][:len(BEATS)]
+    while len(plan) < len(BEATS):
         plan.append(ACT_FALLBACK_QUERIES[len(plan)])
     photos, used = [], set()
     for index, query in enumerate(plan):
-        image = None
+        image, fallback = None, None
         for candidate in stock_query_chain(query) + stock_query_chain(
                 ACT_FALLBACK_QUERIES[index]):
             images = search_stock_photos(candidate, 4, timeout=timeout)
@@ -954,15 +1177,16 @@ def prepare_act_photos(script, timeout=25, queries=None):
             related = [item for item in fresh if image_matches_query(item, candidate)]
             if related:
                 image = related[0]
-            elif fresh:
-                image = fresh[0]
-            if image:
-                used.add(image["url"])
                 break
+            if fallback is None and fresh:
+                fallback = fresh[0]
+        image = image or fallback
+        if image:
+            used.add(image["url"])
         photos.append(image)
     found = sum(1 for photo in photos if photo)
     print("[Photo] %d/%d컷 사진: %s" % (
-        found, len(ACTS),
+        found, len(BEATS),
         ", ".join((photo or {}).get("credit", "-") for photo in photos)))
     return photos
 
@@ -1057,40 +1281,64 @@ def split_display(screen, max_chars=MAX_LINE_CHARS, max_lines=MAX_PART_LINES):
     return lines[:cut], lines[cut:]
 
 
-def post_themes(post):
-    """블로그 글 제목·본문에서 명언 주제(결)를 뽑는다."""
-    if not post:
-        return set()
-    haystack = (_normalize_space(post.get("title", "")) + " "
-                + _normalize_space(post_text(post, limit=2000))).lower()
-    return {theme for theme, words in THEME_KEYWORDS.items()
-            if any(word.lower() in haystack for word in words)}
+def quote_for(day=None, recent=(), recent_authors=(), recent_moods=()):
+    """그날 쓸 명언 하나.
 
-
-def quote_for(day=None, post=None, recent=()):
-    """그날 쓸 명언 하나. 날짜로 회전하고, 최근에 쓴 것과 글 주제에 맞춰 고른다."""
+    날짜로 회전 순서를 정하고, 최근에 쓴 명언(id)·인물(author)·분위기(mood)를 피한다.
+    조건을 다 만족하는 명언이 없으면 분위기 → 인물 순서로 조건을 풀고, 그래도 없으면
+    id만 피한다. 블로그 글과는 무관하다(명언 영상 단독 파이프라인).
+    """
     day = day or datetime.date.today()
-    recent = {str(item) for item in (recent or []) if item}
+    recent = {str(item) for item in (recent or ()) if item}
+    authors = {str(item) for item in (recent_authors or ()) if item}
+    moods = {str(item) for item in (recent_moods or ()) if item}
     total = len(QUOTES)
     start = day.toordinal() % total
-    themes = post_themes(post)
-    best, best_score = None, -1
-    for offset in range(min(QUOTE_ROTATION_WINDOW, total)):
-        quote = QUOTES[(start + offset) % total]
-        if quote["id"] in recent:
-            continue
-        score = len(themes & set(quote.get("themes") or ()))
-        if score > best_score:
-            best, best_score = quote, score
-    if best is None:      # 최근 것만 남았다면 회전 순서대로 하나
+
+    def rotated():
         for offset in range(total):
-            quote = QUOTES[(start + offset) % total]
-            if quote["id"] not in recent:
-                return quote
-        return QUOTES[start]
-    return best
+            yield QUOTES[(start + offset) % total]
+
+    # (인물 피하기, 분위기 피하기)를 엄격한 쪽부터 푼다.
+    for avoid_authors, avoid_moods in ((True, True), (True, False), (False, False)):
+        for quote in rotated():
+            if quote["id"] in recent:
+                continue
+            if avoid_authors and quote["author"] in authors:
+                continue
+            if avoid_moods and mood_of(quote) in moods:
+                continue
+            return quote
+    for quote in rotated():      # 최근 것만 남았다면 회전 순서대로 하나
+        if quote["id"] not in recent:
+            return quote
+    return QUOTES[start]
 
 
+def quote_for_mood(mood, day=None, recent=(), recent_authors=()):
+    """지정한 분위기 안에서 그날 쓸 명언 하나."""
+    if mood not in MOODS:
+        raise SystemExit("알 수 없는 mood: " + str(mood))
+    pool = [quote for quote in QUOTES if mood_of(quote) == mood]
+    if not pool:
+        raise SystemExit("그 분위기의 명언이 없습니다: " + mood)
+    day = day or datetime.date.today()
+    recent = {str(item) for item in (recent or ()) if item}
+    authors = {str(item) for item in (recent_authors or ()) if item}
+    start = day.toordinal() % len(pool)
+
+    def rotated():
+        for offset in range(len(pool)):
+            yield pool[(start + offset) % len(pool)]
+
+    for avoid_authors in (True, False):
+        for quote in rotated():
+            if quote["id"] in recent:
+                continue
+            if avoid_authors and quote["author"] in authors:
+                continue
+            return quote
+    return pool[start]
 def quote_tags(quote, limit=6):
     tags = []
     for tag in list(quote.get("keywords") or []) + [
@@ -1101,40 +1349,52 @@ def quote_tags(quote, limit=6):
     return tags[:limit]
 
 
+def quote_screen(quote):
+    """화면에 올리는 문구 = build + kill (ko에서 연속으로 잘라 온 부분)."""
+    return _normalize_space((quote.get("build") or "") + " " + (quote.get("kill") or ""))
+
+
 def quote_script(quote):
     """명언 항목 → 렌더링용 스크립트 dict."""
-    screen = quote.get("screen") or quote.get("ko") or ""
-    part1, part2 = split_display(screen)
-    category = quote.get("category") or ""
-    act_queries = quote.get("act_queries") or ACT_QUERIES.get(category) or ACT_FALLBACK_QUERIES
+    mood = mood_of(quote)
+    preset = MOODS[mood]
+    build = _normalize_space(quote.get("build") or "")
+    kill = _normalize_space(quote.get("kill") or "")
+    build_lines = wrap_balanced(build, MAX_LINE_CHARS, MAX_BUILD_LINES) if build else []
+    kill_lines = wrap_balanced(kill, MAX_LINE_CHARS, MAX_KILL_LINES) if kill else []
+    screen = quote_screen(quote)
+    queries = list(quote.get("queries") or MOOD_QUERIES[mood])
+    while len(queries) < len(BEATS):
+        queries.append(MOOD_QUERIES[mood][len(queries)])
     return {
         "id": quote.get("id", ""),
         "quote": quote.get("ko", ""),
         "screen": screen,
-        "quote_lines": list(part1) + list(part2),
-        "part1_lines": list(part1),
-        "part2_lines": list(part2),
+        "build": build,
+        "kill": kill,
+        "build_lines": list(build_lines),
+        "kill_lines": list(kill_lines),
+        "quote_lines": list(build_lines) + list(kill_lines),
+        # --script 로 만든 예전 스크립트와 같은 이름도 채워 둔다.
+        "part1_lines": list(build_lines),
+        "part2_lines": list(kill_lines),
         "author": quote.get("author", ""),
         "author_en": quote.get("author_en", ""),
         "role": quote.get("role", ""),
         "original": quote.get("original", ""),
         "context": quote.get("context", ""),
-        "title": quote.get("title") or _normalize_space(screen),
-        "linger": quote.get("linger", ""),
+        "title": quote.get("title") or _normalize_space(kill or screen),
         "keywords": list(quote.get("keywords") or []),
         "themes": list(quote.get("themes") or []),
-        "category": category,
+        "mood": mood,
+        "mood_label": preset["label"],
+        "bgm": preset["bgm"],
+        "tone": {key: preset[key] for key in ("eq", "colorbalance", "zoom", "vignette")},
         "tags": quote_tags(quote),
-        "act_queries": list(act_queries),
-        "photo_queries": list(act_queries),
+        "queries": list(queries[:len(BEATS)]),
+        "act_queries": list(queries[:len(BEATS)]),
+        "photo_queries": list(queries[:len(BEATS)]),
     }
-
-
-def find_quote(quote_id):
-    for quote in QUOTES:
-        if quote["id"] == quote_id:
-            return quote
-    raise SystemExit("알 수 없는 명언 id: " + str(quote_id))
 
 
 def load_script(path):
@@ -1156,15 +1416,30 @@ def load_script(path):
     data["screen"] = _normalize_space(screen)
     data["part1_lines"] = [str(line).strip() for line in part1 if str(line).strip()]
     data["part2_lines"] = [str(line).strip() for line in part2 if str(line).strip()]
-    data["quote_lines"] = data["part1_lines"] + data["part2_lines"]
+    if data.get("build") or data.get("kill"):
+        data["build_lines"] = wrap_balanced(str(data.get("build") or ""),
+                                            MAX_LINE_CHARS, MAX_BUILD_LINES)
+        data["kill_lines"] = wrap_balanced(str(data.get("kill") or ""),
+                                           MAX_LINE_CHARS, MAX_KILL_LINES)
+    data.setdefault("build_lines", data["part1_lines"])
+    data.setdefault("kill_lines", data["part2_lines"])
+    data["quote_lines"] = data["build_lines"] + data["kill_lines"]
     data.setdefault("quote", data["screen"])
-    data.setdefault("title", data["screen"])
+    data.setdefault("title", _normalize_space(
+        str(data.get("kill") or "") or data["screen"]))
     data.setdefault("tags", [])
     data.setdefault("keywords", [])
     data.setdefault("act_queries", list(ACT_FALLBACK_QUERIES))
-    data.setdefault("photo_queries", data["act_queries"])
-    for key in ("author", "author_en", "role", "original", "context", "linger"):
+    data.setdefault("queries", data["act_queries"])
+    data.setdefault("photo_queries", data.get("queries") or data["act_queries"])
+    for key in ("author", "author_en", "role", "original", "context"):
         data.setdefault(key, "")
+    mood = data.get("mood") if data.get("mood") in MOODS else DEFAULT_MOOD
+    data["mood"] = mood
+    data["mood_label"] = MOODS[mood]["label"]
+    data.setdefault("bgm", MOODS[mood]["bgm"])
+    data.setdefault("tone", {key: MOODS[mood][key]
+                            for key in ("eq", "colorbalance", "zoom", "vignette")})
     if not data.get("author"):
         data["author"] = ""
     return data
@@ -1307,18 +1582,19 @@ def _draw_tracked(draw, center_x, center_y, text, font, fill, tracking=0.0):
 
 
 def render_overlay(layer, out_path, width=WIDTH, height=HEIGHT):
-    """자막 한 장(투명 PNG). layer = lines · eyebrow · sub · brand · center · 크기 범위.
+    """자막 한 장(투명 PNG). layer = lines · eyebrow · sub · watermark · center · 크기 범위.
 
     저장소에 동봉한 Pretendard ExtraBold로 그리므로 로컬과 GitHub Actions가 같은
     글자를 쓰고, 그림자는 PIL 가우시안 블러로 부드럽게 깐다.
+    watermark(@umsportskorea)는 글자 블록과 무관하게 오른쪽 아래에 작게 그린다.
     """
     from PIL import Image, ImageDraw, ImageFilter
 
     lines = [str(line).strip() for line in layer.get("lines") or [] if str(line).strip()]
     eyebrow = str(layer.get("eyebrow") or "").strip()
     sub = str(layer.get("sub") or "").strip()
-    brand = str(layer.get("brand") or "").strip()
-    if not (lines or eyebrow):
+    watermark = str(layer.get("watermark") or "").strip()
+    if not (lines or eyebrow or watermark):
         raise ValueError("자막이 비어 있습니다")
 
     center = float(layer.get("center", QUOTE_CENTER_Y))
@@ -1339,10 +1615,7 @@ def render_overlay(layer, out_path, width=WIDTH, height=HEIGHT):
         gap = (26 if eyebrow else 0) if index == 0 else leading - size
         rows.append((line, font, (255, 255, 255, 255), tracking, gap, size))
     if sub:
-        rows.append((sub, _load_font(SUB_SIZE), (238, 238, 238, 225), 1.6, 26, SUB_SIZE))
-    if brand:
-        rows.append((brand, _load_font(BRAND_SIZE), (255, 255, 255, 180), 5.0,
-                     34 if (lines or sub) else 0, BRAND_SIZE))
+        rows.append((sub, _load_font(SUB_SIZE), (238, 238, 238, 225), 1.6, 40, SUB_SIZE))
 
     total = sum(row[5] + row[4] for row in rows)
     cursor = height * center - total / 2
@@ -1351,6 +1624,22 @@ def render_overlay(layer, out_path, width=WIDTH, height=HEIGHT):
     shadow = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(layer_image)
     shadow_draw = ImageDraw.Draw(shadow)
+
+    # 글자 뒤에 옅고 부드러운 어둠막을 깐다(밝은 사진 위에서도 읽히게).
+    if layer.get("scrim") and rows:
+        block_width = max(
+            draw.textlength(text, font=row_font)
+            + row_tracking * max(len(text) - 1, 0) for text, row_font, _, row_tracking, _, _ in rows)
+        block_width = min(width - 90, block_width + 96)
+        block_height = total + 56
+        box = ((width - block_width) / 2, height * center - block_height / 2,
+               (width + block_width) / 2, height * center + block_height / 2)
+        scrim = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        scrim_draw = ImageDraw.Draw(scrim)
+        scrim_draw.rounded_rectangle(box, radius=34, fill=(0, 0, 0, 125))
+        scrim = scrim.filter(ImageFilter.GaussianBlur(34))
+        layer_image = Image.alpha_composite(scrim, layer_image)
+        draw = ImageDraw.Draw(layer_image)
     for text, row_font, color, row_tracking, gap, row_height in rows:
         cursor += gap
         baseline = cursor + row_height / 2
@@ -1360,6 +1649,15 @@ def render_overlay(layer, out_path, width=WIDTH, height=HEIGHT):
         _draw_tracked(draw, width / 2, baseline, text, row_font, color, row_tracking)
         cursor += row_height
 
+    if watermark:
+        mark_font = _load_font(WATERMARK_SIZE)
+        mark_x = width - WATERMARK_MARGIN
+        mark_y = height - WATERMARK_MARGIN
+        draw.text((mark_x + 1, mark_y + 2), watermark, font=mark_font,
+                  fill=(0, 0, 0, 120), anchor="rs")
+        draw.text((mark_x, mark_y), watermark, font=mark_font,
+                  fill=(255, 255, 255, 165), anchor="rs")
+
     shadow = shadow.filter(ImageFilter.GaussianBlur(13))
     composed = Image.alpha_composite(shadow, layer_image)
     composed.save(out_path)
@@ -1368,7 +1666,7 @@ def render_overlay(layer, out_path, width=WIDTH, height=HEIGHT):
     return out_path
 
 
-def act_seconds(total=DURATION, weights=ACT_SECONDS):
+def act_seconds(total=DURATION, weights=BEAT_SECONDS):
     """전체 길이를 기·승·전·결 비율로 나눈 각 컷 길이(합이 정확히 total)."""
     ratio = sum(weights)
     values = [round(total * weight / ratio, 3) for weight in weights]
@@ -1376,7 +1674,7 @@ def act_seconds(total=DURATION, weights=ACT_SECONDS):
     return tuple(values)
 
 
-def act_windows(total=DURATION, weights=ACT_SECONDS):
+def act_windows(total=DURATION, weights=BEAT_SECONDS):
     """[(시작, 끝), ...] 네 컷의 시간 구간."""
     windows, cursor = [], 0.0
     for length in act_seconds(total, weights):
@@ -1385,44 +1683,57 @@ def act_windows(total=DURATION, weights=ACT_SECONDS):
     return windows
 
 
-def act_layers(script, total=DURATION):
-    """기·승·전·결 네 컷의 자막 정의(그릴 내용 + 시간 + 페이드)."""
-    windows = act_windows(total)
-    part1 = [str(line) for line in script.get("part1_lines") or [] if str(line).strip()]
-    part2 = [str(line) for line in script.get("part2_lines") or [] if str(line).strip()]
+def act_layers(script, total=None):
+    """네 박자(intro·build·kill·linger)의 자막 정의(그릴 내용 + 시간 + 페이드).
+
+    마지막 linger 컷에는 글자를 올리지 않는다. 작은 워터마크만 남겨 킬 포인트의
+    여운이 교훈 문구로 흐려지지 않게 한다.
+    """
+    total = total or DURATION
+    windows = act_windows(total, BEAT_SECONDS)
+    build_lines = [str(line) for line in script.get("build_lines") or [] if str(line).strip()]
+    kill_lines = [str(line) for line in script.get("kill_lines") or [] if str(line).strip()]
+    if not kill_lines:       # --script 로 만든 예전 스크립트
+        kill_lines = [str(line) for line in script.get("part2_lines") or [] if str(line).strip()]
+        build_lines = [str(line) for line in script.get("part1_lines") or [] if str(line).strip()]
     author = _normalize_space(script.get("author") or "")
-    linger = _normalize_space(script.get("linger") or "")
     specs = [
-        {"name": "gi", "lines": [author] if author else [],
+        {"name": "intro", "lines": [author] if author else [],
          "eyebrow": "SPORTS QUOTE", "sub": _normalize_space(script.get("role") or ""),
-         "center": INTRO_CENTER_Y, "max_size": 88, "min_size": 56},
-        {"name": "seung", "lines": part1, "center": QUOTE_CENTER_Y},
-        {"name": "jeon", "lines": part2 or part1,
-         "sub": ("— " + author) if author else "", "center": QUOTE_CENTER_Y},
-        {"name": "gyeol", "lines": [linger] if linger else [],
-         "brand": BRAND_HANDLE, "center": LINGER_CENTER_Y,
-         "max_size": 76, "min_size": 48},
+         "center": INTRO_CENTER_Y, "max_size": 88, "min_size": 56, "scrim": True},
+        {"name": "build", "lines": build_lines, "center": QUOTE_CENTER_Y,
+         "max_size": BUILD_MAX_FONT, "min_size": BUILD_MIN_FONT, "scrim": True},
+        {"name": "kill", "lines": kill_lines, "center": KILL_CENTER_Y,
+         "max_size": KILL_MAX_FONT, "min_size": KILL_MIN_FONT, "scrim": True},
+        {"name": "linger", "lines": [], "center": KILL_CENTER_Y},
     ]
     layers = []
     for spec, (start, end) in zip(specs, windows):
-        fade_in = 0.5 if spec["name"] in ("gi", "gyeol") else 0.4
-        fade_out = 0.8 if spec["name"] == "gyeol" else 0.45
-        layers.append({
+        name = spec["name"]
+        fade_in = {"intro": 0.5, "build": 0.3, "kill": 0.28, "linger": 0.6}[name]
+        fade_out = {"intro": 0.4, "build": 0.3, "kill": 0.5, "linger": 0.0}[name]
+        layer = {
             **spec,
+            "watermark": BRAND_HANDLE,
             "start": start,
             "end": end,
-            "fade_in_at": round(start + (0.25 if spec["name"] == "gi" else 0.15), 3),
+            "fade_in_at": round(start + (0.25 if name == "intro" else 0.12), 3),
             "fade_in": fade_in,
-            "fade_out_at": round(max(start + 0.2, end - fade_out - 0.15), 3),
-            "fade_out": fade_out,
-        })
+        }
+        if fade_out:
+            layer["fade_out_at"] = round(max(start + 0.2, end - fade_out - 0.12), 3)
+            layer["fade_out"] = fade_out
+        else:
+            layer["fade_out_at"] = round(end - 0.05, 3)
+            layer["fade_out"] = 0.0
+        layers.append(layer)
     # 그릴 내용이 없는 레이어(작가 이름 없음 등)는 통째로 건너뛴다.
     return [layer for layer in layers
-            if layer.get("lines") or layer.get("eyebrow") or layer.get("brand")]
+            if layer.get("lines") or layer.get("eyebrow") or layer.get("watermark")]
 
 
-def render_text_layers(script, workdir, total=DURATION):
-    """네 컷의 자막을 각각 투명 PNG로 그리고, 파일 경로를 붙여 돌려준다."""
+def render_text_layers(script, workdir, total=None):
+    """네 박자의 자막을 각각 투명 PNG로 그리고, 파일 경로를 붙여 돌려준다."""
     rendered = []
     for layer in act_layers(script, total):
         path = os.path.join(workdir, "text_%s.png" % layer["name"])
@@ -1433,9 +1744,6 @@ def render_text_layers(script, workdir, total=DURATION):
     return rendered
 
 
-# ---------------------------------------------------------------------------
-# Media
-# ---------------------------------------------------------------------------
 def probe_duration(path):
     result = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration",
@@ -1445,12 +1753,13 @@ def probe_duration(path):
     return float(result.stdout.strip())
 
 
-def make_gradient(path, width=WIDTH, height=HEIGHT):
-    """어두운 그라데이션 + 비네트: 아래로 갈수록 짙어져 글자가 또렷해진다."""
+def make_gradient(path, width=WIDTH, height=HEIGHT, strength=1.0):
+    """어두운 그라데이션 + 비네트. strength로 mood마다 짙기를 바꾼다."""
     from PIL import Image
 
     image = Image.new("RGBA", (width, height))
     pixels = image.load()
+    strength = max(0.0, min(float(strength), 1.6))
     for y in range(height):
         ratio = y / max(height - 1, 1)
         if ratio < 0.16:
@@ -1463,8 +1772,8 @@ def make_gradient(path, width=WIDTH, height=HEIGHT):
             nx = (x - width / 2) / (width / 2)
             ny = (y - height / 2) / (height / 2)
             edge = min(1.0, (nx * nx * 0.55 + ny * ny * 0.45) ** 0.5)
-            vignette = int(58 * max(0.0, edge - 0.55) / 0.45)
-            pixels[x, y] = (0, 0, 0, min(242, vertical + vignette))
+            vignette = int(58 * max(0.0, edge - 0.55) / 0.45 * strength)
+            pixels[x, y] = (0, 0, 0, min(245, int((vertical + vignette) * min(strength, 1.15))))
     image.save(path)
     return path
 
@@ -1484,19 +1793,22 @@ def clip_offsets(durations, gap=ACT_GAP):
     return offsets
 
 
-def render_backdrop(image_path, duration, out_path, gradient=None, zoom=0.07):
-    """사진 한 장 → 느린 줌인 + 그라데이션 9:16 클립(오디오 없음)."""
+def render_backdrop(image_path, duration, out_path, gradient=None, zoom=0.07,
+                    grade=None):
+    """사진 한 장 → 느린 줌인 + mood 색보정 9:16 클립(오디오 없음)."""
     frames = max(int(round(duration * FPS)), 2)
+    grade = grade or {}
+    filters = ["scale=2160:3840:force_original_aspect_ratio=increase",
+               "crop=2160:3840"]
+    filters.append(grade.get("eq") or "eq=saturation=0.78:contrast=1.10:brightness=-0.05:gamma=0.95")
+    if grade.get("colorbalance"):
+        filters.append(grade["colorbalance"])
     if image_path:
         rate = zoom / max(frames, 1)
-        graph = (
-            "[0:v]scale=2160:3840:force_original_aspect_ratio=increase,"
-            "crop=2160:3840,"
-            "eq=saturation=0.78:contrast=1.10:brightness=-0.05:gamma=0.95,"
-            "zoompan=z='min(1+%.6f*on,%.3f)':d=1:"
-            "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d,"
-            "setsar=1[zoom]" % (rate, 1 + zoom, WIDTH, HEIGHT, FPS)
-        )
+        filters.append("zoompan=z='min(1+%.6f*on,%.3f)':d=1:"
+                       "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d"
+                       % (rate, 1 + zoom, WIDTH, HEIGHT, FPS))
+        graph = "[0:v]" + ",".join(filters) + ",setsar=1[zoom]"
         command = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
                    "-loop", "1", "-i", image_path]
         if gradient:
@@ -1672,60 +1984,89 @@ def download(url, out_path, timeout=60):
 # ---------------------------------------------------------------------------
 # Upload state (skip a post that already went out, remember used quotes)
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# 최근 명언 기록 (같은 명언·같은 인물이 연달아 나오지 않게 한다)
+# ---------------------------------------------------------------------------
+RECENT_HEADER = ("# 최근 사용한 명언 (최신이 위) — 날짜 · id · 인물 · 분위기 · 영상 URL")
+STATE_LINE_LIMIT = 80
+
+
 def _state_path(state_file=None):
     """Absolute path of the state file; relative paths are read from the repo."""
-    path = str(state_file or DEFAULT_STATE_FILE)
+    path = str(state_file or DEFAULT_QUOTE_STATE)
     if os.path.isabs(path):
         return path
     return os.path.join(os.path.dirname(os.path.abspath(__file__)), path)
 
 
-def read_last_url(state_file=None):
-    """The blog post URL already uploaded ('' when none is recorded)."""
+def read_recent_quotes(state_file=None):
+    """[{date, id, author, mood, url}, ...] 최신이 앞. 파일이 없으면 빈 목록."""
+    rows = []
     try:
         with open(_state_path(state_file), encoding="utf-8") as handle:
             for line in handle:
                 line = line.strip()
-                if line and not line.startswith("#"):
-                    return line
+                if not line or line.startswith("#"):
+                    continue
+                parts = [part.strip() for part in re.split(r"\t+|\s{2,}", line)]
+                if len(parts) < 2:
+                    continue
+                rows.append({
+                    "date": parts[0],
+                    "id": parts[1],
+                    "author": parts[2] if len(parts) > 2 else "",
+                    "mood": parts[3] if len(parts) > 3 else "",
+                    "url": parts[4] if len(parts) > 4 else "",
+                })
     except OSError:
         pass
-    return ""
+    return rows
 
 
-def read_recent_quote_ids(state_file=None):
-    """상태 파일 주석 줄에 남긴 최근 명언 id 목록(최근 것이 앞)."""
-    try:
-        with open(_state_path(state_file), encoding="utf-8") as handle:
-            for line in handle:
-                line = line.strip()
-                if line.lower().startswith("# recent quotes:"):
-                    return [item.strip() for item in
-                            line.split(":", 1)[1].split(",") if item.strip()]
-    except OSError:
-        pass
-    return []
+def recent_quote_ids(state_file=None, limit=RECENT_QUOTE_HISTORY):
+    return [row["id"] for row in read_recent_quotes(state_file) if row["id"]][:limit]
 
 
-def write_last_url(url, state_file=None, quote_id="", history=RECENT_QUOTE_HISTORY):
-    """Record `url` (and the quote used) as uploaded; returns the file written."""
+def recent_authors(state_file=None, limit=RECENT_AUTHOR_HISTORY):
+    authors = []
+    for row in read_recent_quotes(state_file)[:limit]:
+        if row["author"] and row["author"] not in authors:
+            authors.append(row["author"])
+    return authors
+
+
+def recent_moods(state_file=None, limit=2):
+    moods = []
+    for row in read_recent_quotes(state_file)[:limit]:
+        if row["mood"] and row["mood"] not in moods:
+            moods.append(row["mood"])
+    return moods
+
+
+def record_quote(quote, state_file=None, day=None, url=""):
+    """명언을 쓴 날짜를 기록한다(맨 위에 추가). 업로드에 성공한 뒤에만 부른다."""
+    day = day or datetime.date.today()
     path = _state_path(state_file)
-    recent = read_recent_quote_ids(state_file)
-    if quote_id:
-        recent = [str(quote_id)] + [item for item in recent if item != str(quote_id)]
-    recent = recent[:max(int(history), 0)]
+    rows = read_recent_quotes(state_file)
+    quote_id = str(quote.get("id") or "")
+    rows = [row for row in rows if row["id"] != quote_id]
+    rows.insert(0, {"date": day.isoformat(), "id": quote_id,
+                    "author": str(quote.get("author") or ""),
+                    "mood": mood_of(quote), "url": str(url or "")})
+    rows = rows[:STATE_LINE_LIMIT]
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with open(path, "w", encoding="utf-8") as handle:
-        handle.write(str(url).strip() + "\n")
-        if recent:
-            handle.write("# recent quotes: " + ", ".join(recent) + "\n")
+        handle.write(RECENT_HEADER + "\n")
+        for row in rows:
+            handle.write("\t".join([row["date"], row["id"], row["author"],
+                                    row["mood"], row["url"]]).rstrip("\t") + "\n")
     return path
 
 
-def already_uploaded(post_url, state_file=None):
-    """True when `post_url` is the one the state file already records."""
-    last = read_last_url(state_file)
-    return bool(last) and bool(post_url) and last.rstrip("/") == post_url.rstrip("/")
+def already_published_today(state_file=None, day=None):
+    """오늘 날짜로 올린 기록이 있는지."""
+    day = (day or datetime.date.today()).isoformat()
+    return any(row["date"] == day for row in read_recent_quotes(state_file))
 
 
 # ---------------------------------------------------------------------------
@@ -1950,27 +2291,31 @@ def upload_reel(video_path, caption, ig_user_id=None, token=None, **kwargs):
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
-def render(script, post, out_path, workdir, total=DURATION, bgm=None,
+def render(script, out_path, workdir, total=None, bgm=None,
            bgm_volume=DEFAULT_BGM_VOLUME, photos=None, preview=None):
-    """명언 하나를 기승전결 22초 세로 영상으로 만든다(나레이션 없음, BGM만)."""
-    part1 = script.get("part1_lines") or []
-    part2 = script.get("part2_lines") or []
-    if not (part1 or part2):
+    """명언 하나를 네 박자 세로 영상으로 만든다(나레이션 없음, BGM만)."""
+    total = total or DURATION
+    build_lines = script.get("build_lines") or []
+    kill_lines = script.get("kill_lines") or []
+    if not (build_lines or kill_lines):
         raise ValueError("화면 문구가 비어 있습니다")
 
+    tone = dict(script.get("tone") or {})
     photos = photos if photos is not None else prepare_act_photos(script)
     script["images"] = [photo for photo in photos if photo]
-    seconds = act_seconds(total)
+    seconds = act_seconds(total, BEAT_SECONDS)
     durations = clip_durations(seconds)
     gradient = None
     try:
-        gradient = make_gradient(os.path.join(workdir, "gradient.png"))
+        gradient = make_gradient(os.path.join(workdir, "gradient.png"),
+                                 strength=float(tone.get("vignette", 1.0)))
     except Exception as exc:
         print("[Render] 그라데이션 생략: " + _short_error(exc))
 
     print("[1/4] 사진 %d컷 (%.0fs: %s)" % (
-        len(photos), total, " / ".join("%s %.0fs" % (act, length)
-                                       for act, length in zip(ACTS, seconds))))
+        len(photos), total, " / ".join("%s %.0fs" % (beat, length)
+                                       for beat, length in zip(BEATS, seconds))))
+    base_zoom = float(tone.get("zoom", 0.07) or 0.07)
     clips = []
     for index, duration in enumerate(durations):
         clip = os.path.join(workdir, "clip_%02d.mp4" % index)
@@ -1981,7 +2326,8 @@ def render(script, post, out_path, workdir, total=DURATION, bgm=None,
             if local is None and photo.get("url"):
                 local = download(photo["url"], os.path.join(workdir, "photo_%02d.jpg" % index))
         render_backdrop(local, duration, clip, gradient=gradient,
-                        zoom=ACT_ZOOM[index % len(ACT_ZOOM)])
+                        zoom=base_zoom * BEAT_ZOOM[index % len(BEAT_ZOOM)],
+                        grade=tone)
         clips.append(clip)
 
     print("[2/4] 크로스페이드 %.1fs" % ACT_GAP if len(clips) > 1 else "[2/4] 배경")
@@ -1993,13 +2339,13 @@ def render(script, post, out_path, workdir, total=DURATION, bgm=None,
     if bgm:
         print("      BGM %.0f%%: %s" % (bgm_volume * 100, bgm))
 
-    print("[4/4] 자막 4컷")
+    print("[4/4] 자막 4박자")
     layers = render_text_layers(script, workdir, total=total)
     burn_and_mux(base, audio, layers, out_path, total=total)
 
     if preview:
         frames = []
-        for index, (start, end) in enumerate(act_windows(total)):
+        for index, (start, end) in enumerate(act_windows(total, BEAT_SECONDS)):
             frame = os.path.join(workdir, "frame_%02d.png" % index)
             extract_frame(out_path, frame, seconds=start + (end - start) * 0.6)
             frames.append(frame)
@@ -2009,94 +2355,115 @@ def render(script, post, out_path, workdir, total=DURATION, bgm=None,
 
 
 def build_parser():
-    parser = argparse.ArgumentParser(description="블로그 글 -> 22초 기승전결 스포츠 명언 릴")
-    parser.add_argument("--feed", default=DEFAULT_FEED)
-    parser.add_argument("--post-index", type=int, default=0)
+    parser = argparse.ArgumentParser(
+        description="유명 명언 -> 스포츠 명언 릴스 (네 박자, 나레이션 없음)")
     parser.add_argument("--script", help="JSON script file (skip the quote pool)")
-    parser.add_argument("--quote-id", help="명언 풀에서 쓸 id (예: jordan-failure)")
+    parser.add_argument("--quote-id", help="명언 풀에서 쓸 id (예: churchill-never-give-in)")
+    parser.add_argument("--mood", choices=sorted(MOODS), help="분위기로 고르기")
+    parser.add_argument("--list-quotes", action="store_true",
+                        help="명언 풀 전체를 JSON으로 출력하고 끝낸다")
     parser.add_argument("--out", help="output mp4 path")
     parser.add_argument("--frame", help="output representative PNG path")
     parser.add_argument("--preview-strip", help="네 컷 대표 프레임을 붙인 미리보기 PNG 경로")
     parser.add_argument("--work-dir", help="scratch directory (kept for inspection)")
-    parser.add_argument("--bgm", default=DEFAULT_BGM, help="music bed (no narration)")
+    parser.add_argument("--bgm", help="music bed (기본: 명언의 mood 트랙)")
     parser.add_argument("--bgm-volume", type=float, default=DEFAULT_BGM_VOLUME,
                         help="BGM level (0.6-1.2)")
     parser.add_argument("--no-bgm", action="store_true", help="render without BGM")
     parser.add_argument("--seconds", type=float, default=DURATION,
-                        help="video length in seconds (default 22)")
+                        help="video length in seconds (default 20)")
     parser.add_argument("--dry-run", action="store_true", help="print the quote and stop")
     parser.add_argument("--upload", action="store_true")
     parser.add_argument("--privacy", default="public",
                         choices=["private", "unlisted", "public"])
-    parser.add_argument("--state-file", default=DEFAULT_STATE_FILE,
-                        help="file remembering the blog post and quotes already used "
-                             "(default: %s)" % DEFAULT_STATE_FILE)
+    parser.add_argument("--quote-state", default=DEFAULT_QUOTE_STATE,
+                        help="최근 쓴 명언 기록 파일 (default: %s)" % DEFAULT_QUOTE_STATE)
     parser.add_argument("--force", action="store_true",
-                        help="render and upload even when the latest post was already uploaded")
+                        help="오늘 이미 올렸어도 다시 만들고 올린다")
     parser.add_argument("--reels", action="store_true",
                         help="also publish the same MP4 as an Instagram Reel "
                              "(needs IG_UMSPORTS_USER_ID / IG_UMSPORTS_ACCESS_TOKEN)")
     return parser
 
 
+def _chosen_script(args):
+    """--script / --quote-id / --mood / 자동 선택 순서로 오늘의 명언을 정한다."""
+    if args.script:
+        return load_script(args.script)
+    if args.quote_id:
+        return quote_script(find_quote(args.quote_id))
+    if args.mood:
+        return quote_script(quote_for_mood(
+            args.mood,
+            recent=recent_quote_ids(args.quote_state),
+            recent_authors=recent_authors(args.quote_state)))
+    return quote_script(quote_for(
+        recent=recent_quote_ids(args.quote_state),
+        recent_authors=recent_authors(args.quote_state),
+        recent_moods=recent_moods(args.quote_state)))
+
+
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    workdir = args.work_dir or tempfile.mkdtemp(prefix="short_")
-    os.makedirs(workdir, exist_ok=True)
-
-    posts = fetch_posts(args.feed, max(args.post_index + 1, 1))
-    if not posts:
-        raise SystemExit("feed returned no posts")
-    post = posts[args.post_index]
-    print("[Post] " + post["title"] + "  " + post["url"])
-
-    # 같은 글을 두 번 올리지 않는다. 이미 올린 URL이면 만들지도, 올리지도 않고 정상 종료.
-    # (--force 로 강제, --dry-run 은 확인용이라 건너뛰지 않는다.)
-    if args.force:
-        print("[State] --force: 기존 기록을 무시하고 진행합니다")
-    elif not args.dry_run and already_uploaded(post["url"], args.state_file):
-        print("[Skip] Already uploaded for " + post["url"])
+    if args.list_quotes:
+        print(json.dumps([{
+            "id": quote["id"], "author": quote["author"], "mood": mood_of(quote),
+            "title": quote.get("title", ""), "kill": quote.get("kill", ""),
+            "queries": list(quote.get("queries") or []),
+        } for quote in QUOTES], ensure_ascii=False, indent=2))
         return 0
 
-    if args.script:
-        script = load_script(args.script)
-    else:
-        if args.quote_id:
-            quote = find_quote(args.quote_id)
-        else:
-            quote = quote_for(post=post, recent=read_recent_quote_ids(args.state_file))
-        script = quote_script(quote)
-    script.setdefault("post_title", post["title"])
-    script.setdefault("post_url", post["url"])
-    print("[Quote] %s — %s" % (script.get("title") or "", script.get("author") or ""))
+    script = _chosen_script(args)
+    total = float(args.seconds or DURATION)
     title = youtube_title(script)
+    print("[Quote] %s — %s (%s)" % (script.get("title") or "",
+                                    script.get("author") or "",
+                                    script.get("mood_label") or ""))
+
+    if not args.dry_run and args.upload and not args.force \
+            and already_published_today(args.quote_state):
+        print("[Skip] Already published today (" + datetime.date.today().isoformat() + ")")
+        return 0
+
+    bgm = None if args.no_bgm else resolve_local_image(args.bgm or script.get("bgm") or "")
+    if not args.no_bgm and not bgm:
+        print("[BGM] not found - rendering a silent bed: " + str(args.bgm or script.get("bgm")))
 
     if args.dry_run:
         print(json.dumps({"title": title, "quote": script.get("quote_lines", []),
                           "quote_id": script.get("id", ""),
                           "screen": script.get("screen", ""),
+                          "build": script.get("build", ""),
+                          "kill": script.get("kill", ""),
                           "author": script.get("author", ""),
                           "role": script.get("role", ""),
                           "original": script.get("original", ""),
                           "context": script.get("context", ""),
-                          "linger": script.get("linger", ""),
+                          "mood": script.get("mood", ""),
+                          "bgm": script.get("bgm", ""),
                           "keywords": script.get("keywords", []),
                           "tags": script.get("tags", []),
-                          "act_queries": script.get("act_queries", []),
+                          "queries": script.get("queries", []),
+                          "seconds": total,
+                          "beats": list(BEATS),
+                          "beat_windows": act_windows(total, BEAT_SECONDS),
                           "caption": build_caption(script)},
                          ensure_ascii=False, indent=2))
         return 0
 
-    bgm = None if args.no_bgm else resolve_local_image(args.bgm)
-    if not args.no_bgm and not bgm:
-        print("[BGM] not found - rendering a silent bed: " + str(args.bgm))
-
     out_path = args.out or os.path.join("downloads", "short.mp4")
     os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
-    render(script, post, out_path, workdir, total=args.seconds, bgm=bgm,
+    workdir = args.work_dir or tempfile.mkdtemp(prefix="short_")
+    os.makedirs(workdir, exist_ok=True)
+    render(script, out_path, workdir, total=total, bgm=bgm,
            bgm_volume=args.bgm_volume, preview=args.preview_strip)
+    if args.frame:
+        kill_start, kill_end = act_windows(total, BEAT_SECONDS)[2]
+        extract_frame(out_path, args.frame,
+                      seconds=kill_start + (kill_end - kill_start) * 0.6)
+        print("[Frame] " + args.frame)
     # render가 실제로 쓴 사진의 credit을 채운 뒤 캡션을 만든다.
     caption = build_caption(script)
     meta_path = os.path.splitext(out_path)[0] + ".json"
@@ -2109,11 +2476,13 @@ def main(argv=None):
                    "role": script.get("role", ""),
                    "original": script.get("original", ""),
                    "context": script.get("context", ""),
-                   "linger": script.get("linger", ""),
+                   "mood": script.get("mood", ""),
+                   "bgm": script.get("bgm", ""),
                    "keywords": script.get("keywords", []),
-                   "tags": script.get("tags", []), "post_url": post["url"],
-                   "seconds": args.seconds, "acts": list(ACTS),
-                   "act_windows": act_windows(args.seconds),
+                   "tags": script.get("tags", []), "queries": script.get("queries", []),
+                   "seconds": total, "beats": list(BEATS),
+                   "beat_seconds": act_seconds(total, BEAT_SECONDS),
+                   "beat_windows": act_windows(total, BEAT_SECONDS),
                    "images": script.get("images", [])}, handle, ensure_ascii=False, indent=2)
     print("[Done] " + out_path)
     print("[Meta] " + meta_path)
@@ -2122,9 +2491,9 @@ def main(argv=None):
         url, data = upload_video(out_path, title, caption,
                                  script.get("tags", []), privacy=args.privacy)
         print("[Upload] " + url + " (" + data["status"]["privacyStatus"] + ")")
-        # 업로드에 성공한 뒤에만 기록한다(다음 실행이 같은 글을 다시 올리지 않도록).
-        saved = write_last_url(post["url"], args.state_file, script.get("id", ""))
-        print("[State] " + post["url"] + " -> " + saved)
+        # 업로드에 성공한 뒤에만 기록한다(다음 날 다른 명언을 고르도록).
+        saved = record_quote(script, args.quote_state, url=url)
+        print("[State] " + script.get("id", "") + " -> " + saved)
         # 같은 영상을 인스타그램 릴스로도 올린다. 릴스 실패는 유튜브 결과를 되돌리지
         # 않으므로 이 실행을 실패로 끝내지 않고, 워크플로가 로그의 [Reels] 실패 줄을
         # 보고 빨간 실행으로 표시한다(게시 여부는 meta json의 reels에 남긴다).
@@ -2150,5 +2519,7 @@ def main(argv=None):
     return 0
 
 
+if __name__ == "__main__":
+    sys.exit(main())
 if __name__ == "__main__":
     sys.exit(main())
