@@ -71,7 +71,7 @@ DEFAULT_BGM_VOLUME = float(os.environ.get("SHORTS_BGM_VOLUME", "0.90"))
 DURATION = float(os.environ.get("SHORTS_SECONDS", "8"))
 WIDTH, HEIGHT, FPS = 1080, 1920, 30
 BRAND_HANDLE = "@umsportskorea"
-BGM_FADE_IN = 1.5        # seconds: the bed rises under the first cut
+BGM_FADE_IN = 1.0        # seconds: the bed rises under the first cut
 BGM_FADE_OUT = 2.0       # seconds: and settles at the tail
 XFADE = 0.6              # cross-fade between two photos (8s -> 4.3s each)
 DEFAULT_PHOTOS = 1     # 한 장이 기본. --photos 2 면 4초씩 두 장을 크로스페이드.
@@ -963,6 +963,7 @@ def build_music_bed(bgm_path, out_path, total=DURATION, volume=DEFAULT_BGM_VOLUM
     fade_start = max(total - fade_out, 0.0)
     graph = (
         "[0:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,"
+        "silenceremove=start_periods=1:start_duration=0.05:start_threshold=-45dB,"
         "atrim=0:%.3f,asetpts=N/SR/TB,"
         "loudnorm=I=-16:TP=-1.5:LRA=11,volume=%.3f,"
         "afade=t=in:st=0:d=%.2f,afade=t=out:st=%.2f:d=%.2f[a]"

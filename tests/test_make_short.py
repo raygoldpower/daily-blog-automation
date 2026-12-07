@@ -289,7 +289,8 @@ class CommandTests(unittest.TestCase):
                             os.path.join(workdir, "bed.m4a"))
         command = run.call_args.args[0]
         graph = command[command.index("-filter_complex") + 1]
-        self.assertIn("afade=t=in:st=0:d=1.50", graph)
+        self.assertIn("afade=t=in:st=0:d=1.00", graph)
+        self.assertIn("silenceremove=start_periods=1", graph)
         self.assertIn("afade=t=out:st=6.00:d=2.00", graph)
         self.assertIn("atrim=0:8.000", graph)
         self.assertIn("loudnorm", graph)
