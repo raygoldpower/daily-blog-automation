@@ -118,13 +118,25 @@ class CrawlArticleTest(unittest.TestCase):
         finally:
             main2.requests.get = original
 
-    def test_images_body_and_publisher(self):
+    def test_body_and_publisher_without_press_images(self):
+        """기본 설정에서는 기사 사진을 수집하지 않지만 본문·언론사는 그대로 읽는다."""
         result = self._crawl()
-        self.assertEqual(len(result["images"]), 2)
+        self.assertEqual(result["images"], [])
+        self.assertEqual(result["image_items"], [])
         self.assertEqual(result["publisher"], "서울신문")
         self.assertIn("첫 번째 문단입니다", result["body"])
         self.assertIn("세 번째 문단입니다", result["body"])
         self.assertNotIn("사고 현장 모습", result["body"])
+
+    def test_press_image_collection_works_only_when_flag_on(self):
+        original_flag = main2.USE_PRESS_IMAGES
+        main2.USE_PRESS_IMAGES = True
+        try:
+            result = self._crawl()
+        finally:
+            main2.USE_PRESS_IMAGES = original_flag
+        self.assertEqual(len(result["images"]), 2)
+        self.assertIn("imgnews.pstatic.net", result["images"][0])
 
     def test_og_image_fallback_when_body_has_no_image(self):
         html = NAVER_HTML.replace("<img id=\"img1\"", "<span id=\"img1\"").replace("<img id=\"img2\"", "<span id=\"img2\"")
@@ -138,40 +150,51 @@ class CrawlArticleTest(unittest.TestCase):
             status_code = 200
             text = main2_html
 
+        original_flag = main2.USE_PRESS_IMAGES
         original = main2.requests.get
+        main2.USE_PRESS_IMAGES = True
         main2.requests.get = lambda *a, **k: FakeResponse()
         try:
             result = main2.crawl_naver_article("https://n.news.naver.com/mnews/article/081/0003570334")
         finally:
             main2.requests.get = original
+            main2.USE_PRESS_IMAGES = original_flag
         self.assertEqual(len(result["images"]), 1)
         self.assertIn("og_20261205", result["images"][0])
         self.assertIn("첫 번째 문단입니다", result["body"])
 
 
 class RenderTest(unittest.TestCase):
-    def test_figure_has_source_and_original_link(self):
-        item = {"url": "https://imgnews.pstatic.net/a.jpg", "caption": "현장 모습 [연합뉴스]", "credit": "연합뉴스"}
-        html = main2.make_article_image_html(item, "서울신문", "https://n.news.naver.com/mnews/article/081/1", "제목")
+    def _stock(self):
+        return {
+            "url": "https://images.unsplash.com/a1.jpg",
+            "author": "Jane Doe",
+            "author_url": "https://unsplash.com/@jane",
+            "source": "Unsplash",
+            "source_url": "https://unsplash.com/photos/a1",
+            "license": "Unsplash License",
+            "credit": "Photo by Jane Doe on Unsplash",
+            "alt": "city street",
+        }
+
+    def test_stock_figure_has_credit_license_and_link(self):
+        html = main2.make_stock_image_html(self._stock(), "제목")
         self.assertIn("<figure", html)
         self.assertIn("<figcaption", html)
-        self.assertIn("사진 출처: 연합뉴스", html)
-        self.assertIn('href="https://n.news.naver.com/mnews/article/081/1"', html)
-        self.assertIn("원문 기사 보기", html)
-        self.assertIn("현장 모습", html)
+        self.assertIn("Photo by Jane Doe on Unsplash", html)
+        self.assertIn("Unsplash License", html)
+        self.assertIn('href="https://unsplash.com/photos/a1"', html)
+        self.assertIn("무료 스톡 사진", html)
 
-    def test_credit_falls_back_to_publisher(self):
-        item = {"url": "https://imgnews.pstatic.net/a.jpg", "caption": "", "credit": ""}
-        html = main2.make_article_image_html(item, "서울신문", "", "제목")
-        self.assertIn("사진 출처: 서울신문", html)
+    def test_stock_figure_never_uses_press_hosts(self):
+        html = main2.make_stock_image_html(self._stock(), "제목")
+        self.assertNotIn("imgnews.pstatic.net", html)
+        self.assertNotIn("n.news.naver.com", html)
 
     def test_mid_paragraph_image_tag_keeps_text(self):
         post = {
             "title": "테스트 제목",
-            "article_image_items": [
-                {"url": "https://img/a1.jpg", "caption": "첫 사진", "credit": "연합뉴스"},
-                {"url": "https://img/a2.jpg", "caption": "둘째 사진", "credit": "뉴시스"},
-            ],
+            "stock_image_items": [self._stock(), dict(self._stock(), credit="Photo by Kim on Pexels", source="Pexels")],
             "article_publisher": "서울신문",
             "article_url": "https://n.news.naver.com/mnews/article/081/1",
         }
@@ -180,20 +203,36 @@ class RenderTest(unittest.TestCase):
         self.assertIn("이 문단은 이미지 태그 뒤에 이어지는 문장입니다.", html)
         self.assertIn("마지막 문단입니다.", html)
         self.assertEqual(html.count("<figure"), 2)
-        self.assertEqual(html.count("원문 기사 보기"), 2)
+        self.assertIn("Photo by Jane Doe on Unsplash", html)
 
-    def test_source_block_and_marker(self):
+    def test_no_images_renders_own_summary_card(self):
         post = {
             "title": "테스트 제목",
-            "article_image_items": [],
+            "stock_image_items": [],
+            "category": "경제",
+            "article_publisher": "서울신문",
+            "article_url": "https://n.news.naver.com/mnews/article/081/1",
+        }
+        html = main2.body_to_html("본문입니다.", post)
+        self.assertNotIn("<img", html)
+        self.assertIn("자체 제작 요약 카드", html)
+        self.assertIn("테스트 제목", html)
+
+    def test_source_block_is_clean_and_has_no_deletion_confession(self):
+        post = {
+            "title": "테스트 제목",
+            "stock_image_items": [self._stock()],
             "article_publisher": "서울신문",
             "article_url": "https://n.news.naver.com/mnews/article/081/1",
         }
         html = main2.body_to_html("본문입니다.", post)
         self.assertIn("<!-- source-url: https://n.news.naver.com/mnews/article/081/1 -->", html)
-        self.assertIn("참고 기사 출처", html)
-        self.assertIn("저작권", html)
-        self.assertIn("삭제하거나 교체", html)
+        self.assertIn("참고 기사:", html)
+        self.assertIn("새로 쓴 글", html)
+        self.assertIn("무료 스톡 이미지", html)
+        self.assertNotIn("저작권은", html)
+        self.assertNotIn("삭제하거나 교체", html)
+        self.assertNotIn("보도·인용", html)
 
 
 class TitleCleanTest(unittest.TestCase):
@@ -437,6 +476,176 @@ class RankingFallbackTest(unittest.TestCase):
         finally:
             main2.NAVER_CLIENT_ID = original_id
             main2.NAVER_CLIENT_SECRET = original_secret
+
+
+class StockSearchTest(unittest.TestCase):
+    """무료 스톡 사진 검색·출처 표기 테스트 (네트워크 없음)."""
+
+    def setUp(self):
+        self._keys = (main2.UNSPLASH_ACCESS_KEY, main2.PEXELS_API_KEY, main2.PIXABAY_API_KEY)
+        main2.UNSPLASH_ACCESS_KEY = "test-unsplash"
+        main2.PEXELS_API_KEY = "test-pexels"
+        main2.PIXABAY_API_KEY = "test-pixabay"
+
+    def tearDown(self):
+        main2.UNSPLASH_ACCESS_KEY, main2.PEXELS_API_KEY, main2.PIXABAY_API_KEY = self._keys
+
+    def _patch(self, response):
+        original = main2.requests.get
+        main2.requests.get = lambda *a, **k: response
+        self.addCleanup(setattr, main2.requests, "get", original)
+
+    def test_unsplash_credit_and_license(self):
+        class FakeResponse:
+            status_code = 200
+
+            def json(self):
+                return {"results": [{
+                    "urls": {"regular": "https://images.unsplash.com/photo-1.jpg"},
+                    "user": {"name": "Jane Doe", "links": {"html": "https://unsplash.com/@jane"}},
+                    "links": {"html": "https://unsplash.com/photos/1"},
+                    "alt_description": "seoul street",
+                }]}
+
+        self._patch(FakeResponse())
+        items = main2._fetch_unsplash("Seoul street", 2)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["credit"], "Photo by Jane Doe on Unsplash")
+        self.assertEqual(items[0]["license"], "Unsplash License")
+        self.assertEqual(items[0]["source_url"], "https://unsplash.com/photos/1")
+
+    def test_pexels_credit(self):
+        class FakeResponse:
+            status_code = 200
+
+            def json(self):
+                return {"photos": [{
+                    "src": {"large": "https://images.pexels.com/1.jpg"},
+                    "photographer": "Kim Min",
+                    "photographer_url": "https://pexels.com/@kim",
+                    "url": "https://pexels.com/photo/1",
+                    "alt": "city",
+                }]}
+
+        self._patch(FakeResponse())
+        items = main2._fetch_pexels("city", 2)
+        self.assertEqual(items[0]["credit"], "Photo by Kim Min on Pexels")
+        self.assertEqual(items[0]["license"], "Pexels License")
+
+    def test_pixabay_credit(self):
+        class FakeResponse:
+            status_code = 200
+
+            def json(self):
+                return {"hits": [{
+                    "largeImageURL": "https://cdn.pixabay.com/1.jpg",
+                    "user": "pixuser",
+                    "user_id": 42,
+                    "pageURL": "https://pixabay.com/photos/1",
+                    "tags": "seoul, street",
+                }]}
+
+        self._patch(FakeResponse())
+        items = main2._fetch_pixabay("seoul", 2)
+        self.assertEqual(items[0]["credit"], "Photo by pixuser on Pixabay")
+        self.assertEqual(items[0]["license"], "Pixabay License")
+
+    def test_search_falls_through_to_next_source(self):
+        class EmptyResponse:
+            status_code = 200
+
+            def json(self):
+                return {}
+
+        self._patch(EmptyResponse())
+        self.assertEqual(main2.search_stock_images("seoul", 1), [])
+
+        def fake_search(query, count, timeout=15):
+            return [{"url": "https://img/p.jpg", "credit": "Photo by A on Pexels", "source": "Pexels", "license": "Pexels License", "source_url": "", "alt": "", "author": "A", "author_url": ""}]
+
+        original = main2._fetch_pexels
+        main2._fetch_pexels = fake_search
+        try:
+            items = main2.search_stock_images("seoul", 1)
+        finally:
+            main2._fetch_pexels = original
+        self.assertEqual(items[0]["source"], "Pexels")
+
+    def test_query_chain_uses_ai_then_label_fallback(self):
+        chain = main2.stock_query_chain("경제", "Seoul bank building")
+        self.assertEqual(chain[0], "Seoul bank building")
+        self.assertIn("finance desk documents", chain)
+        self.assertIn("Seoul city skyline", chain)
+
+    def test_pick_stock_images_skips_used_and_saves(self):
+        saved = []
+        original_search = main2.search_stock_images
+        original_used = main2.load_used_images
+        original_save = main2.save_used_image
+        main2.search_stock_images = lambda query, count, timeout=15: [
+            {"url": "https://img/used.jpg", "credit": "Photo by A on Pexels", "source": "Pexels", "license": "Pexels License", "source_url": "", "alt": "", "author": "A", "author_url": ""},
+            {"url": "https://img/new.jpg", "credit": "Photo by B on Pexels", "source": "Pexels", "license": "Pexels License", "source_url": "", "alt": "", "author": "B", "author_url": ""},
+        ]
+        main2.load_used_images = lambda: ["https://img/used.jpg"]
+        main2.save_used_image = lambda url: saved.append(url)
+        try:
+            items = main2.pick_stock_images(["seoul"], count=1)
+        finally:
+            main2.search_stock_images = original_search
+            main2.load_used_images = original_used
+            main2.save_used_image = original_save
+        self.assertEqual([item["url"] for item in items], ["https://img/new.jpg"])
+        self.assertIn("https://img/new.jpg", saved)
+
+
+class PromptSafetyTest(unittest.TestCase):
+    """사실 추출 → 해설 2단계 프롬프트의 안전 규칙."""
+
+    def test_fact_prompt_forbids_invention(self):
+        prompt = main2.build_fact_extraction_prompt("제목", "기사 본문", "서울신문")
+        self.assertIn("본문에 실제로 적힌 내용만", prompt)
+        self.assertIn("만들지 마세요", prompt)
+        self.assertIn("stock_query", prompt)
+
+    def test_story_prompt_contains_safety_rules(self):
+        facts = {
+            "facts": ["A가 B를 만났다"],
+            "numbers": ["80mg"],
+            "quotes": [],
+            "public_figures": ["홍길동"],
+            "private_people": ["남 모 씨"],
+            "allegations": True,
+            "stock_query": "seoul street",
+        }
+        prompt = main2.build_story_prompt(facts, "사회이슈", "서울신문")
+        self.assertIn("사실 목록에 있는 내용만", prompt)
+        self.assertIn("보도에 따르면", prompt)
+        self.assertIn("실명을 쓰지 말고", prompt)
+        self.assertIn("비공인", prompt)
+        self.assertIn("단정하지 마세요", prompt)
+        self.assertIn("의혹·논란·수사 단계", prompt)
+
+    def test_parse_facts_from_fenced_json(self):
+        text = '```json\n{"facts": ["첫 사실"], "numbers": ["1"], "allegations": true, "stock_query": "seoul"}\n```'
+        facts = main2.parse_facts_response(text)
+        self.assertEqual(facts["facts"], ["첫 사실"])
+        self.assertTrue(facts["allegations"])
+        self.assertEqual(facts["stock_query"], "seoul")
+
+    def test_parse_facts_handles_garbage(self):
+        self.assertEqual(main2.parse_facts_response("JSON이 아닙니다"), {})
+        self.assertEqual(main2.parse_facts_response(""), {})
+
+    def test_parse_generated_post_splits_and_cleans(self):
+        title, body = main2.parse_generated_post("제목: **오늘의 이슈**\n---\n첫 문단입니다.\n\n둘째 문단입니다.", "대체 제목")
+        self.assertEqual(title, "오늘의 이슈")
+        self.assertIn("첫 문단입니다", body)
+        self.assertIn("둘째 문단입니다", body)
+
+    def test_has_attribution(self):
+        self.assertTrue(main2.has_attribution("보도에 따르면 …"))
+        self.assertTrue(main2.has_attribution("그런 의혹이 제기됐습니다"))
+        self.assertFalse(main2.has_attribution("그는 범인이습니다."))
 
 
 if __name__ == "__main__":

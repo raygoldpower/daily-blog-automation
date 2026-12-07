@@ -18,6 +18,9 @@ FACEBOOK_PAGE_ID = os.environ.get("FACEBOOK_PAGE_ID", "")
 FACEBOOK_ACCESS_TOKEN = os.environ.get("FACEBOOK_ACCESS_TOKEN", "")
 NAVER_CLIENT_ID = os.environ.get("NAVER_CLIENT_ID", "")
 NAVER_CLIENT_SECRET = os.environ.get("NAVER_CLIENT_SECRET", "")
+UNSPLASH_ACCESS_KEY = os.environ.get("UNSPLASH_ACCESS_KEY", "")
+PEXELS_API_KEY = os.environ.get("PEXELS_API_KEY", "")
+PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "")
 BLOG_ID = "8468892944117983817"
 
 TODAY = datetime.now().strftime("%Y년 %m월 %d일")
@@ -39,11 +42,40 @@ BLOG_FEED_URL = "https://insaplayer.blogspot.com/feeds/posts/default"
 HISTORY_MAX_POSTS = 450
 HISTORY_CACHE = {"loaded": False, "titles": [], "title_norms": [], "source_keys": []}
 
+# 언론사 사진 수집·삽입 스위치 (2026-12-07 저작권·초상권 검토 반영: 기본 중단)
+# True로 되돌리면 예전처럼 기사 <img>/og:image를 모읍니다. 발행에는 쓰지 않는 것이 원칙입니다.
+USE_PRESS_IMAGES = False
+
 # 기사당 삽입 이미지 최대 장수 (과도한 복제 방지 → 저작권 방어)
 MAX_IMAGES_PER_POST = 2
 
+# 무료 스톡 사진: 상업적 이용이 가능한 소스만, 글당 1~2장
+MAX_STOCK_IMAGES_PER_POST = 2
+
 # 네이버 기사 본문에서 로고·아이콘·QR 등 본문과 무관한 이미지 제외
 IMAGE_SKIP_TOKENS = ("logo", "/icon", "QRCODE", "type=nf", "type=m", "spacer", "blank.gif", "btn_")
+
+# 스톡 검색어 폴백: 라벨별 '한국·일상 분위기' 영어 키워드 (사람 이름·브랜드 없이 사물·장소·분위기)
+STOCK_QUERY_BY_LABEL = {
+    "경제": ["Seoul business district", "finance desk documents"],
+    "사회이슈": ["Seoul street daily life", "Korean city crosswalk"],
+    "연예": ["concert stage lights", "microphone stage silhouette"],
+    "스포츠": ["running track stadium", "gym workout equipment"],
+    "IT과학": ["laptop code desk", "technology device closeup"],
+    "기본": ["Seoul city skyline", "Korean traditional architecture"],
+}
+
+STOCK_LICENSE_NOTE = {
+    "Unsplash": "Unsplash License",
+    "Pexels": "Pexels License",
+    "Pixabay": "Pixabay License",
+}
+
+# 의혹·논란 보도에서 반드시 쓰여야 하는 귀속·중립 표현
+ATTRIBUTION_PHRASES = (
+    "보도에 따르면", "전해졌", "보도됐", "보도된", "알려졌", "의혹이 제기",
+    "라고 밝혔다", "라고 전했다", "라고 설명했다", "주장했다",
+)
 
 UA_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -403,11 +435,13 @@ def crawl_naver_article(article_url):
                 continue
             body_html = body_match.group(1)
 
-            # 본문 이미지: 지연 로딩(data-src)까지 읽고 로고·아이콘만 제외
-            image_items = extract_body_images(body_html)
-            if image_items:
-                result["image_items"] = image_items
-                result["images"] = [item["url"] for item in image_items]
+            # 본문 이미지: 2026-12-07 저작권 검토 이후 기본 수집 중단(USE_PRESS_IMAGES=False).
+            # 기사 사진은 이용허락 없이 전재·임베드하는 구조라 수집 자체를 하지 않는다.
+            if USE_PRESS_IMAGES:
+                image_items = extract_body_images(body_html)
+                if image_items:
+                    result["image_items"] = image_items
+                    result["images"] = [item["url"] for item in image_items]
 
             # 본문 순수 텍스트 정제 (캡션 문구는 본문에서 제외)
             text_html = re.sub(
@@ -421,8 +455,8 @@ def crawl_naver_article(article_url):
             result["body"] = body_text[:2000]
             break
 
-        # 본문에 이미지가 없으면 og:image 대표 이미지 1장으로 보완
-        if not result["images"]:
+        # 본문에 이미지가 없으면 og:image 대표 이미지 1장으로 보완 (기본 중단)
+        if USE_PRESS_IMAGES and not result["images"]:
             og_image = re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']', html)
             if not og_image:
                 og_image = re.search(r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image["\']', html)
@@ -435,7 +469,10 @@ def crawl_naver_article(article_url):
         if result["images"]:
             result["image_url"] = result["images"][0]
 
-        print("[크롤링] 수집된 이미지 수: " + str(len(result["images"])) + "개 / 언론사: " + (result["publisher"] or "미상"))
+        if USE_PRESS_IMAGES:
+            print("[크롤링] 수집된 이미지 수: " + str(len(result["images"])) + "개 / 언론사: " + (result["publisher"] or "미상"))
+        else:
+            print("[크롤링] 언론사 사진 수집 안 함(정책) / 언론사: " + (result["publisher"] or "미상"))
         print("[크롤링] 본문: " + str(len(result["body"])) + "자")
         return result
 
@@ -640,7 +677,7 @@ def build_labels(category):
     return [category] if category else ["뉴스"]
 
 
-def call_gemini(prompt, max_tokens=8000):
+def call_gemini(prompt, max_tokens=8000, temperature=0.85):
     if not GEMINI_API_KEY:
         raise Exception("GEMINI_API_KEY 없음")
 
@@ -650,7 +687,7 @@ def call_gemini(prompt, max_tokens=8000):
     )
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"maxOutputTokens": max_tokens, "temperature": 0.85, "topP": 0.95}
+        "generationConfig": {"maxOutputTokens": max_tokens, "temperature": temperature, "topP": 0.95}
     }
 
     for attempt in range(3):
@@ -677,6 +714,135 @@ def call_gemini(prompt, max_tokens=8000):
             else:
                 raise
     raise Exception("Gemini 최대 재시도 초과")
+
+def build_fact_extraction_prompt(title, body, publisher=""):
+    """1단계 프롬프트: 기사 원문에서 '사실'만 뽑아 JSON으로 정리하게 합니다."""
+    return (
+        "다음 뉴스 기사에서 확인된 '사실'만 뽑아 JSON으로 정리하세요. 추측·평가·배경지식은 넣지 마세요.\n"
+        "기사 제목: " + (title or "") + "\n"
+        "언론사: " + (publisher or "미상") + "\n"
+        "기사 본문:\n" + (body or "") + "\n\n"
+        "규칙:\n"
+        "1. 본문에 실제로 적힌 내용만 씁니다. 본문에 없는 수치·인과관계·인물관계·평가를 만들지 마세요.\n"
+        "2. 등장인물은 공인(정치인·연예인·기업인·공직자 등)과 비공인(피해자·피의자·목격자·가족·일반인)으로 나눕니다.\n"
+        "3. 의혹·논란·수사·재판 단계의 내용이 있으면 allegations를 true로 하고, 단정 없이 적습니다.\n"
+        "4. stock_query는 사진 검색용 영어 키워드 2~4단어입니다. 사람 이름·브랜드 없이 사물·장소·분위기만 씁니다.\n"
+        "5. summary는 기사의 핵심을 2문장 이내로 줄인 것입니다.\n\n"
+        "아래 형식의 JSON 하나만, 설명·코드블록 없이 출력하세요:\n"
+        '{"facts": ["..."], "numbers": ["..."], "quotes": ["..."], '
+        '"public_figures": ["..."], "private_people": ["..."], '
+        '"allegations": false, "source": "...", "stock_query": "...", "summary": "..."}'
+    )
+
+
+def parse_facts_response(text):
+    """Gemini의 사실 추출 응답을 dict로 바꿉니다. 실패하면 빈 dict."""
+    raw = (text or "").strip()
+    raw = re.sub(r"^```(?:json)?", "", raw).strip()
+    raw = re.sub(r"```$", "", raw).strip()
+    start, end = raw.find("{"), raw.rfind("}")
+    if start == -1 or end == -1 or end <= start:
+        return {}
+    try:
+        data = json.loads(raw[start:end + 1])
+    except Exception:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+
+    def string_list(value):
+        if not isinstance(value, list):
+            value = [value] if value else []
+        return [str(item).strip() for item in value if str(item).strip()]
+
+    facts = string_list(data.get("facts"))
+    return {
+        "facts": facts,
+        "numbers": string_list(data.get("numbers")),
+        "quotes": string_list(data.get("quotes")),
+        "public_figures": string_list(data.get("public_figures")),
+        "private_people": string_list(data.get("private_people")),
+        "allegations": bool(data.get("allegations")),
+        "source": str(data.get("source") or "").strip(),
+        "stock_query": str(data.get("stock_query") or "").strip(),
+        "summary": str(data.get("summary") or "").strip(),
+    }
+
+
+def build_story_prompt(facts, label, publisher="", emphasize_attribution=False):
+    """2단계 프롬프트: 사실 목록만 보고 해설 글을 쓰게 합니다."""
+    fact_lines = "\n".join("- " + fact for fact in facts.get("facts", [])) or "- (사실 목록 없음)"
+    numbers = ", ".join(facts.get("numbers", [])) or "없음"
+    quotes = " / ".join(facts.get("quotes", [])) or "없음"
+    figures = ", ".join(facts.get("public_figures", [])) or "없음"
+    private_people = ", ".join(facts.get("private_people", [])) or "없음"
+
+    prompt = (
+        "당신은 한국 뉴스를 쉽게 풀어 쓰는 블로그 필진입니다. 아래 '사실 목록'만 근거로 맥락과 해설을 덧붙인 글을 씁니다.\n\n"
+        "[사실 목록]\n" + fact_lines + "\n\n"
+        "[수치] " + numbers + "\n"
+        "[인용] " + quotes + "\n"
+        "[공인] " + figures + "\n"
+        "[비공인] " + private_people + "\n"
+        "[분류] " + (label or "뉴스") + "\n"
+        "[언론사] " + (publisher or "미상") + "\n\n"
+        "작성 규칙(모두 지킬 것):\n"
+        "1. 사실 목록에 있는 내용만 씁니다. 목록에 없는 사실·수치·인물관계·인과관계·평가를 새로 만들지 마세요.\n"
+        "2. 원문 기사의 문장이나 문단 순서를 그대로 옮기지 말고, 맥락과 의미를 설명하는 해설로 재구성하세요.\n"
+        "3. 의혹·논란·수사·재판 단계의 내용은 '보도에 따르면', '~로 전해졌다', '~라는 의혹이 제기됐다'처럼 출처에 귀속해 쓰고, 범죄나 잘못을 단정하지 마세요.\n"
+        "4. 공인이 아닌 사람(피해자·피의자·목격자·가족·일반인)은 실명을 쓰지 말고 'A 씨'처럼 표기하세요. 직업·지역·나이 등 신상을 추측해 특정할 수 있게 쓰지 마세요.\n"
+        "5. 특정 개인이나 집단을 비방·조롱하는 표현, 단정적 비난, 감정적 호도는 쓰지 마세요.\n"
+        "6. 제목도 자극적·단정적 표현 없이 중립적으로 쓰고, 비공인 실명을 넣지 마세요.\n"
+        "7. 글 중간에 자연스럽게 내용이 전환되는 지점에 [IMAGE_2] 태그를 한 줄로 넣으세요. (사진이 1장이면 생략)\n"
+        "8. 이모티콘, 특수기호(###, ***, [ ]), 날짜 텍스트는 쓰지 마세요.\n"
+        "9. 2~3문장 단위로 단락을 나누고, 자연스러운 구어체 존댓말(~했습니다, ~입니다)을 쓰세요.\n\n"
+    )
+    if emphasize_attribution or facts.get("allegations"):
+        prompt += (
+            "[중요] 이 기사는 의혹·논란·수사 단계의 내용을 담고 있습니다. 모든 단정 문장을 '보도에 따르면', "
+            "'~로 전해졌습니다'처럼 보도에 귀속하는 문장으로 바꾸고, 유죄나 범행을 단정하는 표현을 완전히 빼세요.\n\n"
+        )
+    prompt += (
+        "출력 형식:\n"
+        "제목: (중립적이고 내용을 담은 블로그 제목)\n"
+        "---\n"
+        "(본문)"
+    )
+    return prompt
+
+
+def parse_generated_post(full_text, fallback_title=""):
+    """'제목: ... --- 본문' 형식의 생성문을 제목·본문으로 나눕니다."""
+    lines = (full_text or "").strip().split("\n")
+    title = ""
+    body_lines = []
+    separator_found = False
+
+    for line in lines:
+        if line.startswith("제목:"):
+            title = line.replace("제목:", "").strip()
+        elif not title and "제목" in line and ":" in line:
+            title = line.split(":", 1)[-1].strip()
+        elif line.strip() == "---":
+            separator_found = True
+        elif separator_found:
+            body_lines.append(line)
+
+    body = "\n".join(body_lines).strip()
+    if not title:
+        title = fallback_title[:40]
+    if not body:
+        body = (full_text or "").strip()
+
+    title = clean_title(title)[:100]
+    body = "\n".join(clean_paragraph(line) if line.strip() else "" for line in body.split("\n")).strip()
+    return title, body
+
+
+def has_attribution(body):
+    """의혹·논란 글에 보도 귀속·중립 표현이 들어갔는지 확인합니다."""
+    return any(phrase in (body or "") for phrase in ATTRIBUTION_PHRASES)
+
 
 def generate_post():
     print("\n[1단계] 네이버 많이 본 뉴스 수집...")
@@ -728,33 +894,15 @@ def generate_post():
         if art["url"]:
             crawl_targets.append({"url": art["url"], "publisher": ""})
 
-    used_images = load_used_images()
     for target in crawl_targets:
         crawled = crawl_naver_article(target["url"])
-        items = crawled.get("image_items") or [
-            {"url": url, "caption": "", "credit": ""} for url in crawled.get("images", [])
-        ]
-        fresh_items = [
-            item for item in items
-            if item["url"] not in used_images and item["url"].split("?")[0] not in used_images
-        ]
-        # 대표 이미지 위주로 1~2장만 사용 (과도한 복제 방지)
-        fresh_items = fresh_items[:MAX_IMAGES_PER_POST]
-        if fresh_items:
-            article_data = crawled
-            article_data["url"] = canonical_article_url(target["url"])
-            article_data["image_items"] = fresh_items
-            article_data["images"] = [item["url"] for item in fresh_items]
-            article_data["image_url"] = article_data["images"][0]
-            for item in fresh_items:
-                save_used_image(item["url"])
-                save_used_image(item["url"].split("?")[0])
-            break
-        elif crawled["body"] and not article_data["body"]:
+        if crawled.get("body") and not article_data["body"]:
             article_data["body"] = crawled["body"]
             article_data["publisher"] = crawled["publisher"]
             article_data["section"] = crawled.get("section", "")
             article_data["url"] = canonical_article_url(target["url"])
+        if article_data["body"]:
+            break
 
     if not article_data["publisher"]:
         article_data["publisher"] = extract_publisher("", article_data.get("url", ""))
@@ -766,55 +914,37 @@ def generate_post():
 
     # 라벨은 고정값이 아니라 실제 기사에 붙은 언론사 섹션을 따른다 (→ 라벨 고정 문제 해결)
     label = category_label(article_data.get("section", "")) or category or "뉴스"
+    publisher = article_data.get("publisher", "")
     print("[분류] 언론사 섹션: " + (article_data.get("section") or "미상") + " → 라벨: " + label)
 
-    news_context = "=== 기사 원문 내용 ===\n" + (article_data["body"] if article_data["body"] else hot_title) + "\n"
+    # 2단계: 기사에서 사실만 추출 (원문에 없는 내용을 섞지 않기 위한 기준)
+    print("[AI] 기사에서 사실만 추출 중...")
+    facts = parse_facts_response(call_gemini(
+        build_fact_extraction_prompt(hot_title, article_data["body"], publisher),
+        max_tokens=4000,
+        temperature=0.2,
+    ))
+    if not facts or not facts.get("facts"):
+        print("[경고] 사실 추출에 실패해 발행을 건너뜁니다 (근거 없는 글 방지)")
+        return None
+    print("[AI] 사실 " + str(len(facts["facts"])) + "건 / 의혹·논란: " + ("예" if facts.get("allegations") else "아니오"))
 
-    # 사람이 작성한 듯한 스토리텔링 및 이미지 배치 전용 프롬프트
-    prompt = (
-        "당신은 친근하고 글을 매끄럽게 잘 쓰는 인기 블로거입니다.\n"
-        "제공된 뉴스 기사의 사실(팩트)을 바탕으로, 사람이 읽기에 매우 매끄럽고 자연스러운 스토리 형태의 블로그 글을 작성하세요.\n\n"
-        "기사 원문 내용:\n" + news_context + "\n\n"
-        "작성 필수 규칙 (엄격히 적용):\n"
-        "1. 문장 간의 연결이 물 흐르듯 자연스러워야 합니다. 앞 문장이 뒷 문장을 이끄는 이야기(서사) 구조로 쓰세요.\n"
-        "2. 글 중간에 자연스럽게 내용이 전환되는 지점에 [IMAGE_2] 태그를 한 줄로 넣어주세요. (이미지가 1장뿐이면 생략)\n"
-        "3. 억지스러운 철학적 교훈, 상투적인 AI 서두('알아보겠습니다', '살펴보겠습니다')를 완전히 배제하세요.\n"
-        "4. 이모티콘, 특수기호(###, ***, [ ]), 날짜 텍스트는 절대 사용하지 마세요.\n"
-        "5. 사람이 읽기 편하도록 2~3문장 단위로 단락(줄바꿈)을 나누어 주세요.\n"
-        "6. 문체는 자연스러운 구어체 존댓말(~했습니다, ~입니다, ~인데요)을 사용하세요.\n\n"
-        "출력 형식:\n"
-        "제목: (자연스럽고 궁금증을 유발하는 블로그 제목)\n"
-        "---\n"
-        "(본문)"
+    # 3단계: 사실 목록만 보고 해설로 재구성
+    print("[AI] 해설 글 작성 중...")
+    title, body = parse_generated_post(
+        call_gemini(build_story_prompt(facts, label, publisher), max_tokens=8000),
+        hot_title,
     )
 
-    print("[AI] 스토리텔링 블로그 글 작성 중...")
-    full_text = call_gemini(prompt, max_tokens=8000)
-
-    lines = full_text.strip().split("\n")
-    title = ""
-    body_lines = []
-    separator_found = False
-
-    for line in lines:
-        if line.startswith("제목:"):
-            title = line.replace("제목:", "").strip()
-        elif not title and "제목" in line and ":" in line:
-            title = line.split(":", 1)[-1].strip()
-        elif line.strip() == "---":
-            separator_found = True
-        elif separator_found:
-            body_lines.append(line)
-
-    body = "\n".join(body_lines).strip()
-    if not title:
-        title = hot_title[:40]
-    if not body:
-        body = full_text
-
-    title = clean_title(title)
-    body = "\n".join(clean_paragraph(line) if line.strip() else "" for line in body.split("\n")).strip()
-    title = title[:100]
+    # 의혹·논란 글은 보도 귀속 표현이 없으면 한 번 더 생성한다
+    if facts.get("allegations") and not has_attribution(title + " " + body):
+        print("[안전] 보도 귀속 표현이 없어 한 번 더 생성합니다")
+        title, body = parse_generated_post(
+            call_gemini(build_story_prompt(facts, label, publisher, emphasize_attribution=True), max_tokens=8000),
+            hot_title,
+        )
+        if not has_attribution(title + " " + body):
+            print("[경고] 보도 귀속 표현이 여전히 확인되지 않았습니다 (검수 권장)")
 
     if is_duplicate(title) or is_duplicate_article(title, article_data.get("url", hot_url), load_published_history()):
         print("[중복] 발행 건너뜀: " + title)
@@ -824,57 +954,260 @@ def generate_post():
     print("[완료] 제목: " + title)
     print("[완료] 글자수: " + str(len(body)) + "자")
 
+    # 4단계: 상업적 이용 가능 무료 스톡 사진 1~2장 (실패하면 본문에 자체 제작 요약 카드만)
+    queries = stock_query_chain(label, facts.get("stock_query", ""))
+    print("[스톡] 검색어 후보: " + " / ".join(queries))
+    stock_items = pick_stock_images(queries)
+    if stock_items:
+        print("[스톡] " + str(len(stock_items)) + "장 사용: " + ", ".join(item["credit"] for item in stock_items))
+    else:
+        print("[스톡] 사진을 가져오지 못해 자체 제작 요약 카드로 대체합니다")
+
     return {
         "title": title,
         "body": body,
         "category": label,
-        "article_images": article_data.get("images", []),
-        "article_image_items": article_data.get("image_items", []),
-        "article_publisher": article_data.get("publisher", ""),
+        "stock_image_items": stock_items,
+        "article_publisher": publisher,
         "article_url": article_data.get("url", "") or canonical_article_url(hot_url),
     }
 
 
-def make_article_image_html(image_item, publisher, article_url, issue_title):
-    """이미지 1장을 사진 출처(언론사 + 원문 링크)가 붙은 figure로 감쌉니다."""
+# ---------------------------------------------------------------------------
+# 무료 스톡 사진 (상업적 이용 가능 소스만) — 언론사 사진을 대신한다
+# ---------------------------------------------------------------------------
+def _make_stock_item(source, url, author, author_url, page_url, alt):
+    """스톡 사진 1장의 표시·출처 정보를 만듭니다."""
+    author = (author or "").strip()
+    return {
+        "url": url or "",
+        "author": author,
+        "author_url": author_url or "",
+        "source": source,
+        "source_url": page_url or "",
+        "license": STOCK_LICENSE_NOTE.get(source, ""),
+        "credit": "Photo by " + (author or "Unknown") + " on " + source,
+        "alt": (alt or "").strip(),
+    }
+
+
+def _fetch_unsplash(query, count=MAX_STOCK_IMAGES_PER_POST, timeout=15):
+    if not UNSPLASH_ACCESS_KEY:
+        return []
+    try:
+        response = requests.get(
+            "https://api.unsplash.com/search/photos",
+            params={
+                "query": query,
+                "per_page": count,
+                "orientation": "landscape",
+                "content_filter": "high",
+                "client_id": UNSPLASH_ACCESS_KEY,
+            },
+            timeout=timeout,
+        )
+        if response.status_code != 200:
+            print("[스톡] Unsplash HTTP " + str(response.status_code))
+            return []
+        items = []
+        for photo in response.json().get("results", []) or []:
+            urls = photo.get("urls") or {}
+            user = photo.get("user") or {}
+            items.append(_make_stock_item(
+                "Unsplash",
+                urls.get("regular") or urls.get("small"),
+                user.get("name", ""),
+                (user.get("links") or {}).get("html", ""),
+                (photo.get("links") or {}).get("html", ""),
+                photo.get("alt_description") or "",
+            ))
+        return [item for item in items if item["url"]]
+    except Exception as e:
+        print("[스톡] Unsplash 오류: " + str(e)[:120])
+        return []
+
+
+def _fetch_pexels(query, count=MAX_STOCK_IMAGES_PER_POST, timeout=15):
+    if not PEXELS_API_KEY:
+        return []
+    try:
+        response = requests.get(
+            "https://api.pexels.com/v1/search",
+            headers={"Authorization": PEXELS_API_KEY},
+            params={"query": query, "per_page": count, "orientation": "landscape"},
+            timeout=timeout,
+        )
+        if response.status_code != 200:
+            print("[스톡] Pexels HTTP " + str(response.status_code))
+            return []
+        items = []
+        for photo in response.json().get("photos", []) or []:
+            sizes = photo.get("src") or {}
+            items.append(_make_stock_item(
+                "Pexels",
+                sizes.get("large") or sizes.get("original"),
+                photo.get("photographer", ""),
+                photo.get("photographer_url", ""),
+                photo.get("url", ""),
+                photo.get("alt") or "",
+            ))
+        return [item for item in items if item["url"]]
+    except Exception as e:
+        print("[스톡] Pexels 오류: " + str(e)[:120])
+        return []
+
+
+def _fetch_pixabay(query, count=MAX_STOCK_IMAGES_PER_POST, timeout=15):
+    if not PIXABAY_API_KEY:
+        return []
+    try:
+        response = requests.get(
+            "https://pixabay.com/api/",
+            params={
+                "key": PIXABAY_API_KEY,
+                "q": query,
+                "image_type": "photo",
+                "orientation": "horizontal",
+                "per_page": max(3, count),
+                "safesearch": "true",
+            },
+            timeout=timeout,
+        )
+        if response.status_code != 200:
+            print("[스톡] Pixabay HTTP " + str(response.status_code))
+            return []
+        items = []
+        for hit in response.json().get("hits", []) or []:
+            items.append(_make_stock_item(
+                "Pixabay",
+                hit.get("largeImageURL") or hit.get("webformatURL"),
+                hit.get("user", ""),
+                "https://pixabay.com/users/" + str(hit.get("user", "")) + "-" + str(hit.get("user_id", "")) if hit.get("user_id") else "",
+                hit.get("pageURL", ""),
+                hit.get("tags") or "",
+            ))
+        return [item for item in items if item["url"]]
+    except Exception as e:
+        print("[스톡] Pixabay 오류: " + str(e)[:120])
+        return []
+
+
+def search_stock_images(query, count=MAX_STOCK_IMAGES_PER_POST, timeout=15):
+    """무료 스톡(Unsplash → Pexels → Pixabay)에서 상업적 이용 가능한 사진을 찾습니다."""
+    query = (query or "").strip()
+    if not query:
+        return []
+    for name, fetcher in (("Unsplash", _fetch_unsplash), ("Pexels", _fetch_pexels), ("Pixabay", _fetch_pixabay)):
+        images = fetcher(query, count, timeout=timeout)
+        if images:
+            print("[스톡] " + name + " '" + query + "' " + str(len(images)) + "장")
+            return images
+    return []
+
+
+def stock_query_chain(label, ai_query=""):
+    """AI가 제안한 검색어 → 라벨별 폴백 → 기본 폴백 순서로 스톡 검색어를 만듭니다."""
+    chain = []
+    ai_query = (ai_query or "").strip()
+    if ai_query:
+        chain.append(ai_query)
+    for query in STOCK_QUERY_BY_LABEL.get((label or "").strip(), []):
+        if query not in chain:
+            chain.append(query)
+    for query in STOCK_QUERY_BY_LABEL["기본"]:
+        if query not in chain:
+            chain.append(query)
+    return chain
+
+
+def pick_stock_images(queries, count=MAX_STOCK_IMAGES_PER_POST, timeout=15):
+    """검색어 후보를 차례대로 시도해 중복 없는 스톡 사진 1~2장을 고릅니다."""
+    used = set(load_used_images())
+    found = []
+    for query in queries or []:
+        if len(found) >= count:
+            break
+        for item in search_stock_images(query, count, timeout=timeout):
+            if len(found) >= count:
+                break
+            base = item["url"].split("?")[0]
+            if item["url"] in used or base in used:
+                continue
+            found.append(item)
+            used.add(item["url"])
+            used.add(base)
+    for item in found:
+        save_used_image(item["url"])
+        save_used_image(item["url"].split("?")[0])
+    return found
+
+
+def make_stock_image_html(image_item, issue_title):
+    """스톡 사진 1장을 정확한 출처·라이선스 캡션이 붙은 figure로 감쌉니다."""
     if not image_item:
         return ""
-    image_url = image_item.get("url", "") if isinstance(image_item, dict) else str(image_item)
-    caption = image_item.get("caption", "") if isinstance(image_item, dict) else ""
-    credit = (image_item.get("credit", "") if isinstance(image_item, dict) else "") or publisher or "원문 기사"
+    image_url = image_item.get("url", "")
+    if not image_url:
+        return ""
+    credit = image_item.get("credit") or ("Photo by Unknown on " + image_item.get("source", "Stock"))
+    page_url = image_item.get("source_url", "")
+    license_name = image_item.get("license", "")
+    alt_text = html_lib.escape((image_item.get("alt") or issue_title or "")[:90], quote=True)
 
-    alt_text = html_lib.escape((caption or issue_title)[:80], quote=True)
     html = '<figure style="margin:28px 0;text-align:center;">'
     html += '<img src="' + html_lib.escape(image_url, quote=True) + '" alt="' + alt_text + '" loading="lazy" style="max-width:100%;height:auto;border-radius:8px;"/>'
     html += '<figcaption style="font-size:12px;color:#888;line-height:1.7;margin-top:8px;">'
-    html += '사진 출처: ' + html_lib.escape(credit)
-    if article_url:
-        html += ' (<a href="' + html_lib.escape(article_url, quote=True) + '" target="_blank" rel="noopener nofollow" style="color:#888;">원문 기사 보기</a>)'
-    if caption:
-        html += '<br/>' + html_lib.escape(caption)
+    if page_url:
+        html += '<a href="' + html_lib.escape(page_url, quote=True) + '" target="_blank" rel="noopener nofollow" style="color:#888;">' + html_lib.escape(credit) + '</a>'
+    else:
+        html += html_lib.escape(credit)
+    if license_name:
+        html += ' · ' + html_lib.escape(license_name) + ' (상업적 이용 가능)'
+    html += '<br/>이미지는 주제를 설명하기 위한 무료 스톡 사진입니다.'
     html += '</figcaption></figure>\n'
     return html
 
 
-def make_last_paragraph_html(publisher, article_url):
-    """글 하단의 출처·저작권 안내 블록."""
+def make_summary_card_html(title, label="", publisher=""):
+    """스톡 사진을 못 가져왔을 때 쓰는 자체 제작 요약 카드(HTML/CSS).
+
+    사진 파일을 새로 호스팅할 곳이 없어도 100% 합법으로 들어가는 시각 요소다.
+    """
+    chip = html_lib.escape((label or "오늘의 이슈").strip())
+    safe_title = html_lib.escape((title or "").strip()[:120])
+    publisher_text = html_lib.escape((publisher or "").strip())
+    html = '<figure style="margin:28px 0;">'
+    html += '<div style="background:linear-gradient(135deg,#1f2a44 0%,#33456b 100%);border-radius:14px;padding:34px 28px;text-align:left;">'
+    html += '<div style="display:inline-block;background:rgba(255,255,255,0.16);color:#fff;font-size:12px;letter-spacing:1px;border-radius:999px;padding:5px 12px;">' + chip + '</div>'
+    html += '<p style="color:#fff;font-size:24px;font-weight:700;line-height:1.45;margin:16px 0 0;word-break:keep-all;">' + safe_title + '</p>'
+    html += '<p style="color:rgba(255,255,255,0.72);font-size:13px;margin:18px 0 0;">' + TODAY + ((" · " + publisher_text) if publisher_text else "") + '</p>'
+    html += '</div>'
+    html += '<figcaption style="font-size:12px;color:#888;line-height:1.7;margin-top:8px;text-align:center;">자체 제작 요약 카드 — 인사플레이어</figcaption>'
+    html += '</figure>\n'
+    return html
+
+
+def make_last_paragraph_html(publisher, article_url, image_note=""):
+    """글 하단의 참고 기사·작성 방식·이미지 출처 안내 블록."""
     html = '<div style="font-size:12px;color:#888;line-height:1.8;margin-top:40px;border-top:1px solid #eee;padding-top:14px;">'
     if article_url:
         link_text = (publisher + " 원문 기사") if publisher else "원문 기사"
-        html += '<p style="margin:0 0 8px;">참고 기사 출처: <a href="' + html_lib.escape(article_url, quote=True) + '" target="_blank" rel="noopener nofollow" style="color:#888;">' + html_lib.escape(link_text) + '</a></p>'
-    html += '<p style="margin:0 0 8px;">이 글은 위 기사가 전하는 내용을 보도·인용해 정보를 전달할 목적으로 작성되었습니다. 인용된 사진과 기사의 저작권은 해당 언론사와 원작자에게 있습니다.</p>'
-    html += '<p style="margin:0;">사진 사용에 문제가 있다고 판단되시면 댓글로 알려 주시면 확인 후 즉시 삭제하거나 교체하겠습니다.</p>'
+        html += '<p style="margin:0 0 8px;">참고 기사: <a href="' + html_lib.escape(article_url, quote=True) + '" target="_blank" rel="noopener nofollow" style="color:#888;">' + html_lib.escape(link_text) + '</a></p>'
+    source_text = (publisher + "의 보도") if publisher else "보도"
+    html += '<p style="margin:0 0 8px;">이 글은 ' + TODAY + ' ' + html_lib.escape(source_text) + '를 참고해, 공개된 사실을 바탕으로 맥락과 해설을 덧붙여 새로 쓴 글입니다. 보도에 없는 내용은 더하지 않았습니다.</p>'
+    if image_note:
+        html += '<p style="margin:0 0 8px;">' + html_lib.escape(image_note) + '</p>'
+    html += '<p style="margin:0;">내용에 사실과 다른 부분이 있으면 댓글로 알려 주세요. 확인 후 바로잡겠습니다.</p>'
     html += '</div>'
     return html
 
 
 def body_to_html(body, post_data):
-    image_items = post_data.get("article_image_items") or [
-        {"url": url, "caption": "", "credit": ""} for url in post_data.get("article_images", [])
-    ]
+    image_items = post_data.get("stock_image_items") or []
     article_publisher = post_data.get("article_publisher", "")
     article_url = post_data.get("article_url", "")
     issue_title = post_data["title"]
+    label = post_data.get("category", "")
 
     html = ""
 
@@ -882,9 +1215,11 @@ def body_to_html(body, post_data):
     if article_url:
         html += "<!-- source-url: " + article_url.replace("--", "-") + " -->\n"
 
-    # 1번째 대표 이미지 (상단 배치)
+    # 1번째 스톡 사진 (상단 배치). 사진이 없으면 자체 제작 요약 카드로 대신한다.
     if image_items:
-        html += make_article_image_html(image_items[0], article_publisher, article_url, issue_title)
+        html += make_stock_image_html(image_items[0], issue_title)
+    else:
+        html += make_summary_card_html(issue_title, label, article_publisher)
 
     # 본문 단락 변환 + [IMAGE_2]/[IMAGE_3] 위치에 이미지 삽입 (문단 텍스트는 보존)
     paragraphs = body.split("\n")
@@ -900,16 +1235,25 @@ def body_to_html(body, post_data):
                 continue
             if token == "[IMAGE_2]":
                 if len(image_items) > 1:
-                    html += make_article_image_html(image_items[1], article_publisher, article_url, issue_title)
+                    html += make_stock_image_html(image_items[1], issue_title)
                 continue
             if token == "[IMAGE_3]":
                 if len(image_items) > 2:
-                    html += make_article_image_html(image_items[2], article_publisher, article_url, issue_title)
+                    html += make_stock_image_html(image_items[2], issue_title)
                 continue
             html += f'<p style="line-height:1.85;font-size:16px;color:#222;margin:18px 0;word-break:keep-all;">{html_lib.escape(token)}</p>\n'
 
-    # 하단 참고 기사 출처·저작권 안내
-    html += make_last_paragraph_html(article_publisher, article_url)
+    # 하단 참고 기사·작성 방식·이미지 출처 안내
+    if image_items:
+        sources = []
+        for item in image_items:
+            name = item.get("source", "")
+            if name and name not in sources:
+                sources.append(name)
+        image_note = "사진: " + "·".join(sources) + " 무료 스톡 이미지(상업적 이용 가능). 사진별 출처와 라이선스는 각 사진 캡션에 표기했습니다."
+    else:
+        image_note = "이미지: 자체 제작 요약 카드."
+    html += make_last_paragraph_html(article_publisher, article_url, image_note)
 
     return html
 
