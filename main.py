@@ -781,15 +781,34 @@ def _image_match_text(img):
     return " ".join(parts).lower()
 
 
-def score_image_relevance(img, terms):
-    """How well an image's alt/description/tags match the topic keywords."""
+IMAGE_PENALTY_TERMS = {
+    "massage", "spa", "salon", "acupuncture", "chiropractor", "surgery",
+    "crutches", "bandage", "wheelchair",
+}
+IMAGE_ACTION_TERMS = {
+    "raise", "stretch", "exercise", "squat", "walk", "run", "balance",
+    "press", "slide", "lift", "step", "stand", "sit", "bend", "reach",
+}
+
+
+def score_image_relevance(img, terms, query=""):
+    """How well an image's alt/description/tags match the topic keywords.
+
+    A photo that only shows passive treatment ("massage", "spa") loses points
+    unless the query itself asked for it, because these posts teach the reader
+    to move, not to be treated.
+    """
     text = _image_match_text(img)
     if not text.strip():
         return 0
     matched = sum(1 for term in terms if term and term in text)
     if matched and img.get("alt"):
         matched += 1
-    return matched
+    query_words = set((query or "").lower().split())
+    for term in IMAGE_PENALTY_TERMS - query_words:
+        if term in text:
+            matched -= 3
+    return max(0, matched)
 
 
 def get_images_unsplash(keyword, count=IMAGE_POOL_SIZE):
@@ -950,33 +969,37 @@ def get_images_for_topic(topic, limit=1):
         terms |= {word.lower() for word in re.findall(r"[a-zA-Z]{3,}", query)}
     terms -= {"the", "and", "with", "for", "your", "from"}
 
-    chosen = []
+    candidates = []
     seen_urls = set()
-    best_any = None
-    best_any_score = -1
-    for query in queries:
+    fallback = None
+    fallback_score = -1
+    for order, query in enumerate(queries):
         pool = get_image_candidates(query, all_sources=True)
         if not pool:
             continue
-        scored = sorted(pool, key=lambda img: score_image_relevance(img, terms), reverse=True)
+        scored = sorted(pool, key=lambda img: score_image_relevance(img, terms, query), reverse=True)
         best = dict(scored[0])
         best["query"] = query
-        best_score = score_image_relevance(best, terms)
-        if best_score > best_any_score:
-            best_any, best_any_score = best, best_score
-        if best_score <= 0:
-            print("[Image] No matching description for '" + query + "' - next query")
+        best_score = score_image_relevance(best, terms, query)
+        if best_score > fallback_score:
+            fallback, fallback_score = best, best_score
+        if best_score <= 0 or best["url"] in seen_urls:
+            if best_score <= 0:
+                print("[Image] No matching description for '" + query + "' - next query")
             continue
-        if best["url"] in seen_urls:
-            continue
-        chosen.append(best)
+        text = _image_match_text(best)
+        action_hit = any(word in text for word in IMAGE_ACTION_TERMS if word in query.lower())
+        candidates.append((best_score, action_hit, -order, best))
         seen_urls.add(best["url"])
-        if len(chosen) >= limit:
-            break
 
-    if not chosen and best_any:
-        print("[Image] No description matched - keeping best result for '" + best_any["query"] + "'")
-        chosen = [best_any]
+    if candidates:
+        candidates.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
+        chosen = [item[3] for item in candidates]
+    elif fallback:
+        print("[Image] No description matched - keeping best result for '" + fallback["query"] + "'")
+        chosen = [fallback]
+    else:
+        chosen = []
 
     chosen = chosen[:limit]
     for index, image in enumerate(chosen):
