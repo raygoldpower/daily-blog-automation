@@ -6,6 +6,8 @@ from datetime import datetime
 import json
 import re
 
+from topics_daily import DAILY_TOPICS
+
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
@@ -28,7 +30,7 @@ SPORT_EMOJI = {
     "Muscle Science": "💪", "Rehab": "🩺", "Nutrition": "🥗", "Sports Psychology": "🧠",
     "Conditioning": "🔥", "Mobility": "🤸", "Physiology": "🫀", "Physical Therapy": "🏥",
     "Biomechanics": "⚙️", "Anatomy": "🦴", "Body Balance": "⚖️", "Sports Medicine": "🩻",
-    "Cross-Sport": "🌐",
+    "Cross-Sport": "🌐", "생활 통증": "🩺",
 }
 
 # Korean blog labels (the sport names in CHAINS/seeds stay English for logic).
@@ -50,444 +52,52 @@ def sport_label(name):
 
 
 # ---------------------------------------------------------------------------
-# Cross-sport topic system
+# Everyday-signal topic system
 #
-# Every topic links one shared movement / posture principle across two or more
-# sports to the anatomy that pays for it, the injury it causes, and a short
-# rehab plan.  "Chains" hold the shared science; "seeds" hold the sport pairing,
-# the hook, and three concrete image search queries:
-#   1) the problem scene, 2) the anatomy or movement, 3) the rehab exercise.
-# Topics are never recycled: pick_topic() filters them against the live Blogger
-# post list and used_topics.json, and asks the LLM for a brand-new topic once the
-# seed pool runs out.
+# One post = one everyday signal (a pain, a posture, a foot / knee / hip / back
+# / shoulder complaint), the movement principle behind it, a 10-second self
+# check and a one-minute fix.  No more mechanical "sport A + sport B" pairing:
+# readers did not feel those combinations, so the pool in topics_daily.py holds
+# single, sharp, everyday complaints that fit the UM Sports world of feet,
+# insoles, weight transfer and movement.
+#
+# Topics are never recycled: choose_topic() filters them against the live
+# Blogger post list and the topic-id marker written into each post, and asks
+# the LLM for a brand-new everyday signal once the seed pool runs out.
 # ---------------------------------------------------------------------------
-
-CHAINS = {
-    "rotation": {
-        "series": "Rotation Science",
-        "principle": "Rotational sports load the mid-back and hips like a wound spring, then release that energy into the arms, the bat or the club.",
-        "anatomy": "thoracic spine rotation, hip internal and external rotators, obliques",
-        "injury": "lumbar facet irritation and rotator-cuff overload",
-        "rehab": "open-book thoracic rotations, half-kneeling Pallof press, 90/90 hip switches",
-        "terms": ["rotation", "thoracic", "spine", "hip", "oblique", "swing", "serve", "trunk"],
-    },
-    "overhead": {
-        "series": "Overhead Science",
-        "principle": "An arm only reaches overhead as freely as the shoulder blade and mid-back beneath it allow.",
-        "anatomy": "scapular upward rotation, serratus anterior, lower trapezius, rotator cuff",
-        "injury": "subacromial impingement and biceps tendon irritation",
-        "rehab": "wall slides, banded serratus punches, prone Y-raises",
-        "terms": ["overhead", "shoulder", "scapula", "rotator", "cuff", "impingement", "arm"],
-    },
-    "landing": {
-        "series": "Landing Science",
-        "principle": "Every jump ends in a landing, and the knee pays whenever the hips and ankles refuse to share the load.",
-        "anatomy": "gluteus medius, hip adductors, ankle dorsiflexors, quadriceps",
-        "injury": "ACL strain and patellofemoral pain",
-        "rehab": "lateral band walks, split squats, drop landings with knee tracking",
-        "terms": ["landing", "knee", "jump", "glute", "acl", "quad", "hip"],
-    },
-    "sprint": {
-        "series": "Sprint Science",
-        "principle": "Top speed is produced at the hip, which is exactly where the hamstring tears when the tissue is not ready for it.",
-        "anatomy": "biceps femoris, gluteus maximus, adductor magnus",
-        "injury": "hamstring strain and proximal hamstring tendon pain",
-        "rehab": "Nordic hamstring curls, hip hinges, progressive sprint drills",
-        "terms": ["sprint", "hamstring", "hip", "speed", "running", "thigh", "stride"],
-    },
-    "pushoff": {
-        "series": "Calf and Achilles",
-        "principle": "Every push-off rolls through the calf and Achilles, a spring that stiffens with each unsupported step.",
-        "anatomy": "gastrocnemius, soleus, Achilles tendon, foot arch",
-        "injury": "Achilles tendinopathy and plantar heel pain",
-        "rehab": "slow heel raises, bent-knee soleus raises, calf stretches off a step",
-        "terms": ["calf", "achilles", "ankle", "heel", "push", "foot"],
-    },
-    "cutting": {
-        "series": "Change of Direction",
-        "principle": "Stopping and cutting is a hip-and-ankle job; when either gives out, the groin or the ankle sprains.",
-        "anatomy": "hip abductors and adductors, peroneals, gluteus medius",
-        "injury": "groin strain and lateral ankle sprain",
-        "rehab": "side shuffles, Copenhagen adductor drills, single-leg hop-and-stick",
-        "terms": ["cut", "ankle", "groin", "adductor", "hip", "lunge", "sprain"],
-    },
-    "hinge": {
-        "series": "Hip Hinge",
-        "principle": "Bending from the hips protects the back; bending from the back is what overloads discs and spinal joints.",
-        "anatomy": "gluteus maximus, hamstrings, lumbar erectors, deep core",
-        "injury": "disc irritation and low-back strain",
-        "rehab": "dowel hip hinges, Romanian deadlifts, cat-camel",
-        "terms": ["hinge", "back", "hip", "deadlift", "spine", "glute", "posture"],
-    },
-    "bracing": {
-        "series": "Breathing and Bracing",
-        "principle": "Pressure management, not a visible six-pack, is what keeps the spine still under load.",
-        "anatomy": "diaphragm, transversus abdominis, pelvic floor, multifidus",
-        "injury": "rib-flare pain, low-back strain and leaking under load",
-        "rehab": "90/90 breathing, dead bugs, suitcase carries",
-        "terms": ["breathing", "core", "bracing", "diaphragm", "spine", "rib", "pressure"],
-    },
-    "elbow": {
-        "series": "Elbow and Grip",
-        "principle": "The elbow is the middleman: it fails when the shoulder and grip stop sharing the load.",
-        "anatomy": "wrist extensors, forearm flexors, rotator cuff, scapular stabilizers",
-        "injury": "tennis elbow, golfer's elbow and wrist tendinopathy",
-        "rehab": "eccentric wrist extension, grip carries, banded scapular rows",
-        "terms": ["elbow", "wrist", "grip", "forearm", "tendon", "tennis", "shoulder"],
-    },
-    "dorsiflexion": {
-        "series": "Ankle Mobility",
-        "principle": "A stiff ankle sends the knee inward and the heel up early, in every sport that runs, jumps or squats.",
-        "anatomy": "soleus, gastrocnemius, ankle joint capsule, foot arch",
-        "injury": "patellar tendon pain and Achilles overload",
-        "rehab": "knee-to-wall ankle drills, heel-elevated squats, soleus stretches",
-        "terms": ["ankle", "dorsiflexion", "knee", "calf", "squat", "heel"],
-    },
-    "balance": {
-        "series": "Single-Leg Balance",
-        "principle": "Balance is a skill stored in the ankle, the hip and the brain, and it fades when it is never trained.",
-        "anatomy": "peroneals, gluteus medius, ankle proprioceptors",
-        "injury": "recurrent ankle sprains and knee instability",
-        "rehab": "single-leg balance reaches, eyes-closed balance, hop-and-stick",
-        "terms": ["balance", "ankle", "sprain", "single", "leg", "stability", "knee"],
-    },
-    "neck": {
-        "series": "Head and Neck",
-        "principle": "Where the head goes, the neck and shoulder follow, whether the load is a barbell, a bike or a desk.",
-        "anatomy": "deep neck flexors, upper trapezius, thoracic extensors",
-        "injury": "neck strain, cervicogenic headache and referred shoulder pain",
-        "rehab": "chin tucks, thoracic extension over a chair, prone Y-raises",
-        "terms": ["neck", "head", "posture", "trapezius", "shoulder", "desk", "spine"],
-    },
-}
-
-TOPIC_SEEDS = [
-    # ---------------- rotation ----------------
-    {
-        "chain": "rotation",
-        "title": "Golf and Baseball Both Blame the Lower Back. The Real Culprit Is Your Mid-Back",
-        "keyword": "golf baseball thoracic rotation back pain",
-        "sports": "golf and baseball",
-        "focus": "the golf swing and the baseball swing both lose separation between hips and shoulders, so the lower back absorbs the rotation instead",
-        "image_queries": ["golfer back pain swing", "thoracic spine anatomy muscles", "open book thoracic rotation exercise"],
-    },
-    {
-        "chain": "rotation",
-        "title": "Tennis Serves and Volleyball Spikes Break the Same Shoulder",
-        "keyword": "tennis serve volleyball spike shoulder impingement",
-        "sports": "tennis and volleyball",
-        "focus": "both motions need shoulder external rotation plus upward rotation of the shoulder blade, and when the blade stops moving the front of the shoulder gets pinched",
-        "image_queries": ["tennis serve shoulder", "shoulder rotator cuff anatomy", "band external rotation exercise"],
-    },
-    {
-        "chain": "rotation",
-        "title": "A Badminton Smash and a Fastball Live or Die on the Same Twenty Degrees",
-        "keyword": "badminton smash baseball pitching shoulder rotation",
-        "sports": "badminton and baseball",
-        "focus": "the smash and the pitch both whip the arm through a small arc of shoulder external rotation built on trunk sequencing",
-        "image_queries": ["badminton smash player", "shoulder joint anatomy", "banded shoulder throw exercise"],
-    },
-    {
-        "chain": "rotation",
-        "title": "Golfers and Lifters Both Need to Stop Rotation, Not Add More of It",
-        "keyword": "anti rotation core golf weightlifting",
-        "sports": "golf and weightlifting",
-        "focus": "the golfer's back and the lifter's back both fail when the trunk cannot resist rotation while the hips move",
-        "image_queries": ["golf swing core stability", "obliques torso anatomy", "pallof press exercise"],
-    },
-    # ---------------- overhead ----------------
-    {
-        "chain": "overhead",
-        "title": "Two Overhead Athletes, One Stiff Shoulder Blade: Volleyball and Swimming",
-        "keyword": "volleyball spike swimming freestyle shoulder mobility",
-        "sports": "volleyball and swimming",
-        "focus": "the spike and the freestyle pull both stall when the shoulder blade stops rotating upward with the arm",
-        "image_queries": ["volleyball spike jump", "scapula shoulder blade anatomy", "wall slide shoulder exercise"],
-    },
-    {
-        "chain": "overhead",
-        "title": "Your Overhead Press Stalls Exactly Where Your Tennis Serve Hurts",
-        "keyword": "overhead press tennis serve shoulder mobility",
-        "sports": "weightlifting and tennis",
-        "focus": "a rack position and a serve both demand full overhead reach, and both compensate through the lower back when the shoulder cannot get there",
-        "image_queries": ["overhead press barbell", "shoulder range of motion anatomy", "serratus anterior wall slide"],
-    },
-    {
-        "chain": "overhead",
-        "title": "Badminton Clears and Pitching Both Start in the Mid-Back, Not the Arm",
-        "keyword": "badminton clear baseball pitching thoracic extension",
-        "sports": "badminton and baseball",
-        "focus": "an overhead clear and a pitch both need thoracic extension before the arm can go up, so a rounded mid-back turns into shoulder pain",
-        "image_queries": ["badminton overhead shot", "thoracic spine extension anatomy", "foam roller thoracic extension"],
-    },
-    # ---------------- landing ----------------
-    {
-        "chain": "landing",
-        "title": "Basketball and Volleyball Knees Fail on the Way Down, Not the Way Up",
-        "keyword": "basketball volleyball landing knee pain",
-        "sports": "basketball and volleyball",
-        "focus": "rebounding and blocking both end in a one-leg landing where the knee drifts inward if the glutes and ankle do not hold",
-        "image_queries": ["basketball rebound landing", "gluteus medius hip anatomy", "lateral band walk exercise"],
-    },
-    {
-        "chain": "landing",
-        "title": "Soccer Headers and Badminton Lunges Share a Knee-Wrecking Habit",
-        "keyword": "soccer header badminton lunge knee",
-        "sports": "soccer and badminton",
-        "focus": "the jump header and the deep lunge both load a bent knee that is already drifting toward the midline",
-        "image_queries": ["soccer header jump", "knee joint anatomy cartilage", "split squat knee tracking exercise"],
-    },
-    {
-        "chain": "landing",
-        "title": "Trail Running Descents and Basketball Landings Hammer the Same Knee",
-        "keyword": "trail running downhill basketball landing knee",
-        "sports": "running and basketball",
-        "focus": "downhill running and rebounding both turn gravity into a knee load that the quadriceps must absorb eccentrically",
-        "image_queries": ["trail running downhill", "quadriceps muscle anatomy", "drop landing exercise"],
-    },
-    # ---------------- sprint ----------------
-    {
-        "chain": "sprint",
-        "title": "Runners and Soccer Players Tear the Same Hamstring at Full Speed",
-        "keyword": "running soccer hamstring strain sprint",
-        "sports": "running and soccer",
-        "focus": "the last stride before top speed stretches the hamstring while it is still contracting, and that is where the strain happens",
-        "image_queries": ["sprinter running stride", "hamstring muscle anatomy thigh", "nordic hamstring curl exercise"],
-    },
-    {
-        "chain": "sprint",
-        "title": "The First Three Steps Are Where Baseball and Tennis Hamstrings Go",
-        "keyword": "baseball baserunning tennis first step hamstring",
-        "sports": "baseball and tennis",
-        "focus": "a stolen base and a split-step recovery both explode out of a hip hinge, loading the hamstring before it warms up",
-        "image_queries": ["baseball player running bases", "hamstring tendon anatomy", "hip hinge sprint drill"],
-    },
-    {
-        "chain": "sprint",
-        "title": "Basketball Fast Breaks and 100-Meter Starts Fail in the Same Place",
-        "keyword": "basketball fast break sprint start hamstring",
-        "sports": "basketball and running",
-        "focus": "a fast break and a block start both ask for a long, aggressive first push the hamstring rarely trains for",
-        "image_queries": ["basketball fast break dribble", "gluteus maximus anatomy", "sprint start drill"],
-    },
-    # ---------------- pushoff ----------------
-    {
-        "chain": "pushoff",
-        "title": "Badminton Footwork and Long Runs Share the Same Achilles Risk",
-        "keyword": "badminton footwork running achilles tendon",
-        "sports": "badminton and running",
-        "focus": "repeated push-offs with a nearly straight knee load the Achilles in the same narrow band in both sports",
-        "image_queries": ["badminton footwork lunge", "achilles tendon anatomy calf", "slow heel raise exercise"],
-    },
-    {
-        "chain": "pushoff",
-        "title": "Volleyball Approach Jumps and Hill Sprints Load the Calf the Same Way",
-        "keyword": "volleyball jump running calf strain",
-        "sports": "volleyball and running",
-        "focus": "the last two steps of a volleyball approach and a hill sprint both ask the calf to store and return energy at speed",
-        "image_queries": ["volleyball approach jump", "calf muscle anatomy", "bent knee soleus raise"],
-    },
-    {
-        "chain": "pushoff",
-        "title": "The Split Step: Why Tennis and Sprinters Load the Calf Identically",
-        "keyword": "tennis split step sprint calf Achilles",
-        "sports": "tennis and running",
-        "focus": "the split step and the sprint start both land on the forefoot and push off before the heel ever settles",
-        "image_queries": ["tennis split step ready position", "foot arch anatomy", "calf stretch step exercise"],
-    },
-    # ---------------- cutting ----------------
-    {
-        "chain": "cutting",
-        "title": "Soccer Cuts and Basketball Drives Sprain the Same Ankle",
-        "keyword": "soccer cutting basketball ankle sprain",
-        "sports": "soccer and basketball",
-        "focus": "planting to cut and planting to drive both roll the ankle over the outside edge when the hip cannot control the leg",
-        "image_queries": ["soccer player cutting direction", "ankle ligaments anatomy", "side shuffle exercise"],
-    },
-    {
-        "chain": "cutting",
-        "title": "Tennis and Badminton Groins Fail on the Same Push",
-        "keyword": "tennis badminton groin strain adductor",
-        "sports": "tennis and badminton",
-        "focus": "the wide lateral lunge in both sports stretches the adductors while they are braking hard",
-        "image_queries": ["tennis lateral lunge shot", "adductor muscle anatomy groin", "copenhagen adductor exercise"],
-    },
-    {
-        "chain": "cutting",
-        "title": "Base Stealing and a Soccer Turn Need the Same Hip Control",
-        "keyword": "baseball baserunning soccer turn hip stability",
-        "sports": "baseball and soccer",
-        "focus": "an explosive first move and a sharp turn both depend on a hip that can hold the pelvis steady while the leg swings",
-        "image_queries": ["baseball player stealing base", "hip stability anatomy", "single leg hop stick exercise"],
-    },
-    # ---------------- hinge ----------------
-    {
-        "chain": "hinge",
-        "title": "The Deadlift and the Golf Address Position Ask the Same Thing of Your Back",
-        "keyword": "deadlift golf setup hip hinge back pain",
-        "sports": "weightlifting and golf",
-        "focus": "a heavy pull and a golf setup both start from a hip hinge, and both punish a spine that rounds to get there",
-        "image_queries": ["barbell deadlift setup", "hip hinge anatomy back muscles", "dowel hip hinge drill"],
-    },
-    {
-        "chain": "hinge",
-        "title": "Defensive Slides and Deadlifts Both Break When You Round Your Back",
-        "keyword": "basketball defensive stance deadlift back",
-        "sports": "basketball and weightlifting",
-        "focus": "a low defensive stance and a heavy pull both need a long neutral spine held against gravity",
-        "image_queries": ["basketball defensive stance", "lumbar spine anatomy", "romanian deadlift exercise"],
-    },
-    {
-        "chain": "hinge",
-        "title": "Cleaning a Barbell and Digging a Badminton Shot Use One Hip Hinge",
-        "keyword": "weightlifting clean badminton low shot hip hinge",
-        "sports": "weightlifting and badminton",
-        "focus": "the bottom of a clean and a low net shot both come from hips pushed back, not from the lower back folding",
-        "image_queries": ["barbell clean weightlifting", "gluteus maximus hamstring anatomy", "cat camel back exercise"],
-    },
-    # ---------------- bracing ----------------
-    {
-        "chain": "bracing",
-        "title": "Holding Your Breath Wrong Wrecks Lifts and Swim Sets Alike",
-        "keyword": "breathing squat swimming bracing core pressure",
-        "sports": "weightlifting and swimming",
-        "focus": "a heavy squat and a hard swim interval both need pressure managed against the spine instead of breath held in the chest",
-        "image_queries": ["barbell squat weightlifting", "diaphragm core anatomy", "90 90 breathing exercise"],
-    },
-    {
-        "chain": "bracing",
-        "title": "Golfers and Runners Both Lose Power When They Breathe Upward",
-        "keyword": "golf breathing running rib flare core",
-        "sports": "golf and running",
-        "focus": "a golf backswing and a hard run both push the ribs up and the pelvis forward when the diaphragm stops working as a brake",
-        "image_queries": ["golfer breathing swing", "rib cage diaphragm anatomy", "dead bug core exercise"],
-    },
-    {
-        "chain": "bracing",
-        "title": "Climbing Out of the Saddle and Front Squats Need the Same Brace",
-        "keyword": "cycling climbing front squat bracing core",
-        "sports": "cycling and weightlifting",
-        "focus": "a standing climb and a front squat both load a spine that has to stay stacked while the hips drive",
-        "image_queries": ["cyclist climbing standing", "transversus abdominis anatomy", "suitcase carry exercise"],
-    },
-    # ---------------- elbow ----------------
-    {
-        "chain": "elbow",
-        "title": "Tennis Elbow and Golfer's Elbow Are the Same Load Problem",
-        "keyword": "tennis elbow golfer elbow forearm tendinopathy",
-        "sports": "tennis and golf",
-        "focus": "the backhand and the golf grip both overload a forearm that is already compensating for a quiet shoulder and trunk",
-        "image_queries": ["tennis backhand grip", "forearm muscle anatomy elbow", "eccentric wrist extension exercise"],
-    },
-    {
-        "chain": "elbow",
-        "title": "Badminton Grip Pressure and Baseball Throws Wear the Same Elbow",
-        "keyword": "badminton grip baseball throwing elbow pain",
-        "sports": "badminton and baseball",
-        "focus": "a tight grip and a hard throw both send force through an elbow that the shoulder failed to absorb",
-        "image_queries": ["badminton racket grip", "elbow joint anatomy tendons", "grip carry exercise"],
-    },
-    {
-        "chain": "elbow",
-        "title": "Handlebar Grip and Front Rack Wrist Pain Share One Cause",
-        "keyword": "cycling handlebar front rack wrist pain",
-        "sports": "cycling and weightlifting",
-        "focus": "both positions lock the wrist in extension and blame the forearm for a shoulder that cannot rotate",
-        "image_queries": ["cyclist handlebar grip", "wrist anatomy tendons", "scapular row exercise band"],
-    },
-    # ---------------- dorsiflexion ----------------
-    {
-        "chain": "dorsiflexion",
-        "title": "Squatters and Runners Hit the Same Wall: An Ankle That Will Not Bend",
-        "keyword": "squat running ankle dorsiflexion knee",
-        "sports": "weightlifting and running",
-        "focus": "a deep squat and a running stride both need the knee to travel over the toes, which a stiff ankle refuses",
-        "image_queries": ["barbell squat depth", "ankle joint anatomy", "knee to wall ankle drill"],
-    },
-    {
-        "chain": "dorsiflexion",
-        "title": "Tennis and Badminton Players Lose Their Knees to a Stiff Ankle",
-        "keyword": "tennis badminton ankle mobility knee pain",
-        "sports": "tennis and badminton",
-        "focus": "lunging and split-stepping on a stiff ankle turns the knee inward on every wide ball",
-        "image_queries": ["badminton lunging player", "calf soleus anatomy", "heel elevated squat exercise"],
-    },
-    {
-        "chain": "dorsiflexion",
-        "title": "Cycling Cleats and Volleyball Blocks Both Punish a Stiff Ankle",
-        "keyword": "cycling cleat volleyball block ankle mobility",
-        "sports": "cycling and volleyball",
-        "focus": "a fixed cleat and a landing block both take the ankle's natural give away, so the knee takes it instead",
-        "image_queries": ["cycling shoe cleat pedal", "ankle dorsiflexion anatomy", "soleus stretch wall exercise"],
-    },
-    # ---------------- balance ----------------
-    {
-        "chain": "balance",
-        "title": "Soccer and Basketball Ankles Roll Because Balance Was Never Trained",
-        "keyword": "soccer basketball ankle sprain balance training",
-        "sports": "soccer and basketball",
-        "focus": "both sports land on one leg in traffic, and the ankle only holds if the balance system has rehearsed it",
-        "image_queries": ["soccer player balancing ball", "ankle proprioception anatomy", "single leg balance reach exercise"],
-    },
-    {
-        "chain": "balance",
-        "title": "Trail Runners and Tennis Players Share the Same Wobble",
-        "keyword": "trail running tennis balance ankle stability",
-        "sports": "running and tennis",
-        "focus": "roots, rocks and wide balls all demand a fast one-leg correction that a stable ankle makes automatic",
-        "image_queries": ["trail runner rocky path", "gluteus medius balance anatomy", "single leg hop stick exercise"],
-    },
-    {
-        "chain": "balance",
-        "title": "Volleyball Blocks and Badminton Lunges Need a One-Leg Brain",
-        "keyword": "volleyball badminton single leg balance knee",
-        "sports": "volleyball and badminton",
-        "focus": "a block landing and a deep lunge both leave the body on one leg with no time to think",
-        "image_queries": ["volleyball block net", "peroneal muscle anatomy ankle", "eyes closed balance exercise"],
-    },
-    # ---------------- neck ----------------
-    {
-        "chain": "neck",
-        "title": "Cyclists and Swimmers Both Crank Their Necks Into Extension",
-        "keyword": "cycling swimming neck pain posture",
-        "sports": "cycling and swimming",
-        "focus": "an aero position and a breathing turn both hold the neck in extension for minutes at a time, and the upper traps pay",
-        "image_queries": ["cyclist aero position neck", "cervical spine neck anatomy", "chin tuck exercise"],
-    },
-    {
-        "chain": "neck",
-        "title": "Looking Up to Rebound and Down to Hit Loads the Same Neck",
-        "keyword": "basketball rebounding baseball batting neck pain",
-        "sports": "basketball and baseball",
-        "focus": "one athlete stares at the rim, the other at the ball, and both hold the neck still while the trunk moves underneath",
-        "image_queries": ["basketball player looking up rebound", "neck muscle anatomy", "thoracic extension chair exercise"],
-    },
-    {
-        "chain": "neck",
-        "title": "Golfers Who Sit All Day Lose the Neck Rotation Their Swing Needs",
-        "keyword": "golf desk posture neck rotation thoracic",
-        "sports": "golf and desk work",
-        "focus": "eight hours of screen time stiffens the upper back and neck, so the swing finds rotation somewhere it should not",
-        "image_queries": ["office worker neck posture desk", "upper back neck anatomy", "prone y raise exercise"],
-    },
-]
 
 
 def _build_topics():
     series_counter = {}
     topics = []
-    for seed in TOPIC_SEEDS:
-        chain = CHAINS[seed["chain"]]
-        series = chain["series"]
-        series_counter[series] = series_counter.get(series, 0) + 1
-        episode = series_counter[series]
+    for seed in DAILY_TOPICS:
         topic = dict(seed)
-        topic.setdefault("sport", "Cross-Sport")
+        series = topic.get("series") or "생활 통증 신호"
+        series_counter[series] = series_counter.get(series, 0) + 1
         topic["series"] = series
-        topic["episode"] = episode
-        topic["topic_id"] = seed["chain"] + "-" + str(episode)
-        for key in ("principle", "anatomy", "injury", "rehab", "terms"):
-            topic.setdefault(key, chain[key])
+        topic["episode"] = series_counter[series]
+        topic["topic_id"] = "daily-" + str(topic.get("slug") or series_counter[series])
+        topic["sport"] = "생활 통증"
+        labels = ["생활 통증"]
+        for name in (topic.get("area"), topic.get("activity")):
+            if name and name not in labels:
+                labels.append(name)
+        topic["labels"] = labels[:4]
+        topic["sports"] = " · ".join(
+            x for x in (topic.get("area"), topic.get("activity")) if x
+        )
+        topic["image_queries"] = topic.get("image_queries") or []
+        topic["terms"] = sorted({
+            word.lower()
+            for query in topic["image_queries"]
+            for word in query.split()
+            if len(word) > 2
+        })
+        topic.setdefault("keyword", topic["title"])
+        topic.setdefault("hook", topic["title"])
+        topic.setdefault("check", "")
+        topic.setdefault("reason", "")
+        topic.setdefault("fix", [])
         topics.append(topic)
     return topics
 
@@ -929,28 +539,31 @@ def extract_json_object(raw):
 
 
 def generate_topic_with_llm(existing_titles):
-    """Ask the LLM for one brand-new cross-sport topic (used once seeds run out)."""
+    """Ask the LLM for one brand-new everyday signal (used once seeds run out)."""
     recent = [t for t in existing_titles if t][:60]
     existing_block = "\n".join("- " + t for t in recent) if recent else "(없음)"
     prompt = (
-        "당신은 스포츠 재활 블로그의 글감을 기획합니다.\n"
-        "이 블로그는 한국어로 발행하므로 제목과 설명은 자연스러운 한국어로 쓰세요.\n\n"
-        "두 가지 이상의 서로 다른 종목(야구, 골프, 테니스, 축구, 농구, 러닝, 수영, 배드민턴, "
-        "배구, 사이클, 역도, 사무직)이 공유하는 움직임·자세 원리 하나를 골라, 근육 해부학, "
-        "부상 기전, 짧은 재활 프로토콜로 이어지는 새 글감 하나를 만드세요.\n\n"
-        "제목 스타일: 호기심을 끄는 한 문장, 45자 이내, 이모지 없음, 읽기 편한 한국어.\n"
-        "keyword: 한국 독자가 검색할 법한 짧은 한국어 검색어(2~4단어).\n"
-        "image_queries: 짧은 영어 스톡사진 검색어 정확히 3개(이미지 검색은 영어로 해야 잘 나옵니다), 이 순서로:\n"
-        "  1) 실제 경기·자세 장면 (예: 'golfer back pain swing')\n"
-        "  2) 해부학·움직임 클로즈업 (예: 'thoracic spine anatomy')\n"
-        "  3) 재활·교정 운동 (예: 'open book thoracic rotation exercise')\n\n"
+        "당신은 생활·운동 통증을 다루는 한국어 블로그의 글감을 기획합니다.\n"
+        "독자 한 사람이 일상이나 운동에서 실제로 겪는 신호 하나만 골라, 그 원리와 "
+        "10초 자가 체크, 1분 해결 동작으로 이어지는 새 글감을 만드세요.\n\n"
+        "좋은 예: '달릴 때 무릎 안쪽이 시큰할 때', '아침 첫발 뒤꿈치가 찌를 때', "
+        "'오래 서 있으면 발바닥이 아플 때'.\n"
+        "금지: 두 종목을 억지로 엮는 제목('야구와 골프가 같은 어깨를 망친다'), "
+        "전문 용어 나열, 진단·완치 약속, 이미 있는 주제의 말 바꾸기.\n\n"
+        "제목은 45자 이내의 자연스러운 한국어 한 문장, 검색어는 2~4단어 한국어.\n"
+        "hook은 독자가 첫 문장에서 바로 얻을 한 줄 결론입니다.\n"
+        "check는 지금 10초 안에 해볼 수 있는 자가 체크 한 줄입니다.\n"
+        "reason은 왜 그런지 쉬운 말로 2~3문장, 같은 원리를 반복하지 않습니다.\n"
+        "fix는 오늘 1분 안에 할 동작 1~2개입니다.\n"
+        "image_queries는 무료 스톡사진 검색어 정확히 2개(영어, 구체적인 장면): "
+        "1) 독자가 겪는 장면 2) 해결 동작 장면.\n\n"
         "이미 발행한 주제는 재사용하거나 살짝 바꿔 쓰지 마세요:\n"
         + existing_block + "\n\n"
         "JSON 객체만 그대로 출력하세요. 마크다운 울타리 없이, 키는 이렇게:\n"
-        '{"title": "한국어 제목", "keyword": "한국어 검색어", "sports": "종목 A와 종목 B", '
-        '"series": "짧은 시리즈 이름", "principle": "공통 원리 한 문장", "anatomy": "근육과 관절", '
-        '"injury": "부상·통증 양상", "rehab": "운동 2~3개", "focus": "공통 원인 한 문장", '
-        '"image_queries": ["problem scene", "anatomy shot", "rehab exercise"]}'
+        '{"title": "한국어 제목", "keyword": "한국어 검색어", "series": "무릎 신호", '
+        '"area": "무릎", "activity": "러닝", "signal": "독자가 겪는 상황 한 문장", '
+        '"hook": "한 줄 결론", "check": "10초 자가 체크 한 줄", "reason": "쉬운 이유 2~3문장", '
+        '"fix": ["동작 1", "동작 2"], "image_queries": ["scene query", "fix query"]}'
     )
     try:
         raw = generate_text(prompt, max_tokens=1200, temperature=0.9)
@@ -965,109 +578,117 @@ def generate_topic_with_llm(existing_titles):
 
     title = str(data.get("title", "")).strip()
     keyword = str(data.get("keyword", "")).strip()
-    focus = str(data.get("focus", "")).strip()
-    anatomy = str(data.get("anatomy", "")).strip()
-    injury = str(data.get("injury", "")).strip()
-    rehab = str(data.get("rehab", "")).strip()
+    hook = str(data.get("hook", "")).strip()
+    check = str(data.get("check", "")).strip()
+    reason = str(data.get("reason", "")).strip()
+    signal = str(data.get("signal", "")).strip()
+    series = str(data.get("series", "") or "생활 통증 신호").strip()
+    area = str(data.get("area", "") or series).strip()
+    activity = str(data.get("activity", "") or "").strip()
     queries = [q.strip() for q in data.get("image_queries", []) if isinstance(q, str) and q.strip()]
+    fixes = [f.strip() for f in data.get("fix", []) if isinstance(f, str) and f.strip()]
+
     if not title or is_duplicate_title(title, existing_titles):
         print("[Topic] LLM topic rejected (empty or duplicate)")
         return None
-    if len(queries) < 2 or not (focus and anatomy and rehab):
-        print("[Topic] LLM topic rejected (missing focus/anatomy/rehab/image queries)")
+    if not (hook and check and reason and fixes and queries):
+        print("[Topic] LLM topic rejected (missing hook/check/reason/fix/image queries)")
         return None
+    if len(title) > 60:
+        print("[Topic] LLM topic rejected (title too long)")
+        return None
+
+    labels = ["생활 통증"]
+    for name in (area, activity):
+        if name and name not in labels:
+            labels.append(name)
 
     topic = {
         "title": title,
         "keyword": keyword or title,
-        "sport": "Cross-Sport",
-        "series": str(data.get("series", "") or "교차 종목 과학").strip(),
+        "sport": "생활 통증",
+        "series": series,
         "episode": 1,
-        "sports": str(data.get("sports", "") or "two sports").strip(),
-        "focus": focus,
-        "principle": str(data.get("principle", "") or focus).strip(),
-        "anatomy": anatomy,
-        "injury": injury,
-        "rehab": rehab,
-        "image_queries": queries[:3],
-        "terms": sorted(title_tokens(keyword + " " + title + " " + " ".join(queries))),
-        "topic_id": "llm-" + datetime.now().strftime("%Y%m%d"),
+        "area": area,
+        "activity": activity,
+        "labels": labels[:4],
+        "sports": " · ".join(x for x in (area, activity) if x),
+        "signal": signal,
+        "hook": hook,
+        "check": check,
+        "reason": reason,
+        "fix": fixes[:2],
+        "image_queries": queries[:2],
+        "terms": sorted({
+            word.lower()
+            for query in queries[:2]
+            for word in query.split()
+            if len(word) > 2
+        }),
+        "topic_id": "llm-" + datetime.now().strftime("%Y%m%d%H%M%S"),
     }
     print("[Topic] LLM generated: " + title)
     return topic
 
 
-BODY_MIN_CHARS = 1400
-BODY_MAX_CHARS = 2400
-BODY_HARD_LIMIT = 2600
+BODY_MIN_CHARS = 800
+BODY_MAX_CHARS = 1150
+# A little over the target still reads fine; anything past this gets a rewrite.
+BODY_REWRITE_LIMIT = 1250
+BODY_MARKER_RE = re.compile(r"\[(?:/?)(?:KEY|TABLE_START|TABLE_END|SUMMARY_START|SUMMARY_END)\]")
+
+
+def body_char_count(body):
+    """Visible character count: spaces included, layout markers excluded."""
+    text = BODY_MARKER_RE.sub("", body or "")
+    text = re.sub(r"(?m)^#{2,3}\s+", "", text)
+    text = text.replace("☐", "").replace("□", "")
+    return len(text)
 
 
 def build_article_prompt(topic):
-    """Prompt for one short, mobile-first cross-sport rehab article (Korean)."""
-    series_info = ""
-    if topic.get("episode", 1) > 1:
-        series_info = (
-            "이 글은 '" + series_display_name(topic.get("series", "")) + "' 시리즈의 "
-            + str(topic["episode"]) + "번째 글입니다. 앞선 글보다 한 단계 더 깊이 들어가 주세요.\n\n"
-        )
-
+    """Prompt for one 3-stage everyday-signal article (Korean, 800-1,150 chars)."""
+    fixes = topic.get("fix") or []
+    fix_hint = " / ".join(fixes) if fixes else "1분 안에 할 동작 1~2개"
     return (
-        "당신은 운동하는 일반인을 오래 가르쳐 온 스포츠 재활 코치이자 트레이너입니다.\n"
+        "당신은 운동하는 일반인을 오래 가르쳐 온 재활 코치이자 트레이너입니다.\n"
         "독자 한 사람에게 옆에서 말해 주듯, 경험 많고 다정한 코치의 말투로 씁니다.\n"
-        "제목, 소제목, 본문, 표, 요약까지 전부 자연스러운 한국어로만 씁니다. "
-        "근육·관절 이름처럼 꼭 필요한 전문 용어만 영어를 괄호로 병기해도 됩니다.\n"
-        "번역투('~에 있어서', '~하는 것이 중요합니다', '이렇습니다')와 교과서 같은 설명문 말투는 쓰지 마세요. "
-        "'~해 보세요', '~거든요', '~죠'처럼 독자에게 말을 거는 편한 구어체 존댓말을 쓰세요.\n\n"
-        "## 글의 각도\n"
-        "아래 초점 메모는 영문으로 적혀 있지만 참고용 정보일 뿐입니다. 내용을 자연스러운 한국어로 풀어 쓰세요.\n"
-        + topic.get("sports", "두 종목") + "이 똑같이 쓰는 하나의 움직임·자세 원리를 보여 주고, "
-        "그다음 해부학, 부상이 생기는 과정, 짧은 재활 루틴으로 이어 가세요.\n"
-        "공통 움직임 원리: " + topic.get("principle", "") + "\n"
-        "이 조합의 공통 원인: " + topic.get("focus", "") + "\n"
-        "해부학 초점: " + topic.get("anatomy", "") + "\n"
-        "부상 초점: " + topic.get("injury", "") + "\n"
-        "재활 초점: " + topic.get("rehab", "") + "\n\n"
-        + series_info
-        + "## 첫 문단(지어낸 이야기 금지)\n"
-        "독자가 지금 겪는 문제나 궁금증을 1~2문장으로 짚으며 시작하세요.\n"
-        "가상의 고객, 이름, 클리닉 장면, 인용문은 절대 만들지 마세요. "
-        "'제임스가 우리 클리닉에 들어왔는데' 같은 문장은 금지입니다.\n\n"
-        "## 분량과 읽기 편함(반드시 지킬 것)\n"
-        "- 본문 전체: 공백 포함 1400~2400자(모바일 2~3분 분량).\n"
-        "- 문단은 2~3문장마다 줄바꿈하고, 4문장 이상 이어 붙이지 마세요.\n"
-        "- 문장과 문장은 자연스럽게 이어지게 쓰세요. 'A는 B입니다. C는 D를 합니다.'처럼 "
-        "끊어지는 나열이나 딱딱한 정의문을 반복하지 마세요.\n"
-        "- 불릿은 정말 목록이 필요한 곳(두 종목이 요구하는 것 3가지, 경고 신호)에만 쓰고, "
-        "나머지는 매끄러운 산문으로 풀어 주세요.\n"
-        "- 도입부 채우기, 하려는 말 미리 요약하기, '오늘날 ~한 시대에' 같은 상투구는 금지입니다.\n\n"
-        "## 구성(아래 소제목을 이 순서대로 사용)\n"
-        "1. 짧은 도입 문단 2~3문장 - 독자가 느끼는 공통 문제.\n"
-        "2. ## 같은 움직임, 두 가지 종목\n"
-        "   두 종목이 몸에 똑같이 요구하는 것을 불릿 3개로.\n"
-        "3. ## 그 부담을 받아내는 관절과 근육\n"
-        "   짧게 설명한 뒤, 핵심 원리를 한 문장으로 [KEY]여기에 한 문장[/KEY]처럼 넣으세요.\n"
-        "4. ## 부상은 이렇게 생깁니다\n"
-        "   불릿 2~3개: 발생 기전, 첫 경고 신호, 위험이 큰 사람.\n"
-        "5. ## 3단계 움직임 체크\n"
-        "   정확히 세 줄, 각 줄은 '☐ '로 시작. 한 줄에 테스트 하나, 25자 이내.\n"
-        "6. ## 재활 루틴\n"
-        "   한 줄 소개 뒤에 [TABLE_START]와 [TABLE_END] 사이로 표를 넣으세요:\n"
-        "   [TABLE_START]\n"
-        "   운동|횟수·강도|목표 근육|왜 효과가 있나\n"
-        "   (세 줄, 각 칸은 짧게)\n"
-        "   [TABLE_END]\n"
-        "7. [SUMMARY_START] 짧은 세 줄(각 90자 이내), 그리고 [SUMMARY_END]\n\n"
-        "## 규칙\n"
-        "- 소제목은 마크다운 '## '로 시작하는 한 줄입니다. 이모지 금지, 번호 소제목 금지, "
-        "'[🦴 ...]' 같은 괄호 소제목 금지.\n"
-        "- [KEY]...[/KEY], [TABLE_START]/[TABLE_END], [SUMMARY_START]/[SUMMARY_END]는 각각 정확히 한 번씩만 쓰세요.\n"
-        "- 주요 검색어(" + topic.get("keyword", "") + ")에 해당하는 한국어 표현을 첫 60단어 안에 한 번, "
-        "소제목 한 곳에 한 번 자연스럽게 넣으세요.\n"
-        "- 전문 용어는 한 번, 일상적인 비유로 한 문장 안에 풀어 주세요.\n"
-        "- 날카로운 통증, 저림, 점점 심해지는 붓기가 있으면 전문가에게 보라고 솔직하게 안내하세요.\n"
-        "- 이미지에 대해 설명하거나 요청하지 마세요. 이미지는 따로 붙습니다.\n"
-        "- 의학적 진단, 가짜 경력, 완치 약속은 금지입니다.\n\n"
-        "카테고리: " + topic.get("sport", "Cross-Sport") + "\n"
+        "제목과 본문은 전부 자연스러운 한국어로만 씁니다.\n\n"
+        "## 이 글의 각도\n"
+        "독자가 일상이나 운동에서 겪는 신호 하나만 뾰족하게 다룹니다. "
+        "두 종목이나 두 상황을 억지로 엮지 마세요.\n"
+        "독자가 겪는 상황: " + topic.get("signal", "") + "\n"
+        "첫 문장에서 던질 한 줄 결론: " + topic.get("hook", "") + "\n"
+        "10초 자가 체크: " + topic.get("check", "") + "\n"
+        "쉬운 이유: " + topic.get("reason", "") + "\n"
+        "오늘 할 동작: " + fix_hint + "\n\n"
+        "## 구성(정확히 3단, 소제목은 두 개만)\n"
+        "1) 도입(소제목 없이 2~3문장)\n"
+        "   첫 문장에 위의 한 줄 결론을 바로 던집니다. '~하는 분들이 많습니다'처럼 돌리지 마세요.\n"
+        "   이어서 독자가 그 신호를 느끼는 순간을 한 문장으로 짚어 공감을 만듭니다.\n"
+        "2) ## 10초 자가 체크\n"
+        "   '☐ '로 시작하는 체크 한 줄을 먼저 씁니다. 그 아래에 왜 그런지 쉬운 이유를 2~4문장으로 풉니다.\n"
+        "   비유는 한 번이면 충분하고, 같은 원리를 다른 말로 반복하지 마세요.\n"
+        "3) ## 오늘 1분 동작\n"
+        "   바로 해볼 동작 1~2개를 '1.' '2.'로 씁니다. 각 줄에 동작, 방법, 횟수를 한 문장으로 넣습니다.\n\n"
+        "## 분량(반드시 지킬 것)\n"
+        "- 본문 전체(소제목과 체크 문장 포함): 공백 포함 800~1,150자.\n"
+        "- 문단은 2~3문장마다 줄바꿈하고 4문장 이상 이어 붙이지 마세요.\n"
+        "- 도입부 채우기, 하려는 말 미리 요약하기, '오늘날 ~한 시대에' 같은 상투구 금지.\n\n"
+        "## 말투\n"
+        "- 친근한 구어체 존댓말: '~해 보세요', '~거든요', '~죠'.\n"
+        "- 괄호 안 영문 의학용어 절대 금지. '어깨 외회전(external rotation)' 같은 표기를 쓰지 말고 "
+        "'어깨를 밖으로 돌리는 힘'처럼 일상어로 씁니다.\n"
+        "- 번역투('~에 있어서', '~하는 것이 중요합니다', '이렇습니다')와 교과서 설명문 말투 금지.\n"
+        "- 어려운 말은 한 번만 쓰고 바로 뒤에 쉬운 비유로 풀어 주세요.\n\n"
+        "## 금지\n"
+        "- 지어낸 환자·이름·클리닉 장면 금지.\n"
+        "- 표와 요약 박스는 정말 필요할 때 1개까지만. 같은 내용을 요약으로 또 쓰지 마세요.\n"
+        "- 진단, 완치 약속, 가짜 경력 금지. 날카로운 통증·저림·점점 심해지는 붓기가 있으면 "
+        "전문가에게 보라고 안내하세요.\n"
+        "- 이미지에 대해 설명하거나 요청하지 마세요. 이미지는 따로 1장 붙습니다.\n\n"
+        "핵심 검색어('" + topic.get("keyword", "") + "')를 첫 두 문장 안에 한 번 자연스럽게 넣으세요.\n\n"
+        "카테고리: 생활 통증\n"
         "주제: " + topic["title"] + "\n\n"
         "출력 형식(정확히 이대로):\n"
         "Title: (검색에 잘 걸리는 한국어 제목, 45자 이내, 핵심 검색어 포함)\n"
@@ -1097,33 +718,36 @@ def parse_generated_post(full_text, topic):
 
 
 def enforce_length(body, topic):
-    """Ask for a tighter rewrite when the model overshoots the short format."""
-    if len(body) <= BODY_HARD_LIMIT:
+    """Keep the 3-stage body inside 800-1,150 visible characters."""
+    count = body_char_count(body)
+    if BODY_MIN_CHARS <= count <= BODY_MAX_CHARS:
         return body
-    print("[Length] Body is " + str(len(body)) + " chars - requesting a tighter rewrite")
+    print("[Length] Body is " + str(count) + " visible chars - requesting a rewrite")
+    direction = "줄여" if count > BODY_MAX_CHARS else "채워"
     prompt = (
-        "아래 글을 공백 포함 " + str(BODY_MIN_CHARS) + "~" + str(BODY_MAX_CHARS)
-        + "자의 한국어 글로 다시 써 주세요.\n"
-        "제목 없이 본문만, 짧은 문단(2~3문장), 불릿, 3단계 '☐' 체크리스트, "
-        "세 줄짜리 [TABLE_START]...[TABLE_END] 표, [KEY]...[/KEY] 한 문장, "
-        "[SUMMARY_START]...[SUMMARY_END] 세 줄은 그대로 유지하세요. "
-        "이모지 금지, 지어낸 인물 금지, 새 섹션 금지. 말투는 친근한 코치의 구어체 한국어.\n"
-        "다시 쓴 본문만 출력하세요.\n\n"
+        "아래 한국어 글을 공백 포함 " + str(BODY_MIN_CHARS) + "~" + str(BODY_MAX_CHARS)
+        + "자로 다시 써 주세요. 지금은 " + str(count) + "자입니다. 내용을 " + direction + " 주세요.\n"
+        "구조는 그대로 유지하세요: 도입 2~3문장 → '## 10초 자가 체크' 소제목 + '☐' 체크 한 줄 + "
+        "쉬운 이유 2~4문장 → '## 오늘 1분 동작' 소제목 + '1.' '2.' 동작 1~2개.\n"
+        "괄호 안 영문 의학용어 금지, 같은 원리 반복 금지, 지어낸 인물 금지, 표와 요약 박스 금지. "
+        "친근한 구어체 한국어로 쓰세요.\n"
+        "제목 없이 본문만 출력하세요.\n\n"
         "ARTICLE:\n" + body
     )
     try:
-        shortened = generate_text(prompt, max_tokens=2000, temperature=0.4)
+        rewritten = generate_text(prompt, max_tokens=2000, temperature=0.4)
     except Exception as e:
         print("[Length] Rewrite failed, keeping original: " + str(e)[:160])
         return body
-    shortened = (shortened or "").strip()
-    if shortened.lower().startswith("title:"):
-        shortened = shortened.split("---", 1)[-1].strip()
-    if len(shortened) < 1100 or "[SUMMARY_START]" not in shortened:
-        print("[Length] Rewrite rejected (too short or missing markers)")
+    rewritten = (rewritten or "").strip()
+    if rewritten.lower().startswith("title:"):
+        rewritten = rewritten.split("---", 1)[-1].strip()
+    new_count = body_char_count(rewritten)
+    if not (BODY_MIN_CHARS - 20 <= new_count <= BODY_REWRITE_LIMIT) or "☐" not in rewritten:
+        print("[Length] Rewrite rejected (" + str(new_count) + " chars or missing check)")
         return body
-    print("[Length] Rewritten to " + str(len(shortened)) + " chars")
-    return shortened
+    print("[Length] Rewritten to " + str(new_count) + " visible chars")
+    return rewritten
 
 
 def generate_post(existing_titles=None, existing_topic_ids=None):
@@ -1162,10 +786,10 @@ def score_image_relevance(img, terms):
     text = _image_match_text(img)
     if not text.strip():
         return 0
-    score = sum(1 for term in terms if term and term in text)
-    if img.get("alt"):
-        score += 1
-    return score
+    matched = sum(1 for term in terms if term and term in text)
+    if matched and img.get("alt"):
+        matched += 1
+    return matched
 
 
 def get_images_unsplash(keyword, count=IMAGE_POOL_SIZE):
@@ -1266,17 +890,29 @@ def get_images_pixabay(keyword, count=IMAGE_POOL_SIZE):
     return []
 
 
-def get_image_candidates(keyword, count=IMAGE_POOL_SIZE):
-    """Return one candidate pool from the first image source that answers."""
-    for name, fetcher in (
+def get_image_candidates(keyword, count=IMAGE_POOL_SIZE, all_sources=False):
+    """Return a candidate pool for one query.
+
+    By default the first source that answers is enough. With all_sources=True
+    every free source is merged, which gives the single-photo picker more
+    descriptions to match against - the difference between "some photo from
+    the search" and a photo that actually fits the sentence above it.
+    """
+    sources = (
         ("Unsplash", get_images_unsplash),
         ("Pexels", get_images_pexels),
         ("Pixabay", get_images_pixabay),
-    ):
+    )
+    merged = []
+    for name, fetcher in sources:
         images = fetcher(keyword, count)
         if images:
             print("[Image] " + name + " returned " + str(len(images)) + " for '" + keyword + "'")
-            return images
+            merged.extend(images)
+            if not all_sources:
+                return merged
+    if merged:
+        return merged
     print("[Image] All sources failed for '" + keyword + "'")
     return []
 
@@ -1294,54 +930,55 @@ def pick_best_image(query, terms):
     return chosen
 
 
-def get_images_for_topic(topic, limit=2):
-    """One image per role: intro (problem scene) and rehab (corrective exercise).
+def get_images_for_topic(topic, limit=1):
+    """Pick exactly one free stock photo that actually matches this topic.
 
-    image_queries order is [problem scene, anatomy/movement, rehab exercise],
-    and each query gets its own single image. The intro query is searched first,
-    then the rehab query; the anatomy query is only a fallback when a slot is
-    empty, so we never waste an extra search or blur the two roles.
+    The old version filled two slots (intro and rehab) and, when a slot came
+    back empty, dropped in the first photo of another query - that is how a
+    frisbee photo ended up under a rehab heading. Now each candidate query is
+    searched in order and its best photo is scored against the English query
+    words; a photo whose description contains none of them is skipped. If no
+    query produces a match, the best-scoring result across all queries is kept
+    so the post still carries one on-topic-looking photo, and the log says so.
     """
-    queries = [q for q in (topic.get("image_queries") or []) if q][:3]
+    queries = [q for q in (topic.get("image_queries") or []) if q]
     if not queries:
         queries = [topic.get("keyword") or topic.get("title", "")]
-    terms = set(title_tokens(" ".join([
-        topic.get("keyword", ""), topic.get("sports", ""), topic.get("focus", ""),
-        " ".join(queries),
-        " ".join(topic.get("terms", []) or []),
-    ]))) | IMAGE_NEUTRAL_TERMS
 
-    slots = [(0, "intro")]
-    if len(queries) >= 3:
-        slots.append((2, "rehab"))
-        fallback_index = 1
-    elif len(queries) == 2:
-        slots.append((1, "rehab"))
-        fallback_index = None
-    else:
-        fallback_index = None
+    terms = set()
+    for query in queries:
+        terms |= {word.lower() for word in re.findall(r"[a-zA-Z]{3,}", query)}
+    terms -= {"the", "and", "with", "for", "your", "from"}
 
-    found = []
+    chosen = []
     seen_urls = set()
-    for index, role in slots:
-        if index >= len(queries):
+    best_any = None
+    best_any_score = -1
+    for query in queries:
+        pool = get_image_candidates(query, all_sources=True)
+        if not pool:
             continue
-        image = pick_best_image(queries[index], terms)
-        if not image or image["url"] in seen_urls:
+        scored = sorted(pool, key=lambda img: score_image_relevance(img, terms), reverse=True)
+        best = dict(scored[0])
+        best["query"] = query
+        best_score = score_image_relevance(best, terms)
+        if best_score > best_any_score:
+            best_any, best_any_score = best, best_score
+        if best_score <= 0:
+            print("[Image] No matching description for '" + query + "' - next query")
             continue
-        seen_urls.add(image["url"])
-        image["role"] = role
-        found.append(image)
+        if best["url"] in seen_urls:
+            continue
+        chosen.append(best)
+        seen_urls.add(best["url"])
+        if len(chosen) >= limit:
+            break
 
-    if len(found) < limit and fallback_index is not None and fallback_index < len(queries):
-        image = pick_best_image(queries[fallback_index], terms)
-        if image and image["url"] not in seen_urls:
-            seen_urls.add(image["url"])
-            image["role"] = "fallback"
-            found.append(image)
-            print("[Image] fallback used for the missing slot")
+    if not chosen and best_any:
+        print("[Image] No description matched - keeping best result for '" + best_any["query"] + "'")
+        chosen = [best_any]
 
-    chosen = found[:limit]
+    chosen = chosen[:limit]
     for index, image in enumerate(chosen):
         image["role"] = "intro" if index == 0 else "rehab"
         print("[Image] " + image["role"] + " = " + image.get("query", "") + " (" + image.get("source", "") + ")")
@@ -1443,7 +1080,7 @@ def body_to_html(body, images, topic):
             '<div style="display:inline-block;background:#1565c0;color:#fff;'
             'font-size:13px;padding:5px 14px;border-radius:20px;margin-bottom:18px;font-weight:600;">'
             + sport_emoji + " " + html_lib.escape(series_display_name(topic["series"]))
-            + " · " + str(topic.get("episode", 1)) + "편</div>\n"
+            + "</div>\n"
         )
 
     intro_image = images[0] if images else None
@@ -1720,13 +1357,13 @@ def send_instagram(title, post_url, image_url, topic):
 def post_to_blogger(post_data, images, retry=2):
     print("\n[Blogger] Starting post...")
     topic = post_data["topic"]
-    # Cross-sport posts carry one broad label plus the two sports involved.
-    labels = [sport_label(topic.get("sport", "")) or "교차 종목"]
-    for sport_name in re.split(r",|\band\b|/|&|\+|×|·|와 |과 |및 ", topic.get("sports", "")):
-        clean_sport = sport_name.strip()
-        korean_label = sport_label(clean_sport)
-        if korean_label and korean_label not in labels and len(korean_label) < 20:
-            labels.append(korean_label)
+    # Everyday-signal posts carry their own Korean labels (생활 통증 + 부위 + 활동).
+    labels = list(topic.get("labels") or [])
+    broad = sport_label(topic.get("sport", "")) or "생활 통증"
+    if broad and broad not in labels:
+        labels.insert(0, broad)
+    if not labels:
+        labels = ["생활 통증"]
     labels = labels[:5]
 
     for attempt in range(1, retry + 2):
@@ -1773,7 +1410,7 @@ def post_to_blogger(post_data, images, retry=2):
 
 if __name__ == "__main__":
     print("=" * 50)
-    print("AutoBlog Sports Publisher - Cross-Sport Rehab Edition (Korean)")
+    print("AutoBlog Everyday Signal Publisher (Korean)")
     print("Run time: " + datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
     print("=" * 50)
     try:
@@ -1781,8 +1418,8 @@ if __name__ == "__main__":
         existing_titles = get_blogger_post_titles()
         existing_topic_ids = get_blogger_topic_ids()
         post = generate_post(existing_titles, existing_topic_ids)
-        # 2) two images only: the problem scene, then the rehab movement
-        images = get_images_for_topic(post["topic"], limit=2)
+        # 2) exactly one on-topic free stock photo
+        images = get_images_for_topic(post["topic"], limit=1)
         if post_to_blogger(post, images):
             # 3) remember both the published title and the seed idea
             save_used_topic(post["title"])

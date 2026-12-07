@@ -19,42 +19,16 @@ import main  # noqa: E402
 import request_indexing  # noqa: E402
 
 
-SAMPLE_BODY = """Tight hips and a stiff mid-back show up in both golf and baseball swings.
-You feel it as a sharp catch on the backswing and a dull ache after the round.
+SAMPLE_BODY = """달리기를 하다가 무릎 안쪽이 시큰해지는 순간이 있죠. 그건 무릎이 약해서가 아니라, 한 발로 디딜 때 골반을 잡아 주는 엉덩이 옆 근육이 먼저 지쳐서 생기는 신호입니다. 처음엔 몇 걸음만 참으면 괜찮다가, 거리가 길어질수록 아픈 시간이 늘어나고 내리막에서 유난히 신경 쓰이게 됩니다. 무릎만 붙잡고 쉬면 다음 달리기에서 같은 자리가 다시 아프죠.
 
-## Same Movement, Two Sports
-- Both sports wind the torso against stable hips.
-- Both finish with the trail shoulder under the chin.
-- Both lose 10-15 degrees of turn by the back nine.
+## 10초 자가 체크
+☐ 한 발로 서서 10초 버티며 반대쪽 골반이 옆으로 떨어지는지 봅니다.
+한 발로 서 있으면 골반이 기울지 않게 엉덩이 옆 근육이 버팁니다. 이 근육이 약하면 골반이 한쪽으로 툭 떨어지고, 그걸 무릎 안쪽 힘줄이 대신 받아요. 무릎을 붙이는 테이프보다 엉덩이를 쓰는 연습이 오래가는 이유입니다. 골반이 흔들리면 무릎도 같이 흔들리고, 착지할 때마다 안쪽 힘줄에 힘이 몰립니다. 그래서 근육을 키우는 동작이 무릎을 주무르는 것보다 먼저입니다. 발이 안쪽으로 꺾이며 착지하는 습관도 함께 고쳐야 합니다.
 
-## The Anatomy That Pays for It
-The mid-back should rotate first, and the lower back should stay quiet.
-[KEY]The thoracic spine supplies rotation; the lumbar spine only supplies stability.[/KEY]
-
-## How the Injury Happens
-- The hip stops turning, so the lower back twists instead.
-- The first warning is a one-sided ache after practice.
-- Players over 40 with desk jobs are most exposed.
-
-## 3-Step Movement Check
-☐ Sit and rotate your ribcage 45 degrees each way.
-☐ Turn your hips 20 degrees with the pelvis level.
-☐ Swing a club with your feet together.
-
-## Rehab Plan
-Two minutes before every round and every gym session.
-[TABLE_START]
-Exercise|Dose|Target muscle|Why it works
-Open book|2x8/side|Thoracic rotators|Restores mid-back turn
-Half-kneeling Pallof|3x10/side|Obliques|Teaches the trunk to resist
-90/90 switch|2x6/side|Hip rotators|Frees the hip from the spine
-[TABLE_END]
-
-[SUMMARY_START]
-Golf and baseball both need 45 degrees of mid-back turn.
-A stiff hip sends that rotation into the lower back.
-Ten minutes of drill work protects the back.
-[SUMMARY_END]"""
+## 오늘 1분 동작
+1. 옆으로 누워 위쪽 무릎을 10번 들어 올리기, 양쪽 2세트. 골반이 뒤로 돌아가지 않게 배에 힘을 살짝 주세요.
+2. 벽을 짚고 한 발로 서서 골반을 수평으로 10초 버티기 5번. 흔들려도 괜찮으니 천천히 버텨 보세요.
+무릎이 아픈 날은 거리를 줄이고, 이 두 동작을 달리기 전에 먼저 해 보세요. 동작이 익숙해지면 눈을 감고 해 보면 더 좋습니다. 달리기 전에 1분만 투자하면 같은 거리를 달려도 무릎에 걸리는 느낌이 달라집니다. 무릎 안쪽 통증이 계속된다면 신발 밑창 마모도 함께 확인해 보세요. 날카롭게 찌르거나 붓기가 생기면 달리기를 멈추고 전문가에게 확인하세요."""
 
 
 def make_image(url, alt, source="Unsplash", tags=None):
@@ -97,16 +71,32 @@ class TopicPoolTests(unittest.TestCase):
         titles = [t["title"] for t in main.TOPICS]
         self.assertEqual(len(titles), len(set(titles)), "seed titles must be unique")
         for topic in main.TOPICS:
-            for field in ("title", "keyword", "series", "episode", "focus", "anatomy", "rehab", "principle"):
+            for field in ("title", "keyword", "series", "episode", "topic_id",
+                          "signal", "hook", "check", "reason", "fix", "image_queries"):
                 self.assertTrue(topic.get(field), "%s missing %s" % (topic["title"], field))
-            self.assertGreaterEqual(len(topic["image_queries"]), 2)
-            self.assertEqual(topic["sport"], "Cross-Sport")
+            self.assertGreaterEqual(len(topic["image_queries"]), 1)
+            self.assertLessEqual(len(topic["fix"]), 2)
+            self.assertEqual(topic["sport"], "생활 통증")
 
-    def test_multiple_sports_are_covered(self):
-        joined = " ".join(t["sports"].lower() for t in main.TOPICS)
-        for sport in ("baseball", "golf", "tennis", "soccer", "basketball", "running",
-                      "swimming", "badminton", "volleyball", "cycling", "weightlifting"):
-            self.assertIn(sport, joined, sport + " should appear in the cross-sport pool")
+    def test_topics_are_single_everyday_signals(self):
+        # No mechanical "sport A and sport B" pairing survives in the pool.
+        joined = " ".join(t["title"] + " " + t["sports"] for t in main.TOPICS).lower()
+        self.assertNotIn(" and ", joined)
+        for topic in main.TOPICS:
+            self.assertNotIn("·", topic["title"])
+            self.assertLessEqual(len(topic["image_queries"]), 3)
+
+    def test_body_areas_are_covered(self):
+        joined = " ".join(t["series"] for t in main.TOPICS)
+        for area in ("발과 발목", "무릎", "고관절", "허리",
+                     "어깨", "목", "팔꿈치", "정강이"):
+            self.assertIn(area, joined, area + " should appear in the pool")
+
+    def test_labels_are_korean_and_small(self):
+        for topic in main.TOPICS:
+            self.assertEqual(topic["labels"][0], "생활 통증")
+            self.assertLessEqual(len(topic["labels"]), 4)
+            self.assertTrue(topic["area"])
 
     def test_series_episodes_are_sequential(self):
         seen = {}
@@ -117,37 +107,35 @@ class TopicPoolTests(unittest.TestCase):
 
 
 class PromptTests(unittest.TestCase):
-    def test_prompt_targets_short_mobile_read(self):
+    def test_prompt_targets_three_stage_compressed_read(self):
         prompt = main.build_article_prompt(main.TOPICS[0])
-        self.assertIn("1400~2400자", prompt)
-        self.assertIn("2~3문장", prompt)
-        self.assertIn("지어낸 이야기 금지", prompt)
+        self.assertIn("800~1,150자", prompt)
+        self.assertIn("10초 자가 체크", prompt)
+        self.assertIn("오늘 1분 동작", prompt)
+        self.assertIn("두 종목이나 두 상황을 억지로 엮지 마세요", prompt)
+
+    def test_prompt_bans_parenthetical_english_terms(self):
+        prompt = main.build_article_prompt(main.TOPICS[0])
+        self.assertIn("괄호 안 영문 의학용어 절대 금지", prompt)
+        self.assertIn("어깨 외회전(external rotation)", prompt)
+        self.assertIn("일상어로", prompt)
 
     def test_prompt_asks_for_natural_korean(self):
         prompt = main.build_article_prompt(main.TOPICS[0])
         self.assertIn("한국어", prompt)
         self.assertIn("구어체", prompt)
         self.assertIn("번역투", prompt)
-        self.assertIn("운동|횟수·강도|목표 근육|왜 효과가 있나", prompt)
-        self.assertNotIn("Write only in English", prompt)
 
-    def test_prompt_drops_fake_story_and_client_name(self):
+    def test_prompt_forbids_fake_story_and_repetition(self):
         prompt = main.build_article_prompt(main.TOPICS[0])
-        self.assertNotIn("Use the client name", prompt)
-        self.assertNotIn("real scene from the gym", prompt)
-        self.assertNotIn("##keyword##", prompt)
+        self.assertIn("지어낸 환자", prompt)
+        self.assertIn("반복하지 마세요", prompt)
+        self.assertIn("요약 박스", prompt)
 
-    def test_prompt_has_checklist_table_and_summary(self):
+    def test_prompt_asks_for_one_image_not_a_description(self):
         prompt = main.build_article_prompt(main.TOPICS[0])
-        self.assertIn("[KEY]", prompt)
-        self.assertIn("[TABLE_START]", prompt)
-        self.assertIn("☐", prompt)
-        self.assertIn("[SUMMARY_START]", prompt)
-
-    def test_prompt_has_no_forced_emoji_subheadings(self):
-        prompt = main.build_article_prompt(main.TOPICS[0])
-        self.assertNotIn("[emoji Subheading text]", prompt)
-        self.assertIn("이모지 금지", prompt)
+        self.assertIn("이미지는 따로 1장", prompt)
+        self.assertIn("이미지에 대해 설명하거나 요청하지 마세요", prompt)
 
 
 class ParseTests(unittest.TestCase):
@@ -320,49 +308,53 @@ class ImageTests(unittest.TestCase):
         self.assertEqual(chosen["url"], "u2")
         self.assertEqual(chosen["query"], "thoracic rotation")
 
-    def test_two_images_with_intro_and_rehab_roles(self):
+    def test_one_image_comes_from_the_first_matching_query(self):
         topic = dict(main.TOPICS[0])
-        calls = []
+        pools = {
+            topic["image_queries"][0]: [make_image("http://img/a", "a cat on a sofa")],
+            topic["image_queries"][1]: [make_image("http://img/b", "bare feet morning floor stretch")],
+        }
 
-        def fake_pick(query, terms):
-            calls.append(query)
-            return make_image("http://img/" + str(len(calls)), "scene " + str(len(calls)))
+        def fake_candidates(query, count=8, all_sources=False):
+            return pools.get(query, [])
 
-        with mock.patch.object(main, "pick_best_image", side_effect=fake_pick):
-            images = main.get_images_for_topic(topic, limit=2)
-        self.assertEqual(len(images), 2)
+        with mock.patch.object(main, "get_image_candidates", side_effect=fake_candidates):
+            images = main.get_images_for_topic(topic, limit=1)
+        self.assertEqual(len(images), 1)
+        self.assertEqual(images[0]["url"], "http://img/b")
         self.assertEqual(images[0]["role"], "intro")
-        self.assertEqual(images[1]["role"], "rehab")
-        # intro query first, rehab query before anatomy
-        self.assertEqual(calls[0], topic["image_queries"][0])
-        self.assertEqual(calls[1], topic["image_queries"][2])
+        self.assertEqual(images[0]["query"], topic["image_queries"][1])
 
+    def test_unmatched_description_falls_back_to_best_result(self):
+        topic = dict(main.TOPICS[0])
+        pool = [make_image("http://img/a", "abstract texture")]
+        with mock.patch.object(main, "get_image_candidates", return_value=pool):
+            images = main.get_images_for_topic(topic, limit=1)
+        self.assertEqual(len(images), 1)
+        self.assertEqual(images[0]["url"], "http://img/a")
 
 class HtmlTests(TempFileMixin):
     def images(self):
-        return [make_image("http://img/intro.jpg", "golfer with back pain"),
-                make_image("http://img/rehab.jpg", "thoracic rotation exercise", source="Pexels")]
+        return [make_image("http://img/intro.jpg", "runner knee pain outdoors")]
 
     def test_make_image_html_has_no_visible_credit(self):
         html = main.make_image_html(self.images()[0])
         self.assertNotIn("Photo by", html)
-        self.assertIn('alt="golfer with back pain"', html)
+        self.assertIn('alt="runner knee pain outdoors"', html)
         self.assertIn("<!-- image credit:", html)
 
     def test_body_to_html_structure(self):
         topic = main.TOPICS[0]
         html = main.body_to_html(SAMPLE_BODY, self.images(), topic)
-        self.assertEqual(html.count("<img"), 2)
+        self.assertEqual(html.count("<img"), 1)
         self.assertNotIn("Photo by", html)
-        self.assertEqual(html.count("<h2"), 5)
-        self.assertIn("Same Movement, Two Sports", html)
-        self.assertIn("핵심 정리", html)
-        self.assertIn("&#9744;", html)  # checklist boxes
-        self.assertIn("Open book", html)  # table row
-        self.assertIn("Restores mid-back turn", html)
-        self.assertNotIn("[TABLE_START]", html)
+        self.assertEqual(html.count("<h2"), 2)
+        self.assertIn("10초 자가 체크", html)
+        self.assertIn("오늘 1분 동작", html)
+        self.assertIn("&#9744;", html)  # the single self check box
+        self.assertIn("엉덩이 옆 근육", html)
         self.assertNotIn("[SUMMARY_START]", html)
-        self.assertNotIn("[KEY]", html)
+        self.assertNotIn("[TABLE_START]", html)
         self.assertNotIn("☐", html)
 
     def test_body_to_html_escapes_untrusted_text(self):
@@ -371,29 +363,27 @@ class HtmlTests(TempFileMixin):
         self.assertIn("&lt;script&gt;", html)
         self.assertNotIn("<script>", html)
 
-    def test_rehab_image_sits_before_table(self):
-        html = main.body_to_html(SAMPLE_BODY, self.images(), main.TOPICS[0])
-        self.assertLess(html.index("rehab.jpg"), html.index("Open book"))
-
     def test_body_to_html_works_without_images(self):
         html = main.body_to_html(SAMPLE_BODY, [], main.TOPICS[0])
         self.assertNotIn("<img", html)
-        self.assertIn("핵심 정리", html)
+        self.assertIn("10초 자가 체크", html)
 
 
 class EnforceLengthTests(unittest.TestCase):
-    def test_short_body_is_untouched(self):
-        body = "x" * 100
+    def test_body_inside_bounds_is_untouched(self):
         with mock.patch.object(main, "generate_text") as patched:
-            self.assertEqual(main.enforce_length(body, main.TOPICS[0]), body)
+            self.assertEqual(main.enforce_length(SAMPLE_BODY, main.TOPICS[0]), SAMPLE_BODY)
         patched.assert_not_called()
 
     def test_long_body_is_rewritten(self):
-        long_body = "x" * 4000
-        shortened = "y" * 2000 + "\n[SUMMARY_START]\na\nb\nc\n[SUMMARY_END]"
-        with mock.patch.object(main, "generate_text", return_value=shortened):
-            result = main.enforce_length(long_body, main.TOPICS[0])
-        self.assertEqual(result, shortened)
+        with mock.patch.object(main, "generate_text", return_value=SAMPLE_BODY):
+            result = main.enforce_length("x" * 4000, main.TOPICS[0])
+        self.assertEqual(result, SAMPLE_BODY)
+
+    def test_short_body_is_expanded(self):
+        with mock.patch.object(main, "generate_text", return_value=SAMPLE_BODY):
+            result = main.enforce_length("x" * 100, main.TOPICS[0])
+        self.assertEqual(result, SAMPLE_BODY)
 
     def test_bad_rewrite_keeps_original(self):
         long_body = "x" * 4000
@@ -414,28 +404,31 @@ class GeneratePostTests(TempFileMixin):
                 mock.patch.object(main, "generate_text", return_value=text) as generator:
             post = main.generate_post([])
         self.assertEqual(post["title"], "Short Test Title")
-        self.assertIn("Same Movement", post["body"])
+        self.assertIn("10초 자가 체크", post["body"])
         self.assertEqual(generator.call_count, 1)
 
     def test_llm_topic_json_is_accepted(self):
         payload = {
-            "title": "A Fresh Cross-Sport Angle About Ankles",
-            "keyword": "ankle mobility cross sport",
-            "sports": "tennis and badminton",
-            "series": "Ankle Mobility",
-            "principle": "Stiff ankles move the load up the chain.",
-            "anatomy": "soleus and ankle capsule",
-            "injury": "patellar tendon pain",
-            "rehab": "knee-to-wall drill",
-            "focus": "both sports lunge on a stiff ankle",
-            "image_queries": ["tennis lunge", "ankle anatomy", "ankle mobility drill"],
+            "title": "오래 서 있으면 발바닥 앞이 화끈거리는 이유",
+            "keyword": "발바닥 앞 통증",
+            "series": "발과 발목 신호",
+            "area": "발 앞쪽",
+            "activity": "서서 일하기",
+            "signal": "서서 일하면 발 앞쪽이 저린 사람",
+            "hook": "발 앞쪽이 저린 건 신발 폭 때문에 발가락이 눌려서입니다.",
+            "check": "발가락을 붙이고 서서 둘째·셋째 사이가 저린지 봅니다.",
+            "reason": "발가락이 모이면 사이 신경이 눌립니다.",
+            "fix": ["발가락 벌리기 10번", "넓은 신발로 10분 걷기"],
+            "image_queries": ["standing feet shoes", "barefoot toes floor"],
         }
         with mock.patch.object(main, "generate_text", return_value=json.dumps(payload)):
             topic = main.generate_topic_with_llm([])
         self.assertIsNotNone(topic)
         self.assertEqual(topic["title"], payload["title"])
-        self.assertEqual(len(topic["image_queries"]), 3)
-        self.assertEqual(topic["sport"], "Cross-Sport")
+        self.assertEqual(len(topic["image_queries"]), 2)
+        self.assertEqual(topic["sport"], "생활 통증")
+        self.assertTrue(topic["topic_id"].startswith("llm-"))
+        self.assertEqual(topic["labels"], ["생활 통증", "발 앞쪽", "서서 일하기"])
 
     def test_llm_topic_duplicate_is_rejected(self):
         payload = {"title": main.TOPICS[0]["title"], "focus": "f", "anatomy": "a", "rehab": "r",
@@ -470,10 +463,9 @@ class RequestIndexingTests(unittest.TestCase):
 
 
 class EndToEndDryRunTests(TempFileMixin):
-    def test_full_flow_publishes_short_post_with_two_images(self):
-        article = "Title: Dry Run Post About Hips\n---\n" + SAMPLE_BODY
-        images = [make_image("http://img/intro.jpg", "golfer with back pain"),
-                  make_image("http://img/rehab.jpg", "open book rotation exercise")]
+    def test_full_flow_publishes_compressed_post_with_one_image(self):
+        article = "Title: Dry Run Post About Knees\n---\n" + SAMPLE_BODY
+        images = [make_image("http://img/intro.jpg", "runner knee pain outdoors")]
         insert_response = mock.Mock(status_code=200)
         insert_response.json.return_value = {"url": "https://curiousmantor.blogspot.com/2026/12/dry-run.html"}
 
@@ -484,7 +476,7 @@ class EndToEndDryRunTests(TempFileMixin):
                 mock.patch.object(main, "get_access_token", return_value="token"), \
                 mock.patch.object(main.requests, "post", return_value=insert_response) as poster:
             post = main.generate_post(main.get_blogger_post_titles())
-            selected = main.get_images_for_topic(post["topic"], limit=2)
+            selected = main.get_images_for_topic(post["topic"], limit=1)
             ok = main.post_to_blogger(post, selected)
             if ok:
                 main.save_used_topic(post["title"])
@@ -492,18 +484,16 @@ class EndToEndDryRunTests(TempFileMixin):
 
         self.assertTrue(ok)
         payload = poster.call_args.kwargs["json"]
-        self.assertEqual(payload["title"], "Dry Run Post About Hips")
+        self.assertEqual(payload["title"], "Dry Run Post About Knees")
         self.assertEqual(payload["status"], "LIVE")
-        self.assertIn("<img", payload["content"])
-        self.assertEqual(payload["content"].count("<img"), 2)
+        self.assertEqual(payload["content"].count("<img"), 1)
         self.assertNotIn("Photo by", payload["content"])
-        self.assertIn("교차 종목", payload["labels"])
-        self.assertIn("골프", payload["labels"])
-        self.assertIn("야구", payload["labels"])
+        self.assertIn("생활 통증", payload["labels"])
+        self.assertIn("발바닥", payload["labels"])
         saved = main.load_used_topics()
-        self.assertIn("Dry Run Post About Hips", saved)
+        self.assertIn("Dry Run Post About Knees", saved)
         with open(self.series_file, encoding="utf-8") as handle:
-            self.assertIn("Rotation Science", json.load(handle))
+            self.assertIn("발과 발목 신호", json.load(handle))
 
     def test_publish_failure_does_not_mark_topic_used(self):
         article = "Title: Will Fail\n---\n" + SAMPLE_BODY
@@ -519,9 +509,9 @@ class EndToEndDryRunTests(TempFileMixin):
 
 
 class LengthConstantTests(unittest.TestCase):
-    def test_short_format_bounds(self):
-        self.assertEqual(main.BODY_MIN_CHARS, 1400)
-        self.assertEqual(main.BODY_MAX_CHARS, 2400)
+    def test_compressed_format_bounds(self):
+        self.assertEqual(main.BODY_MIN_CHARS, 800)
+        self.assertEqual(main.BODY_MAX_CHARS, 1150)
 
 
 if __name__ == "__main__":
