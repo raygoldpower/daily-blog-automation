@@ -134,7 +134,7 @@ QUOTES = [
               "결승슛을 맡은 26번의 순간에도 놓쳤다. 나는 인생에서 계속, 계속, 또 계속 "
               "실패했다. 그래서 내가 성공한 것이다.",
         "screen": "나는 인생에서 계속, 계속, 또 계속 실패했다. 그래서 내가 성공한 것이다.",
-        "context": "나이키 'Failure' 광고(1997)에서 자신의 실패 기록을 직접 읊은 문장.",
+        "context": "나이키 'Failure' 광고에서 자신의 실패 기록을 직접 읊은 문장.",
         "themes": ["failure", "perseverance", "effort"],
         "category": "basketball",
         "title": "계속 실패했기에 성공했다",
@@ -303,7 +303,7 @@ QUOTES = [
                     "difficult one.",
         "ko": "편안한 삶을 빌지 마라. 어려운 삶을 견딜 힘을 빌어라.",
         "screen": "편안한 삶을 빌지 마라. 어려운 삶을 견딜 힘을 빌어라.",
-        "context": "이소룡의 노트에 남아 전해지는 문장.",
+        "context": "이소룡이 남긴 말로 전해지는 문장.",
         "themes": ["endurance", "resilience", "courage"],
         "category": "martial",
         "title": "견딜 힘을 빌어라",
@@ -414,7 +414,7 @@ QUOTES = [
               "자기 절제와 노력이 필요하다.",
         "screen": "누구나 꿈이 있다. 하지만 꿈을 현실로 만들려면 엄청난 결심과 헌신, "
                   "자기 절제와 노력이 필요하다.",
-        "context": "오언스가 베를린 올림픽 이후 남긴 말.",
+        "context": "오언스가 꿈과 노력에 대해 남긴 말.",
         "themes": ["discipline", "dream", "effort"],
         "category": "track",
         "title": "꿈을 현실로 만드는 네 가지",
