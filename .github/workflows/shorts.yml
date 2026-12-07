@@ -4,6 +4,9 @@ name: YouTube Shorts (blog 1)
 # 기본 공개 상태는 private — 사람이 확인한 뒤에만 공개로 바꾼다.
 # 실행 전 준비: 저장소 시크릿 YT_CLIENT_ID / YT_CLIENT_SECRET / YT_REFRESH_TOKEN
 # (YouTube Data API v3 + youtube.upload 범위로 발급한 것. Blogger용 GOOGLE_* 토큰은 범위가 달라 쓰지 않는다.)
+# 인스타 릴스 동시 발행: IG_UMSPORTS_USER_ID / IG_UMSPORTS_ACCESS_TOKEN
+# (유엠스포츠 공식 인스타 @umsportskorea 의 IG 비즈니스 계정 id 와 UM Sports 페이지 액세스 토큰.
+#  블로그 1번용 INSTAGRAM_ACCOUNT_ID / FACEBOOK_ACCESS_TOKEN 과는 다른 계정·다른 시크릿이다.)
 # 같은 글은 두 번 올리지 않는다: assets/last_short_url.txt에 마지막으로 올린 글 URL을 두고,
 # 최신 글이 그 URL과 같으면 make_short.py가 [Skip]으로 끝난다. 새 글이 올라가면 상태 파일을 커밋한다.
 
@@ -61,6 +64,8 @@ jobs:
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          IG_UMSPORTS_USER_ID: ${{ secrets.IG_UMSPORTS_USER_ID }}
+          IG_UMSPORTS_ACCESS_TOKEN: ${{ secrets.IG_UMSPORTS_ACCESS_TOKEN }}
         run: |
           set -o pipefail
           mkdir -p downloads
@@ -76,9 +81,9 @@ jobs:
             --frame "downloads/short-${DAY}-frame.png" \
             --bgm assets/umsports_bgm.mp3 \
             --state-file assets/last_short_url.txt \
-            --privacy "$PRIVACY" --upload $FORCE_FLAG 2>&1 | tee "$LOG"
+            --privacy "$PRIVACY" --upload --reels $FORCE_FLAG 2>&1 | tee "$LOG"
           echo "## 쇼츠 결과" >> "$GITHUB_STEP_SUMMARY"
-          grep -E '^\[(Upload|Done|Script|BGM|Skip|State|Image)\]' "$LOG" >> "$GITHUB_STEP_SUMMARY" || true
+          grep -E '^\[(Upload|Reels|Done|Script|BGM|Skip|State|Image)\]' "$LOG" >> "$GITHUB_STEP_SUMMARY" || true
           cat "downloads/short-${DAY}.json" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
 
       # 업로드 성공으로 상태 파일(마지막으로 올린 글 URL)이 바뀌었으면 저장소에 기록한다.
@@ -95,6 +100,18 @@ jobs:
           git add "$STATE"
           git commit -m "chore(shorts): 쇼츠 업로드 완료 글 기록 [skip ci]" || true
           git push || true
+
+      # 유튜브는 올라갔는데 인스타 릴스만 실패한 경우에는 상태 기록을 마친 뒤
+      # 이 단계에서 실행을 빨간색으로 남겨 매일 점검에서 보이게 한다.
+      - name: Flag a failed Instagram Reels upload
+        if: always()
+        run: |
+          LOG="downloads/short-$(TZ=Asia/Seoul date +%F).log"
+          [ -f "$LOG" ] || exit 0
+          if grep -q '^\[Reels\] 실패' "$LOG"; then
+            echo "::error::인스타그램 릴스 업로드에 실패했습니다(유튜브 업로드는 성공). 로그의 [Reels] 줄을 확인하세요."
+            exit 1
+          fi
 
       - name: Keep the render as an artifact
         if: always()
