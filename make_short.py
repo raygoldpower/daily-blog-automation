@@ -997,7 +997,8 @@ def build_music_bed(bgm_path, out_path, total=DURATION, volume=DEFAULT_BGM_VOLUM
         ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
          "-stream_loop", "-1", "-i", bgm_path,
          "-filter_complex", graph, "-map", "[a]",
-         "-c:a", "aac", "-b:a", "160k", "-t", "%.3f" % total, out_path],
+         "-c:a", "aac", "-b:a", "160k", "-ar", "44100",
+         "-t", "%.3f" % total, out_path],
         check=True,
     )
     return out_path
