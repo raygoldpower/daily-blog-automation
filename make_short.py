@@ -49,6 +49,7 @@ import argparse
 import asyncio
 import base64
 import html as html_lib
+import http.client
 import json
 import os
 import re
@@ -1391,23 +1392,45 @@ def create_reel_container(ig_user_id, token, caption, thumb_offset=IG_THUMB_OFFS
 
 
 def upload_reel_bytes(uri, token, video_path, timeout=600):
-    """2단계: 영상 파일을 rupload.facebook.com 에 그대로 올린다."""
-    size = os.path.getsize(video_path)
+    """2단계: 영상 파일을 rupload.facebook.com 에 그대로 올린다.
+
+    2026-12-07 실제 게시 테스트에서 두 가지가 필요했다.
+    - 파일 객체를 그대로 넘기면 requests가 chunked 전송을 해 400(ProcessingFailedError)이 났다.
+      바이트로 읽어 Content-Length를 붙인다(쇼츠는 수 MB라 메모리에 들어간다).
+    - Content-Type은 video/mp4, 그리고 proxy가 요구하는 X-Entity-Length 헤더가 필요했다.
+    """
     with open(video_path, "rb") as handle:
-        response = requests.post(
-            uri,
+        payload = handle.read()
+    size = len(payload)
+    # requests 로 보내면 rupload 프록시가 400(ProcessingFailedError)으로 거절했다.
+    # 표준 라이브러리 http.client 는 같은 헤더로 200(Upload Successful)을 받는다.
+    parsed = urllib.parse.urlparse(uri)
+    path = parsed.path + (("?" + parsed.query) if parsed.query else "")
+    if parsed.scheme != "https":
+        raise RuntimeError("rupload 주소가 https가 아닙니다: " + uri)
+    connection = http.client.HTTPSConnection(parsed.netloc, timeout=timeout)
+    try:
+        connection.request(
+            "POST", path, body=payload,
             headers={"Authorization": "OAuth " + token,
                      "offset": "0", "file_size": str(size),
-                     "Content-Type": "application/octet-stream"},
-            data=handle, timeout=timeout,
+                     "X-Entity-Length": str(size),
+                     "Content-Length": str(size),
+                     "Content-Type": "video/mp4"},
         )
-    if response.status_code >= 400:
-        raise RuntimeError(_graph_error(response))
+        response = connection.getresponse()
+        raw = response.read()
+        status = response.status
+    finally:
+        connection.close()
     body = {}
     try:
-        body = response.json() or {}
-    except ValueError:
-        pass
+        body = json.loads(raw.decode("utf-8")) or {}
+    except (ValueError, AttributeError):
+        body = {}
+    if status >= 400:
+        message = (body.get("debug_info") or {}).get("message") or raw.decode("utf-8", "replace")[:200]
+        raise RuntimeError("HTTP %s %s" % (status, message))
     if body.get("success") is False:
         raise RuntimeError("업로드가 거부되었습니다: " + json.dumps(body, ensure_ascii=False)[:200])
     return size

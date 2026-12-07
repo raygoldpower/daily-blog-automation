@@ -830,17 +830,78 @@ class ReelsUploadTests(unittest.TestCase):
         self.assertIn("Permission denied", str(caught.exception))
 
     def test_upload_sends_the_file_with_oauth_and_size_headers(self):
-        response = self._response(payload={"success": True})
+        """rupload 은 requests 로는 400이 나서 http.client 로 보낸다(2026-12-07 실측)."""
+        sent = {}
+
+        class FakeResponse:
+            status = 200
+
+            def read(self):
+                return b'{"success":true,"message":"Upload Successful."}'
+
+        class FakeConnection:
+            def __init__(self, host, timeout=None):
+                sent["host"] = host
+
+            def request(self, method, path, body=None, headers=None):
+                sent.update(method=method, path=path, body=body, headers=headers)
+
+            def getresponse(self):
+                return FakeResponse()
+
+            def close(self):
+                sent["closed"] = True
+
         with tempfile.TemporaryDirectory() as workdir:
             video = self._video(workdir)
-            with mock.patch.object(make_short.requests, "post", return_value=response) as post:
-                size = make_short.upload_reel_bytes("https://rupload.facebook.com/ig-api-upload/v23.0/c-1",
-                                                    "page-token", video)
+            with mock.patch.object(make_short.http.client, "HTTPSConnection", FakeConnection):
+                size = make_short.upload_reel_bytes(
+                    "https://rupload.facebook.com/ig-api-upload/v27.0/c-1?x=1",
+                    "page-token", video)
         self.assertEqual(size, len(b"fake-mp4-bytes"))
-        headers = post.call_args.kwargs["headers"]
+        self.assertEqual(sent["host"], "rupload.facebook.com")
+        self.assertEqual(sent["path"], "/ig-api-upload/v27.0/c-1?x=1")
+        self.assertEqual(sent["body"], b"fake-mp4-bytes")
+        headers = sent["headers"]
         self.assertEqual(headers["Authorization"], "OAuth page-token")
         self.assertEqual(headers["offset"], "0")
         self.assertEqual(headers["file_size"], str(size))
+        self.assertEqual(headers["X-Entity-Length"], str(size))
+        self.assertEqual(headers["Content-Type"], "video/mp4")
+        self.assertTrue(sent["closed"])
+
+    def test_upload_rejects_a_non_https_uri(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            video = self._video(workdir)
+            with self.assertRaises(RuntimeError):
+                make_short.upload_reel_bytes("http://rupload.facebook.com/x", "t", video)
+
+    def test_upload_reports_a_refused_upload(self):
+        class FakeResponse:
+            status = 400
+
+            def read(self):
+                return b'{"debug_info":{"message":"Request processing failed"}}'
+
+        class FakeConnection:
+            def __init__(self, host, timeout=None):
+                pass
+
+            def request(self, *args, **kwargs):
+                pass
+
+            def getresponse(self):
+                return FakeResponse()
+
+            def close(self):
+                pass
+
+        with tempfile.TemporaryDirectory() as workdir:
+            video = self._video(workdir)
+            with mock.patch.object(make_short.http.client, "HTTPSConnection", FakeConnection):
+                with self.assertRaises(RuntimeError) as caught:
+                    make_short.upload_reel_bytes("https://rupload.facebook.com/x", "t", video)
+        self.assertIn("Request processing failed", str(caught.exception))
 
     def test_wait_polls_until_finished(self):
         statuses = [self._response(payload={"status_code": "IN_PROGRESS"}),
@@ -859,8 +920,8 @@ class ReelsUploadTests(unittest.TestCase):
         self.assertIn("video too long", str(caught.exception))
 
     def test_upload_reel_runs_the_four_steps(self):
+        # requests.post 두 번(컨테이너 생성, media_publish)만 쓰고 업로드는 http.client가 맡는다.
         posts = [self._response(payload={"id": "c-9", "uri": "https://rupload.facebook.com/ig-api-upload/v23.0/c-9"}),
-                 self._response(payload={"success": True}),
                  self._response(payload={"id": "1789"})]
         gets = [self._response(payload={"status_code": "FINISHED"})]
         buffer = io.StringIO()
@@ -869,6 +930,7 @@ class ReelsUploadTests(unittest.TestCase):
             with mock.patch.dict(os.environ, self.ENV, clear=True), \
                     mock.patch.object(make_short.requests, "post", side_effect=posts) as post, \
                     mock.patch.object(make_short.requests, "get", side_effect=gets), \
+                    mock.patch.object(make_short.http.client, "HTTPSConnection", self._fake_https_connection()), \
                     mock.patch.object(make_short, "IG_POLL_SECONDS", 0), \
                     redirect_stdout(buffer):
                 media_id = make_short.upload_reel(video, "캡션")
@@ -876,6 +938,31 @@ class ReelsUploadTests(unittest.TestCase):
         self.assertIn("id=1789", buffer.getvalue())
         self.assertIn("/media_publish", post.call_args.args[0])
         self.assertEqual(post.call_args.kwargs["data"]["creation_id"], "c-9")
+
+    def _fake_https_connection(self, sent=None):
+        """rupload 업로드(http.client)를 위한 성공 응답 가짜 연결."""
+        class FakeResponse:
+            status = 200
+
+            def read(self):
+                return b'{"success":true}'
+
+        class FakeConnection:
+            def __init__(self, host, timeout=None):
+                if sent is not None:
+                    sent["host"] = host
+
+            def request(self, method, path, body=None, headers=None):
+                if sent is not None:
+                    sent.update(method=method, path=path, body=body, headers=headers)
+
+            def getresponse(self):
+                return FakeResponse()
+
+            def close(self):
+                pass
+
+        return FakeConnection
 
     def test_upload_reel_needs_both_environment_values(self):
         env = {k: v for k, v in os.environ.items() if not k.startswith("IG_UMSPORTS_")}
