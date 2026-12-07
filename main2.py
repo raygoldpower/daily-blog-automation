@@ -724,7 +724,8 @@ def build_fact_extraction_prompt(title, body, publisher=""):
         "기사 본문:\n" + (body or "") + "\n\n"
         "규칙:\n"
         "1. 본문에 실제로 적힌 내용만 씁니다. 본문에 없는 수치·인과관계·인물관계·평가를 만들지 마세요.\n"
-        "2. 등장인물은 공인(정치인·연예인·기업인·공직자 등)과 비공인(피해자·피의자·목격자·가족·일반인)으로 나눕니다.\n"
+        "2. 등장인물은 공인(정치인·연예인·기업인·공직자 등)과 비공인(피해자·피의자·목격자·가족·일반인)으로 나눕니다. "
+        "비공인의 실명은 facts에도 쓰지 말고 'A 씨'처럼 표기하세요.\n"
         "3. 의혹·논란·수사·재판 단계의 내용이 있으면 allegations를 true로 하고, 단정 없이 적습니다.\n"
         "4. stock_query는 사진 검색용 영어 키워드 2~4단어입니다. 사람 이름·브랜드 없이 사물·장소·분위기만 씁니다.\n"
         "5. summary는 기사의 핵심을 2문장 이내로 줄인 것입니다.\n\n"
@@ -775,7 +776,8 @@ def build_story_prompt(facts, label, publisher="", emphasize_attribution=False):
     numbers = ", ".join(facts.get("numbers", [])) or "없음"
     quotes = " / ".join(facts.get("quotes", [])) or "없음"
     figures = ", ".join(facts.get("public_figures", [])) or "없음"
-    private_people = ", ".join(facts.get("private_people", [])) or "없음"
+    private_count = len(facts.get("private_people", []))
+    private_people = (str(private_count) + "명 — 이름·직업·지역 등 신상을 쓰지 말 것") if private_count else "없음"
 
     prompt = (
         "당신은 한국 뉴스를 쉽게 풀어 쓰는 블로그 필진입니다. 아래 '사실 목록'만 근거로 맥락과 해설을 덧붙인 글을 씁니다.\n\n"
