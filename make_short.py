@@ -3,11 +3,13 @@
 Pipeline
     latest post of a Blogger feed (default: blog 1, curiousmantor)
       -> Korean 4-6 sentence script (LLM when a key is configured, or --script)
-      -> edge-tts narration (one clip per sentence)
-      -> 3-4 photos (the post's own photos first, then Unsplash/Pexels/Pixabay,
-         then Wikimedia Commons) with a "사진: <source> / <author>" credit line;
-         a local image path (assets/scenes/...) with an empty credit renders
-         without any credit line
+      -> one visual per sentence, chosen by the script's visual_type:
+           "stock"   free stock photo (Pexels -> Unsplash -> Pixabay, portrait) of a
+                     real person exercising/stretching, credit "사진: <source> / <author>"
+           "diagram" at most 2 per video: a simple anatomy diagram drawn by
+                     gemini-3.1-flash-lite-image (no credit line)
+         Gemini errors fall back to the scene's stock query; the post's own photos
+         and a local image path (assets/scenes/...) still work for old scripts
       -> FFmpeg: 1080x1920, slow zoom, cross-fades, ASS subtitles (2 fixed lines)
       -> optional BGM mixed far below the narration (assets/umsports_bgm.mp3)
       -> optional YouTube upload (private by default)
@@ -54,11 +56,6 @@ import urllib.parse
 
 import requests
 
-try:  # image helpers already used by the blog pipeline
-    import main as blog_main
-except Exception:  # pragma: no cover - make_short stays usable on its own
-    blog_main = None
-
 DEFAULT_FEED = "https://curiousmantor.blogspot.com/feeds/posts/default"
 # 채널 공통 '전문가 톤': 차분하고 신뢰감 있는 한국어 남성 음성.
 DEFAULT_VOICE = os.environ.get("SHORTS_VOICE", "ko-KR-InJoonNeural")
@@ -71,6 +68,23 @@ GEMINI_IMAGE_MODELS = tuple(m for m in (
     "gemini-3.1-flash-image",
     "gemini-2.5-flash-image",
 ) if m)
+# 실사 동작은 무료 스톡, 원리 설명 1~2컷만 AI 해부 도해.
+MAX_DIAGRAM_SCENES = 2
+DIAGRAM_IMAGE_MODEL = (os.environ.get("SHORTS_DIAGRAM_IMAGE_MODEL")
+                       or "gemini-3.1-flash-lite-image")
+DIAGRAM_IMAGE_MODELS = tuple(dict.fromkeys((DIAGRAM_IMAGE_MODEL,) + GEMINI_IMAGE_MODELS))
+DIAGRAM_PROMPT_SUFFIX = (
+    "Simple flat anatomical diagram for a sports coaching video: a clean minimalist human "
+    "figure showing only the relevant joint, spine, bone and muscle connection, with one "
+    "or two clear arrows for the load or movement direction. Plain solid light background, "
+    "thin dark outline, muted flat colors, centered vertical 9:16 composition. "
+    "No text, no letters, no numbers, no labels, no watermark, no logo, "
+    "no racket, no ball, no sports action pose, no full-body athlete, "
+    "no face, no hands, no fingers."
+)
+STOCK_QUERY_STOPWORDS = frozenset(
+    "a an the of at in on with and or to for from by off over under into "
+    "photo image stock picture shot".split())
 # Imagen 계열은 2026년에 predict 지원이 끝났다(404). 필요한 경우에만 환경변수로 지정.
 IMAGEN_MODELS = tuple(m for m in (os.environ.get("SHORTS_IMAGEN_MODEL"),) if m)
 SCENE_IMAGE_SUFFIX = ("Vertical 9:16 photo, 1080x1920, realistic, natural light, "
@@ -223,21 +237,155 @@ def search_commons(query, count=6, timeout=25):
     return found
 
 
-def extra_images(queries, limit, timeout=25):
-    """Photos for scenes the post has no image for."""
+def stock_credit(source, author=""):
+    """"사진: Pexels / 작성자" — 작성자 이름이 없으면 출처만 적는다."""
+    source = (source or "").strip()
+    author = re.sub(r"\s+", " ", str(author or "")).strip()
+    if not source:
+        return ""
+    return "사진: " + source + (" / " + author if author else "")
+
+
+def _pexels_portrait(query, count, timeout=15):
+    key = os.environ.get("PEXELS_API_KEY")
+    if not key:
+        return []
+    try:
+        response = requests.get(
+            "https://api.pexels.com/v1/search",
+            headers={"Authorization": key},
+            params={"query": query, "per_page": count, "orientation": "portrait"},
+            timeout=timeout,
+        )
+        if response.status_code != 200:
+            return []
+        found = []
+        for photo in response.json().get("photos", []) or []:
+            found.append({
+                "url": photo["src"]["large"],
+                "credit": stock_credit("Pexels", photo.get("photographer")),
+                "alt": photo.get("alt") or query,
+                "fit": "cover",
+            })
+        return found
+    except Exception as exc:
+        print("[Stock] Pexels " + _short_error(exc))
+        return []
+
+
+def _unsplash_portrait(query, count, timeout=15):
+    key = os.environ.get("UNSPLASH_ACCESS_KEY")
+    if not key:
+        return []
+    try:
+        response = requests.get(
+            "https://api.unsplash.com/search/photos",
+            params={"query": query, "per_page": count, "orientation": "portrait",
+                    "client_id": key},
+            timeout=timeout,
+        )
+        if response.status_code != 200:
+            return []
+        found = []
+        for photo in response.json().get("results", []) or []:
+            found.append({
+                "url": photo["urls"]["regular"],
+                "credit": stock_credit("Unsplash", (photo.get("user") or {}).get("name")),
+                "alt": photo.get("alt_description") or query,
+                "fit": "cover",
+            })
+        return found
+    except Exception as exc:
+        print("[Stock] Unsplash " + _short_error(exc))
+        return []
+
+
+def _pixabay_portrait(query, count, timeout=15):
+    key = os.environ.get("PIXABAY_API_KEY")
+    if not key:
+        return []
+    try:
+        response = requests.get(
+            "https://pixabay.com/api/",
+            params={"key": key, "q": query, "image_type": "photo",
+                    "orientation": "vertical", "per_page": count, "safesearch": "true"},
+            timeout=timeout,
+        )
+        if response.status_code != 200:
+            return []
+        found = []
+        for hit in response.json().get("hits", []) or []:
+            found.append({
+                "url": hit["webformatURL"],
+                "credit": stock_credit("Pixabay", hit.get("user")),
+                "alt": hit.get("tags") or query,
+                "fit": "cover",
+            })
+        return found
+    except Exception as exc:
+        print("[Stock] Pixabay " + _short_error(exc))
+        return []
+
+
+def search_stock_photos(query, count=4, timeout=15):
+    """무료 스톡(Pexels → Unsplash → Pixabay)에서 세로 사진 후보를 찾는다."""
+    query = str(query or "").strip()
+    if not query:
+        return []
+    for name, fetcher in (("Pexels", _pexels_portrait),
+                          ("Unsplash", _unsplash_portrait),
+                          ("Pixabay", _pixabay_portrait)):
+        images = fetcher(query, count, timeout=timeout)
+        if images:
+            print("[Stock] %s '%s' %d장" % (name, query, len(images)))
+            return images
+    return []
+
+
+def normalize_stock_query(query, max_words=4):
+    """검색어를 2~4단어의 짧은 동작 키워드로 다듬는다(문장형·추상어 방지)."""
+    text = str(query or "").lower()
+    text = re.sub(r"['’]s\b", "", text)
+    text = re.sub(r"[^a-z0-9\s]", " ", text)
+    words = [word for word in text.split() if word not in STOCK_QUERY_STOPWORDS]
+    if not words:
+        return ""
+    if len(words) > max_words:
+        words = words[-max_words:]
+    return " ".join(words)
+
+
+def shorten_stock_query(query):
+    """2단계 폴백용 더 짧은 검색어(보통 핵심 명사 2개). 이미 짧으면 빈 문자열."""
+    words = normalize_stock_query(query, max_words=8).split()
+    if len(words) <= 2:
+        return ""
+    return " ".join(words[-2:])
+
+
+def stock_query_chain(query):
+    """1차 검색어 → 2차 짧은 검색어 순서. 검색 실패 때 한 번 더 시도한다."""
+    primary = normalize_stock_query(query) or str(query or "").strip()
+    chain = [primary] if primary else []
+    short = shorten_stock_query(primary)
+    if short and short not in chain:
+        chain.append(short)
+    return chain
+
+
+def extra_images(queries, limit, timeout=25, exclude=None):
+    """Photos for scenes the post has no image for (stock first, Commons last)."""
+    exclude = exclude or set()
     found = []
     for query in queries:
         if len(found) >= limit:
             break
-        if blog_main is not None and any(os.environ.get(k) for k in
-                                         ("UNSPLASH_ACCESS_KEY", "PEXELS_API_KEY", "PIXABAY_API_KEY")):
-            for image in blog_main.get_image_candidates(query, 8):
-                credit = "사진: " + image.get("source", "") + " / " + image.get("author", "")
-                found.append({"url": image["url"], "credit": credit,
-                              "alt": image.get("alt", ""), "fit": "cover"})
-                break
-        else:
-            for image in search_commons(query + " filetype:bitmap", 6, timeout=timeout):
+        normalized = normalize_stock_query(query) or str(query or "").strip()
+        images = search_stock_photos(normalized, 4, timeout=timeout) if normalized else []
+        if not images:
+            images = search_commons(normalized + " filetype:bitmap", 4, timeout=timeout)
+        for image in images:
+            if image.get("url") and image["url"] not in exclude:
                 found.append(image)
                 break
     return found
@@ -304,7 +452,7 @@ def _imagen_bytes(prompt, model, timeout=120):
     return None
 
 
-def generate_scene_image(prompt, out_path, timeout=120):
+def generate_scene_image(prompt, out_path, timeout=120, models=None):
     """문장 하나의 장면을 Gemini로 그린다. 성공하면 저장 경로, 실패하면 None.
 
     GEMINI_API_KEY가 없거나 모든 모델이 거절하면 None이 되고, 호출한 쪽
@@ -321,7 +469,7 @@ def generate_scene_image(prompt, out_path, timeout=120):
     if _image_state["model"]:
         candidates = [_image_state["model"]]
     else:
-        candidates = [("gemini", model) for model in GEMINI_IMAGE_MODELS]
+        candidates = [("gemini", model) for model in (models or GEMINI_IMAGE_MODELS)]
         candidates += [("imagen", model) for model in IMAGEN_MODELS]
     for kind, model in candidates:
         data = None
@@ -361,35 +509,86 @@ def scene_prompts_for(script):
     return prompts[:len(sentences)]
 
 
+def normalize_visual_types(script):
+    """장면별 소스(stock/diagram)를 정리한다. 기본 stock, diagram은 편당 최대 2컷.
+
+    대본이 diagram을 2컷 넘게 표시하면 앞의 2컷만 diagram으로 두고 나머지는
+    stock으로 자동 보정한다. 결과는 script["visual_types"]에도 되돌려 쓴다.
+    """
+    sentences = script.get("sentences") or []
+    raw = script.get("visual_types")
+    if not isinstance(raw, list):
+        raw = []
+    types = []
+    for index in range(len(sentences)):
+        value = str(raw[index] or "").strip().lower() if index < len(raw) else ""
+        types.append("diagram" if value == "diagram" else "stock")
+    diagrams = 0
+    for index, value in enumerate(types):
+        if value != "diagram":
+            continue
+        diagrams += 1
+        if diagrams > MAX_DIAGRAM_SCENES:
+            types[index] = "stock"
+    script["visual_types"] = types
+    return types
+
+
+def diagram_prompt_for(prompt):
+    """대본의 원리 설명을 AI 해부 도해 프롬프트로 바꾼다(사진 아님)."""
+    text = re.sub(r"\s+", " ", str(prompt or "")).strip()
+    if not text:
+        return ""
+    return text + " " + DIAGRAM_PROMPT_SUFFIX
+
+
+def _scene_stock(query, used):
+    """한 장면의 스톡 사진: 1차 검색어 → 2차 짧은 검색어 → 공통 폴백."""
+    chain = stock_query_chain(query)
+    for step, candidate in enumerate(chain):
+        found = extra_images([candidate], 1, exclude=used)
+        if found and found[0]["url"] not in used:
+            if step and chain:
+                print("[Stock] '%s' 실패 → '%s'로 재검색" % (chain[0], candidate))
+            return found[0]
+    for fallback in FALLBACK_SCENE_QUERIES:
+        found = extra_images([fallback], 1, exclude=used)
+        if found and found[0]["url"] not in used:
+            return found[0]
+    return None
+
+
 def build_scene_images(script, workdir):
-    """문장마다 그림 한 장: Gemini 생성 우선, 실패하면 그 문장 전용 스톡 사진."""
+    """문장마다 그림 한 장: stock은 무료 스톡, diagram만 AI 해부 도해.
+
+    diagram 생성이 실패하면 그 문장의 스톡 검색어로, 그것도 안 되면 공통
+    스톡 검색어로 대체한다. 스톡 사진에만 출처(credit)를 남긴다.
+    """
     sentences = script.get("sentences") or []
     prompts = scene_prompts_for(script)
     queries = [str(q or "").strip() for q in (script.get("scene_queries") or [])]
     legacy = [str(q or "").strip() for q in (script.get("image_queries") or [])]
+    types = normalize_visual_types(script)
     images, used = [], set()
     for index, sentence in enumerate(sentences):
         prompt = prompts[index]
-        if prompt:
-            path = generate_scene_image(prompt, os.path.join(workdir, "ai_scene_%02d.png" % index))
-            if path:
-                images.append({"url": path, "credit": "", "fit": "cover",
-                               "alt": sentence[:60], "prompt": prompt, "source": "gemini"})
-                continue
         query = queries[index] if index < len(queries) else ""
         if not query and legacy:
             query = legacy[index % len(legacy)]
-        found = extra_images([query], 1) if query else []
-        if not found:
-            for fallback in FALLBACK_SCENE_QUERIES:
-                found = extra_images([fallback], 1)
-                if found and found[0]["url"] not in used:
-                    break
-                found = []
-        if found and found[0]["url"] in used:
-            found = []
+        if types[index] == "diagram" and prompt:
+            path = generate_scene_image(
+                diagram_prompt_for(prompt),
+                os.path.join(workdir, "ai_scene_%02d.png" % index),
+                models=DIAGRAM_IMAGE_MODELS)
+            if path:
+                images.append({"url": path, "credit": "", "fit": "cover",
+                               "alt": sentence[:60], "prompt": prompt,
+                               "source": "diagram"})
+                continue
+            print("[Diagram] %d번째 컷 생성 실패 → 스톡으로 대체" % (index + 1))
+        found = _scene_stock(query, used)
         if found:
-            image = dict(found[0])
+            image = dict(found)
             image["alt"] = sentence[:60]
             used.add(image["url"])
             images.append(image)
@@ -429,22 +628,33 @@ SCRIPT_PROMPT = """너는 '유엠스포츠'의 스포츠·자세 코치다.
   설명만 읽어도 핵심이 이해되게 쓴다.
 - 존댓말로, 카메라 앞에서 말하듯 자연스럽게.
 
+[장면 소스]
+- visual_types: sentences와 개수가 똑같은 배열. 각 장면의 소스를 "stock" 또는 "diagram"으로 적는다.
+- 기본은 "stock"이다. 실제 사람이 운동하거나 스트레칭하는 동작, 자가 테스트 자세는 모두 stock.
+  AI로 그리지 않고 무료 스톡 사진(Pexels/Unsplash/Pixabay)에서 찾는다.
+- "diagram"은 편당 최대 1~2컷만. 관절·척추·근육의 연결이나 부하 원리를 설명하는 핵심 컷 하나 또는 둘에만 쓴다.
+  전신 스포츠 동작·라켓·공 없이, 단순한 인체 관절·근육 해부 도해와 화살표만 그린다.
+
 [장면 프롬프트]
-- sentences와 개수가 똑같은 scene_prompts를 만든다. i번째 프롬프트는 i번째 문장이 말하는 바로 그 장면이다.
-- 영어로 쓴다. 그 문장의 구체적인 동작·부위·상황을 담는다.
-  (예: "athlete's heels lifting off the floor at the bottom of a barbell squat, close view of feet")
-- 인물·시점·배경을 분명히 하고, 세로 9:16 사진처럼 나오게 묘사한다.
-- 화면에 글자·로고·워터마크가 들어가면 안 된다.
+- sentences와 개수가 똑같은 scene_prompts를 만든다. stock 장면은 빈 문자열("")로 둔다.
+- diagram 장면의 scene_prompts에는 영어로 그 원리를 담는다. 실제 사진이 아니라 도해로 그려질 컷이다.
+  (예: "ankle joint side view, shin bone tilting forward over the foot, calf muscle shortening, arrow showing limited forward knee travel")
+- diagram에도 화면 글자·로고·워터마크·얼굴·손가락은 넣지 않는다.
+- scene_queries: 같은 순서의 영어 스톡 검색어. 모든 장면(도해 포함)에 채운다.
+  - 실제 사람의 구체적 동작 2~4단어. 문장형·추상어·부위 이름만 쓰지 않는다.
+  - 좋은 예: "badminton smash", "side lying stretch", "person holding lower back", "wall ankle stretch"
+  - 나쁜 예: "ankle mobility and knee stability exercises for athletes", "biomechanics", "pain"
+  - diagram 장면의 scene_queries는 도해 생성이 실패할 때 대신 쓸 스톡 사진 검색어다.
 - 같은 장면을 반복하지 말고 문장마다 다른 그림이 되게 한다.
-- scene_queries: 같은 순서의 영어 스톡 사진 검색어(2~4단어). 사진 생성이 안 될 때 대신 쓴다.
 
 반드시 아래 JSON만 출력한다(설명·주석 없이).
 {{"title": "유튜브 제목(45자 이내, 궁금증 유발)",
   "sentences": ["...", "..."],
   "description": "영상 내용 요약 2~3문장 (URL·블로그·프로필·구독 유도 문구 없이)",
   "tags": ["발목", "가동성", "스쿼트", "유엠스포츠"],
-  "scene_prompts": ["english image prompt for sentence 1", "..."],
-  "scene_queries": ["english stock search 1", "..."]}}
+  "visual_types": ["stock", "diagram", "stock", "stock", "stock", "stock"],
+  "scene_prompts": ["", "english anatomy diagram prompt for sentence 2", "", "", "", ""],
+  "scene_queries": ["english stock search 1", "english stock search 2", "..."]}}
 
 참고 글 제목: {title}
 참고 글 내용:
@@ -566,11 +776,13 @@ def parse_script_json(raw):
     data.setdefault("image_queries", [])
     data.setdefault("scene_prompts", [])
     data.setdefault("scene_queries", [])
+    data.setdefault("visual_types", [])
     for key in ("scene_prompts", "scene_queries"):
         values = data.get(key)
         if not isinstance(values, list):
             values = []
         data[key] = [str(value or "").strip() for value in values]
+    normalize_visual_types(data)
     return data
 
 
@@ -593,6 +805,10 @@ def load_script(path):
     data.setdefault("image_assignment", [])
     data.setdefault("scene_prompts", [])
     data.setdefault("scene_queries", [])
+    data.setdefault("visual_types", [])
+    if not isinstance(data.get("visual_types"), list):
+        data["visual_types"] = []
+    normalize_visual_types(data)
     return data
 
 
@@ -619,6 +835,22 @@ def strip_description_ctas(text):
     return " ".join(kept).strip()
 
 
+def images_used_by_script(script):
+    """실제 화면에 나가는 사진만(장면 배정 기준). 설명란 출처도 이 목록만 적는다."""
+    images = script.get("images") or []
+    assignment = script.get("image_assignment") or []
+    sentences = script.get("sentences") or []
+    if not assignment or len(assignment) != len(sentences):
+        return images
+    used = []
+    for index in assignment:
+        if not isinstance(index, int) or not 0 <= index < len(images):
+            continue
+        if images[index] not in used:
+            used.append(images[index])
+    return used
+
+
 def build_description(script):
     """Video description: short summary, credits, disclaimer, tag line.
 
@@ -631,7 +863,7 @@ def build_description(script):
         summary = strip_description_ctas(strip_description_urls(script["description"]))
     lines.append(summary or script["sentences"][0])
     credits = []
-    for image in script.get("images", []):
+    for image in images_used_by_script(script):
         credit = image.get("credit", "")
         if credit and credit not in credits:
             credits.append(credit)
@@ -1082,13 +1314,15 @@ def upload_video(video_path, title, description, tags, privacy="private", catego
 # Main
 # ---------------------------------------------------------------------------
 def prepare_images(script, post, workdir, target=4):
-    # 문장별 장면 프롬프트가 있으면 문장 수만큼 1:1로 만든다(말과 그림을 맞춤).
-    if any(scene_prompts_for(script)):
+    # 장면별 계획(visual_types/scene_queries/scene_prompts)이 있으면 문장 수만큼 1:1로 만든다.
+    has_scene_plan = (any(scene_prompts_for(script)) or script.get("scene_queries")
+                      or script.get("visual_types"))
+    if has_scene_plan:
         images = build_scene_images(script, workdir)
         if images:
-            generated = sum(1 for image in images if image.get("source") == "gemini")
-            print("[Image] 문장별 장면 %d장 (Gemini 생성 %d장, 스톡 %d장)"
-                  % (len(images), generated, len(images) - generated))
+            diagrams = sum(1 for image in images if image.get("source") == "diagram")
+            print("[Image] 문장별 장면 %d장 (AI 도해 %d컷, 스톡 %d장)"
+                  % (len(images), diagrams, len(images) - diagrams))
             return images
     images = [dict(image) for image in script.get("images") or []]
     if not images and post:
@@ -1236,13 +1470,14 @@ def main(argv=None):
     script.setdefault("post_title", post["title"])
     script.setdefault("post_url", post["url"])
     title = youtube_title(script)
-    description = build_description(script)
 
     if args.dry_run:
         print(json.dumps({"title": title, "sentences": script["sentences"],
+                          "visual_types": script.get("visual_types", []),
                           "scene_prompts": script.get("scene_prompts", []),
                           "scene_queries": script.get("scene_queries", []),
-                          "description": description}, ensure_ascii=False, indent=2))
+                          "description": build_description(script)},
+                         ensure_ascii=False, indent=2))
         return 0
 
     bgm = None if args.no_bgm else resolve_local_image(args.bgm)
@@ -1253,6 +1488,8 @@ def main(argv=None):
     os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
     render(script, post, out_path, workdir, frame_path=args.frame,
            bgm=bgm, bgm_volume=args.bgm_volume)
+    # render가 실제로 쓴 스톡 사진의 credit을 채운 뒤 설명을 만든다.
+    description = build_description(script)
     meta_path = os.path.splitext(out_path)[0] + ".json"
     with open(meta_path, "w", encoding="utf-8") as handle:
         json.dump({"title": title, "description": description,
