@@ -78,6 +78,12 @@ import requests
 
 DEFAULT_QUOTE_STATE = os.environ.get("SHORTS_QUOTE_STATE", "assets/recent_quotes.txt")
 DEFAULT_BGM_VOLUME = float(os.environ.get("SHORTS_BGM_VOLUME", "1.0"))
+KST = datetime.timezone(datetime.timedelta(hours=9))
+
+
+def today_kst():
+    """한국시간(Asia/Seoul) 기준 오늘 날짜."""
+    return datetime.datetime.now(KST).date()
 # 다섯 컷: 앞 네 컷 4.5초, 마지막 컷만 6.0초 — 마지막에 여운을 더 준다.
 SLIDE_SECONDS = (4.5, 4.5, 4.5, 4.5, 6.0)
 DURATION = float(os.environ.get("SHORTS_SECONDS", str(sum(SLIDE_SECONDS))))
@@ -1272,7 +1278,7 @@ def quote_for(day=None, recent=(), recent_authors=(), recent_moods=(), pool=None
     조건을 다 만족하는 명언이 없으면 분위기 → 인물 순서로 조건을 풀고, 그래도 없으면
     id만 피한다. 블로그 글과는 무관하다(명언 영상 단독 파이프라인).
     """
-    day = day or datetime.date.today()
+    day = day or today_kst()
     recent = {str(item) for item in (recent or ()) if item}
     authors = {str(item) for item in (recent_authors or ()) if item}
     moods = {str(item) for item in (recent_moods or ()) if item}
@@ -1307,7 +1313,7 @@ def quote_for_mood(mood, day=None, recent=(), recent_authors=(), pool=None):
     pool = [quote for quote in (pool or QUOTES) if mood_of(quote) == mood]
     if not pool:
         raise SystemExit("그 분위기의 명언이 없습니다: " + mood)
-    day = day or datetime.date.today()
+    day = day or today_kst()
     recent = {str(item) for item in (recent or ()) if item}
     authors = {str(item) for item in (recent_authors or ()) if item}
     start = day.toordinal() % len(pool)
@@ -2229,7 +2235,7 @@ def recent_moods(state_file=None, limit=2):
 
 def record_quote(quote, state_file=None, day=None, url=""):
     """명언을 쓴 날짜를 기록한다(맨 위에 추가). 업로드에 성공한 뒤에만 부른다."""
-    day = day or datetime.date.today()
+    day = day or today_kst()
     path = _state_path(state_file)
     rows = read_recent_quotes(state_file)
     quote_id = str(quote.get("id") or "")
@@ -2249,7 +2255,7 @@ def record_quote(quote, state_file=None, day=None, url=""):
 
 def already_published_today(state_file=None, day=None):
     """오늘 날짜로 올린 기록이 있는지."""
-    day = (day or datetime.date.today()).isoformat()
+    day = (day or today_kst()).isoformat()
     return any(row["date"] == day for row in read_recent_quotes(state_file))
 
 
@@ -2998,7 +3004,7 @@ def main(argv=None):
 
     if not args.dry_run and args.upload and not args.force \
             and already_published_today(args.quote_state):
-        print("[Skip] Already published today (" + datetime.date.today().isoformat() + ")")
+        print("[Skip] Already published today (" + today_kst().isoformat() + ")")
         return 0
 
     bgm = None if args.no_bgm else resolve_local_image(args.bgm or story.get("bgm") or "")
