@@ -33,6 +33,7 @@ Usage
     python3 make_short.py --upload --privacy public --out short.mp4
     python3 make_short.py --upload --force                          # 오늘 이미 올렸어도 다시
     python3 make_short.py --upload --reels --out short.mp4          # 유튜브 + 인스타 릴스
+    python3 make_short.py --upload --reels --fb-reels --threads    # 유튜브 + 인스타·페북 릴스 + 스레드
 
 같은 날 두 번 올리지 않는다: 업로드에 성공하면 assets/recent_quotes.txt에 그날 날짜와
 명언 id·인물·분위기를 남긴다. --upload 실행에서 오늘 날짜 기록이 이미 있으면 영상을
@@ -44,6 +45,12 @@ Environment (all optional)
     YT_CLIENT_ID / YT_CLIENT_SECRET / YT_REFRESH_TOKEN     upload (YouTube)
     IG_UMSPORTS_USER_ID / IG_UMSPORTS_ACCESS_TOKEN        --reels upload
     IG_GRAPH_VERSION (default v23.0)                        Graph API 버전
+    FB_UMSPORTS_ACCESS_TOKEN / FB_UMSPORTS_PAGE_ID        --fb-reels upload
+        (없으면 IG_UMSPORTS_ACCESS_TOKEN 을 그대로 쓰고, 페이지 id는 토큰의 /me 로 확인한다)
+    THREADS_USER_ID / THREADS_ACCESS_TOKEN               --threads upload
+        (토큰이 없으면 [Threads] Skip (no token) 으로 건너뛴다. 본문은 500자까지)
+    GITHUB_TOKEN / GITHUB_REPOSITORY                     --threads 공개 영상 주소
+        (워크플로가 주는 토큰으로 임시 릴리스 에셋을 만들어 쓰고, 게시 뒤 지운다)
     SHORTS_SECONDS (default 20)        영상 길이(초, 15~22 권장)
     SHORTS_BGM_VOLUME (default 1.0)
     SHORTS_QUOTE_STATE (default assets/recent_quotes.txt)   최근 명언 기록
@@ -2188,13 +2195,14 @@ def create_reel_container(ig_user_id, token, caption, thumb_offset=IG_THUMB_OFFS
     return str(container_id), uri
 
 
-def upload_reel_bytes(uri, token, video_path, timeout=600):
-    """2단계: 영상 파일을 rupload.facebook.com 에 그대로 올린다.
+def upload_reel_bytes(uri, token, video_path, content_type="video/mp4", timeout=600):
+    """2단계: 영상 파일을 rupload.facebook.com 의 업로드 주소로 그대로 올린다.
 
+    인스타 릴스는 video/mp4, 페이스북 릴스는 application/octet-stream 을 쓴다.
     2026-12-07 실제 게시 테스트에서 두 가지가 필요했다.
     - 파일 객체를 그대로 넘기면 requests가 chunked 전송을 해 400(ProcessingFailedError)이 났다.
       바이트로 읽어 Content-Length를 붙인다(쇼츠는 수 MB라 메모리에 들어간다).
-    - Content-Type은 video/mp4, 그리고 proxy가 요구하는 X-Entity-Length 헤더가 필요했다.
+    - 인스타는 Content-Type video/mp4 와 proxy가 요구하는 X-Entity-Length 헤더가 필요했다.
     """
     with open(video_path, "rb") as handle:
         payload = handle.read()
@@ -2213,7 +2221,7 @@ def upload_reel_bytes(uri, token, video_path, timeout=600):
                      "offset": "0", "file_size": str(size),
                      "X-Entity-Length": str(size),
                      "Content-Length": str(size),
-                     "Content-Type": "video/mp4"},
+                     "Content-Type": content_type},
         )
         response = connection.getresponse()
         raw = response.read()
@@ -2286,6 +2294,381 @@ def upload_reel(video_path, caption, ig_user_id=None, token=None, **kwargs):
     media_id = publish_reel(container_id, ig_user_id, token)
     print("[Reels] media id=" + media_id)
     return media_id
+
+
+# ---------------------------------------------------------------------------
+# Facebook Reels upload (Page video_reels, resumable upload)
+# ---------------------------------------------------------------------------
+# 인스타 릴스와 같은 MP4를 유엠스포츠 페이스북 페이지(UM Sports, 61596876766579)에
+# 릴스로 올린다. 인스타와 같은 페이지 액세스 토큰으로 되므로 새 시크릿 없이 동작한다.
+#  1) POST /{page-id}/video_reels   upload_phase=start           -> video_id + upload_url
+#  2) POST {upload_url}             Authorization: OAuth <token>, offset/file_size 헤더 + 바이너리
+#     (rupload.facebook.com, Content-Type: application/octet-stream)
+#  3) POST /{page-id}/video_reels   upload_phase=finish, video_state=PUBLISHED, description
+# 페이지 id를 주지 않으면 토큰의 주인 페이지를 GET /me 로 확인해 쓴다(페이지 토큰은
+# 자기 페이지를 /me 로 돌려준다). 블로그 1번의 FACEBOOK_PAGE_ID(thanktsgiving)와는
+# 다른 페이지이므로 그 값을 기본값으로 쓰지 않는다.
+FB_REELS_CAPTION_LIMIT = 2200
+
+
+def facebook_reels_credentials():
+    """(page_id, access_token) from the environment; empty strings when unset.
+
+    토큰은 유엠스포츠 페이지 것만 쓴다(IG_UMSPORTS_ACCESS_TOKEN 이 같은 페이지 토큰이다).
+    FB_ACCESS_TOKEN 은 브리프에 적힌 이름으로, 다른 페이지 토큰이 들어와 있지 않을 때만 쓴다.
+    """
+    page_id = (os.environ.get("FB_UMSPORTS_PAGE_ID")
+               or os.environ.get("FB_PAGE_ID") or "").strip()
+    token = (os.environ.get("FB_UMSPORTS_ACCESS_TOKEN")
+             or os.environ.get("IG_UMSPORTS_ACCESS_TOKEN")
+             or os.environ.get("FB_ACCESS_TOKEN") or "").strip()
+    return page_id, token
+
+
+def graph_get(url, params, timeout=60):
+    response = requests.get(url, params=params, timeout=timeout)
+    if response.status_code >= 400:
+        raise RuntimeError(_graph_error(response))
+    return response.json() or {}
+
+
+def facebook_page_id(token, page_id="", timeout=60):
+    """페이지 id. 비어 있으면 페이지 토큰의 주인 페이지를 /me 로 확인한다."""
+    if page_id:
+        return str(page_id)
+    payload = graph_get(GRAPH_BASE + "/me", {"fields": "id,name", "access_token": token},
+                        timeout=timeout)
+    resolved = payload.get("id")
+    if not resolved:
+        raise RuntimeError("페이지 id를 확인하지 못했습니다: "
+                           + json.dumps(payload, ensure_ascii=False)[:200])
+    if payload.get("name"):
+        print("[Facebook Reels] 페이지 %s (%s)" % (payload.get("name"), resolved))
+    return str(resolved)
+
+
+def start_facebook_reel(page_id, token, timeout=60):
+    """1단계: 업로드 세션을 연다. (video_id, upload_url)"""
+    payload = _post_graph(
+        GRAPH_BASE + "/%s/video_reels" % page_id,
+        {"upload_phase": "start", "access_token": token}, timeout=timeout,
+    )
+    video_id = payload.get("video_id")
+    upload_url = payload.get("upload_url")
+    if not (video_id and upload_url):
+        raise RuntimeError("업로드 세션을 열지 못했습니다: "
+                           + json.dumps(payload, ensure_ascii=False)[:200])
+    return str(video_id), str(upload_url)
+
+
+def finish_facebook_reel(page_id, video_id, token, description="", timeout=60):
+    """3단계: 업로드를 끝내고 릴스를 게시한다."""
+    payload = _post_graph(
+        GRAPH_BASE + "/%s/video_reels" % page_id,
+        {"upload_phase": "finish", "video_id": video_id,
+         "video_state": "PUBLISHED", "description": description,
+         "access_token": token}, timeout=timeout,
+    )
+    if payload.get("success") is False:
+        raise RuntimeError("게시를 마치지 못했습니다: "
+                           + json.dumps(payload, ensure_ascii=False)[:200])
+    return str(video_id)
+
+
+def upload_facebook_reel(video_path, caption, page_id=None, token=None, **kwargs):
+    """MP4 한 개를 페이스북 페이지 릴스로 게시한다. video_id를 돌려준다."""
+    env_page, env_token = facebook_reels_credentials()
+    token = (token or env_token or "").strip()
+    if not token:
+        raise RuntimeError("FB_UMSPORTS_ACCESS_TOKEN / IG_UMSPORTS_ACCESS_TOKEN 이 없습니다.")
+    if not os.path.exists(video_path):
+        raise RuntimeError("영상 파일이 없습니다: " + str(video_path))
+    page_id = facebook_page_id(token, page_id or env_page)
+    video_id, upload_url = start_facebook_reel(page_id, token)
+    print("[Facebook Reels] 업로드 세션 " + video_id)
+    size = upload_reel_bytes(upload_url, token, video_path,
+                             content_type="application/octet-stream")
+    print("[Facebook Reels] 영상 업로드 %d bytes" % size)
+    finish_facebook_reel(page_id, video_id, token,
+                         description=reels_caption("", caption, FB_REELS_CAPTION_LIMIT))
+    print("[Facebook Reels] video id=" + video_id)
+    return video_id
+
+
+# ---------------------------------------------------------------------------
+# Threads video post
+# ---------------------------------------------------------------------------
+# 스레드는 파일 업로드를 받지 않고 공개 HTTPS URL 을 가져간다. 그래서 같은 저장소의
+# 임시 릴리스 에셋에 영상을 올려 주소를 만들고, 게시가 끝나면 릴리스와 태그를 지운다.
+#  1) POST /{threads-user-id}/threads       media_type=VIDEO, video_url, text(500자) -> 컨테이너 id
+#  2) GET  /{container-id}?fields=status    FINISHED 가 될 때까지 확인(최소 30초 기다린 뒤 게시)
+#  3) POST /{threads-user-id}/threads_publish  creation_id=컨테이너 id
+THREADS_GRAPH_BASE = "https://graph.threads.net/v1.0"
+THREADS_TEXT_LIMIT = 500
+THREADS_POLL_ATTEMPTS = 30
+THREADS_POLL_SECONDS = 10
+THREADS_MIN_WAIT = 30
+
+
+def threads_credentials():
+    """(user_id, access_token). 토큰이 비어 있으면 ('', '') 로 건너뛴다.
+
+    user_id 를 주지 않으면 'me' 로 둔다(스레드 API 가 토큰 주인을 쓴다).
+    """
+    token = (os.environ.get("THREADS_ACCESS_TOKEN") or "").strip()
+    user_id = (os.environ.get("THREADS_USER_ID") or "").strip()
+    if token and not user_id:
+        user_id = "me"
+    return user_id, token
+
+
+def threads_text(caption, limit=THREADS_TEXT_LIMIT):
+    """스레드 본문(500자). 넘치면 문단·문장 경계에서 자르고 말줄임표를 붙인다."""
+    text = str(caption or "").strip()
+    if len(text) <= limit:
+        return text
+    cut = text[:limit - 1]
+    for separator in ("\n\n", "\n", ". ", " "):
+        index = cut.rfind(separator)
+        if index >= int(limit * 0.6):
+            cut = cut[:index]
+            break
+    return cut.rstrip() + "…"
+
+
+def create_threads_container(user_id, token, video_url, text, timeout=60):
+    """1단계: 영상 컨테이너를 만든다. 컨테이너 id를 돌려준다."""
+    payload = _post_graph(
+        THREADS_GRAPH_BASE + "/%s/threads" % user_id,
+        {"media_type": "VIDEO", "video_url": video_url, "text": text,
+         "access_token": token}, timeout=timeout,
+    )
+    container_id = payload.get("id")
+    if not container_id:
+        raise RuntimeError("컨테이너 id를 받지 못했습니다: "
+                           + json.dumps(payload, ensure_ascii=False)[:200])
+    return str(container_id)
+
+
+def threads_container_status(container_id, token, timeout=60):
+    return graph_get(THREADS_GRAPH_BASE + "/%s" % container_id,
+                     {"fields": "status,error_message", "access_token": token},
+                     timeout=timeout)
+
+
+def wait_threads_container(container_id, token, attempts=THREADS_POLL_ATTEMPTS,
+                           seconds=THREADS_POLL_SECONDS, sleep=None,
+                           min_wait=THREADS_MIN_WAIT, timeout=60):
+    """2단계: 영상 처리가 FINISHED 가 될 때까지 확인하고 최소 대기 시간을 채운다."""
+    sleep = sleep or time.sleep
+    started = time.monotonic()
+    last = ""
+    payload = {}
+    for attempt in range(attempts):
+        payload = threads_container_status(container_id, token, timeout=timeout)
+        last = str(payload.get("status") or payload.get("status_code") or "")
+        if last == "FINISHED":
+            break
+        if last in ("ERROR", "EXPIRED"):
+            raise RuntimeError("영상 처리 실패(%s) %s"
+                               % (last, payload.get("error_message") or ""))
+        if attempt + 1 < attempts:
+            sleep(seconds)
+    if last != "FINISHED":
+        raise RuntimeError("영상 처리가 끝나지 않았습니다(마지막 상태: %s)" % (last or "unknown"))
+    # 스레드는 컨테이너를 만든 뒤 30초는 지나야 게시를 받는다.
+    elapsed = time.monotonic() - started
+    if elapsed < min_wait:
+        sleep(min_wait - elapsed)
+    return payload
+
+
+def publish_threads_container(user_id, container_id, token, timeout=60):
+    """3단계: 컨테이너를 게시하고 게시물 id를 돌려준다."""
+    payload = _post_graph(
+        THREADS_GRAPH_BASE + "/%s/threads_publish" % user_id,
+        {"creation_id": container_id, "access_token": token}, timeout=timeout,
+    )
+    media_id = payload.get("id")
+    if not media_id:
+        raise RuntimeError("게시물 id를 받지 못했습니다: "
+                           + json.dumps(payload, ensure_ascii=False)[:200])
+    return str(media_id)
+
+
+# --- 공개 영상 주소: 같은 저장소의 임시 릴리스 에셋 -----------------------------
+GITHUB_API = "https://api.github.com"
+GITHUB_UPLOADS_API = "https://uploads.github.com"
+
+
+def github_media_token():
+    return (os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "").strip()
+
+
+def _github_headers(token):
+    return {"Authorization": "Bearer " + token,
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28"}
+
+
+def _github_error(response):
+    message = ""
+    try:
+        message = ((response.json() or {}).get("message") or "")
+    except ValueError:
+        message = (response.text or "")[:200]
+    return "HTTP %s %s" % (response.status_code, message)
+
+
+def create_public_video_url(video_path, token=None, repo=None, api=GITHUB_API,
+                            uploads=GITHUB_UPLOADS_API, tag=None, timeout=300):
+    """영상 한 개를 임시 릴리스 에셋으로 올려 공개 HTTPS 주소를 만든다.
+
+    {"url", "release_id", "tag"} 를 돌려준다. 게시가 끝나면 delete_public_video_url 로 지운다.
+    """
+    token = (token or github_media_token()).strip()
+    repo = (repo or os.environ.get("GITHUB_REPOSITORY") or "").strip()
+    if not token or not repo:
+        raise RuntimeError("GITHUB_TOKEN / GITHUB_REPOSITORY 가 없어 공개 영상 주소를 만들 수 없습니다.")
+    name = os.path.basename(video_path) or "short.mp4"
+    tag = tag or ("shorts-media-" + time.strftime("%Y%m%d-%H%M%S")
+                  + "-" + os.urandom(3).hex())
+    response = requests.post(
+        api + "/repos/" + repo + "/releases", headers=_github_headers(token),
+        json={"tag_name": tag, "name": "shorts media " + tag,
+              "body": "shorts.yml 이 스레드 게시용으로 잠시 올린 영상입니다. 게시가 끝나면 자동으로 지웁니다.",
+              "draft": False, "prerelease": True},
+        timeout=timeout,
+    )
+    if response.status_code >= 400:
+        raise RuntimeError("임시 릴리스를 만들지 못했습니다: " + _github_error(response))
+    release_id = (response.json() or {}).get("id")
+    if not release_id:
+        raise RuntimeError("임시 릴리스 id를 받지 못했습니다.")
+    with open(video_path, "rb") as handle:
+        payload = handle.read()
+    headers = _github_headers(token)
+    headers["Content-Type"] = "video/mp4"
+    response = requests.post(
+        uploads + "/repos/" + repo + "/releases/" + str(release_id) + "/assets",
+        params={"name": name}, data=payload, headers=headers, timeout=timeout,
+    )
+    if response.status_code >= 400:
+        delete_public_video_url({"release_id": release_id, "tag": tag},
+                                token=token, repo=repo, api=api)
+        raise RuntimeError("임시 에셋을 올리지 못했습니다: " + _github_error(response))
+    url = (response.json() or {}).get("browser_download_url")
+    if not url:
+        raise RuntimeError("임시 에셋 주소를 받지 못했습니다.")
+    return {"url": url, "release_id": release_id, "tag": tag}
+
+
+def delete_public_video_url(info, token=None, repo=None, api=GITHUB_API, timeout=60):
+    """임시 릴리스와 태그를 지운다. 실패해도 게시 결과를 바꾸지 않는다."""
+    token = (token or github_media_token()).strip()
+    repo = (repo or os.environ.get("GITHUB_REPOSITORY") or "").strip()
+    if not info or not token or not repo:
+        return False
+    ok = True
+    try:
+        release_id = info.get("release_id")
+        tag = info.get("tag")
+        if release_id:
+            response = requests.delete(
+                api + "/repos/" + repo + "/releases/" + str(release_id),
+                headers=_github_headers(token), timeout=timeout)
+            ok = response.status_code < 400
+        if tag:
+            requests.delete(
+                api + "/repos/" + repo + "/git/refs/tags/"
+                + urllib.parse.quote(str(tag), safe=""),
+                headers=_github_headers(token), timeout=timeout)
+    except requests.RequestException as exc:
+        print("[Threads] 임시 릴리스 정리 실패: " + str(exc)[:200])
+        return False
+    return ok
+
+
+def upload_threads_video(video_path, caption, user_id=None, token=None,
+                         public_url="", sleep=None):
+    """MP4 한 개를 스레드 영상 게시물로 올린다. 게시물 id를 돌려준다."""
+    env_user, env_token = threads_credentials()
+    token = (token or env_token or "").strip()
+    if not token:
+        raise RuntimeError("THREADS_ACCESS_TOKEN 이 없습니다.")
+    user_id = (user_id or env_user or "me").strip()
+    if not os.path.exists(video_path):
+        raise RuntimeError("영상 파일이 없습니다: " + str(video_path))
+    temp = None
+    url = (public_url or "").strip()
+    try:
+        if not url:
+            temp = create_public_video_url(video_path)
+            url = temp["url"]
+            print("[Threads] 공개 주소 " + url)
+        container_id = create_threads_container(user_id, token, url, threads_text(caption))
+        print("[Threads] 컨테이너 " + container_id)
+        wait_threads_container(container_id, token, sleep=sleep)
+        media_id = publish_threads_container(user_id, container_id, token)
+        print("[Threads] thread id=" + media_id)
+        return media_id
+    finally:
+        if temp:
+            delete_public_video_url(temp)
+
+
+# ---------------------------------------------------------------------------
+# SNS 별 업로드 (한 곳의 실패가 다른 곳을 막지 않도록 따로 감싼다)
+# ---------------------------------------------------------------------------
+def _save_meta(meta_path, key, value):
+    """meta json 한 칸을 남긴다. 파일이 없거나 깨졌으면 새로 만든다."""
+    try:
+        with open(meta_path, encoding="utf-8") as handle:
+            meta = json.load(handle)
+    except (OSError, ValueError):
+        meta = {}
+    if not isinstance(meta, dict):
+        meta = {}
+    meta[key] = value
+    with open(meta_path, "w", encoding="utf-8") as handle:
+        json.dump(meta, handle, ensure_ascii=False, indent=2)
+    return meta
+
+
+def _try_instagram_reel(video_path, caption):
+    ig_user_id, ig_token = reels_credentials()
+    if not (ig_user_id and ig_token):
+        print("[Reels] skipped: IG_UMSPORTS_USER_ID / IG_UMSPORTS_ACCESS_TOKEN 없음")
+        return {"skipped": "no credentials"}
+    try:
+        return {"id": upload_reel(video_path, caption)}
+    except Exception as exc:  # noqa: BLE001 - 다른 플랫폼·유튜브 결과를 막지 않는다
+        print("[Reels] 실패: " + str(exc))
+        return {"error": str(exc)[:500]}
+
+
+def _try_facebook_reel(video_path, caption):
+    page_id, token = facebook_reels_credentials()
+    if not token:
+        print("[Facebook Reels] Skip (no token)")
+        return {"skipped": "no token"}
+    try:
+        return {"id": upload_facebook_reel(video_path, caption, page_id=page_id, token=token)}
+    except Exception as exc:  # noqa: BLE001
+        print("[Facebook Reels] 실패: " + str(exc))
+        return {"error": str(exc)[:500]}
+
+
+def _try_threads_video(video_path, caption):
+    user_id, token = threads_credentials()
+    if not token:
+        print("[Threads] Skip (no token)")
+        return {"skipped": "no token"}
+    try:
+        return {"id": upload_threads_video(video_path, caption, user_id=user_id, token=token)}
+    except Exception as exc:  # noqa: BLE001
+        print("[Threads] 실패: " + str(exc))
+        return {"error": str(exc)[:500]}
 
 
 # ---------------------------------------------------------------------------
@@ -2383,6 +2766,12 @@ def build_parser():
     parser.add_argument("--reels", action="store_true",
                         help="also publish the same MP4 as an Instagram Reel "
                              "(needs IG_UMSPORTS_USER_ID / IG_UMSPORTS_ACCESS_TOKEN)")
+    parser.add_argument("--fb-reels", action="store_true",
+                        help="also publish the same MP4 as a Facebook Page Reel "
+                             "(needs IG_UMSPORTS_ACCESS_TOKEN or FB_UMSPORTS_ACCESS_TOKEN)")
+    parser.add_argument("--threads", action="store_true",
+                        help="also publish the same MP4 as a Threads video "
+                             "(needs THREADS_ACCESS_TOKEN)")
     return parser
 
 
@@ -2494,28 +2883,15 @@ def main(argv=None):
         # 업로드에 성공한 뒤에만 기록한다(다음 날 다른 명언을 고르도록).
         saved = record_quote(script, args.quote_state, url=url)
         print("[State] " + script.get("id", "") + " -> " + saved)
-        # 같은 영상을 인스타그램 릴스로도 올린다. 릴스 실패는 유튜브 결과를 되돌리지
-        # 않으므로 이 실행을 실패로 끝내지 않고, 워크플로가 로그의 [Reels] 실패 줄을
-        # 보고 빨간 실행으로 표시한다(게시 여부는 meta json의 reels에 남긴다).
-        if args.reels:
-            ig_user_id, ig_token = reels_credentials()
-            if not (ig_user_id and ig_token):
-                print("[Reels] skipped: IG_UMSPORTS_USER_ID / IG_UMSPORTS_ACCESS_TOKEN 없음")
-            else:
-                try:
-                    reel_id = upload_reel(out_path, caption)
-                    meta_reels = {"id": reel_id}
-                except (RuntimeError, requests.RequestException) as exc:
-                    print("[Reels] 실패: " + str(exc))
-                    meta_reels = {"error": str(exc)[:500]}
-                try:
-                    with open(meta_path, encoding="utf-8") as handle:
-                        meta = json.load(handle)
-                except (OSError, ValueError):
-                    meta = {}
-                meta["reels"] = meta_reels
-                with open(meta_path, "w", encoding="utf-8") as handle:
-                    json.dump(meta, handle, ensure_ascii=False, indent=2)
+        # 같은 영상을 인스타 릴스·페이스북 릴스·스레드로도 올린다. 각 플랫폼 업로드는
+        # 서로 격리해서, 한 곳이 실패해도 유튜브 결과와 나머지 플랫폼을 막지 않는다.
+        # 이 실행을 실패로 끝내지 않고, 워크플로가 로그의 실패 줄을 보고 빨간 실행으로
+        # 표시한다(게시 여부는 meta json에 남긴다).
+        for key, runner in (("reels", _try_instagram_reel),
+                            ("fb_reels", _try_facebook_reel),
+                            ("threads", _try_threads_video)):
+            if getattr(args, key, False):
+                _save_meta(meta_path, key, runner(out_path, caption))
     return 0
 
 

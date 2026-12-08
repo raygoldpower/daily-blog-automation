@@ -1005,5 +1005,339 @@ class ReelsUploadTests(unittest.TestCase):
             self.assertIn("[Reels] skipped", output)
 
 
+# ---------------------------------------------------------------------------
+# 페이스북 릴스: 페이지 video_reels 3단계(세션 열기 -> rupload -> finish)
+# ---------------------------------------------------------------------------
+class FacebookReelsUploadTests(unittest.TestCase):
+    ENV = {"IG_UMSPORTS_USER_ID": "17841468862744233",
+           "IG_UMSPORTS_ACCESS_TOKEN": "page-token"}
+
+    def _response(self, status=200, payload=None):
+        response = mock.MagicMock(status_code=status)
+        response.json.return_value = payload if payload is not None else {}
+        response.text = json.dumps(payload or {})
+        return response
+
+    def test_credentials_reuse_the_um_sports_page_token(self):
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith("IG_UMSPORTS_") and not k.startswith("FB_")}
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(make_short.facebook_reels_credentials(), ("", ""))
+        with mock.patch.dict(os.environ, self.ENV, clear=True):
+            self.assertEqual(make_short.facebook_reels_credentials(), ("", "page-token"))
+        with mock.patch.dict(os.environ, dict(self.ENV,
+                                              FB_UMSPORTS_PAGE_ID="61596876766579",
+                                              FB_UMSPORTS_ACCESS_TOKEN="fb-token"),
+                             clear=True):
+            self.assertEqual(make_short.facebook_reels_credentials(),
+                             ("61596876766579", "fb-token"))
+
+    def test_page_id_is_resolved_from_the_token_when_unset(self):
+        response = self._response(payload={"id": "61596876766579", "name": "UM Sports"})
+        with mock.patch.object(make_short.requests, "get", return_value=response) as get:
+            self.assertEqual(make_short.facebook_page_id("page-token"), "61596876766579")
+        self.assertEqual(get.call_args.kwargs["params"]["fields"], "id,name")
+        self.assertEqual(make_short.facebook_page_id("page-token", "123"), "123")
+
+    def test_upload_runs_start_upload_and_finish_with_published_state(self):
+        sent = {}
+
+        class FakeResponse:
+            status = 200
+
+            def read(self):
+                return b'{"success":true}'
+
+        class FakeConnection:
+            def __init__(self, host, timeout=None):
+                sent["host"] = host
+
+            def request(self, method, path, body=None, headers=None):
+                sent.update(method=method, path=path, body=body, headers=headers)
+
+            def getresponse(self):
+                return FakeResponse()
+
+            def close(self):
+                sent["closed"] = True
+
+        posts = []
+
+        def fake_post(url, data=None, timeout=60):
+            posts.append((url, data))
+            if data.get("upload_phase") == "start":
+                return self._response(payload={
+                    "video_id": "v-1",
+                    "upload_url": "https://rupload.facebook.com/video-upload/v23.0/v-1"})
+            return self._response(payload={"success": True})
+
+        with tempfile.TemporaryDirectory() as workdir:
+            video = os.path.join(workdir, "short.mp4")
+            with open(video, "wb") as handle:
+                handle.write(b"fake-mp4-bytes")
+            with mock.patch.object(make_short.requests, "post", side_effect=fake_post), \
+                    mock.patch.object(make_short.requests, "get",
+                                      return_value=self._response(
+                                          payload={"id": "61596876766579", "name": "UM Sports"})), \
+                    mock.patch.object(make_short.http.client, "HTTPSConnection", FakeConnection), \
+                    mock.patch.dict(os.environ, self.ENV, clear=True):
+                video_id = make_short.upload_facebook_reel(video, "캡션")
+        self.assertEqual(video_id, "v-1")
+        self.assertEqual(sent["host"], "rupload.facebook.com")
+        self.assertEqual(sent["headers"]["Authorization"], "OAuth page-token")
+        self.assertEqual(sent["headers"]["Content-Type"], "application/octet-stream")
+        self.assertEqual(sent["headers"]["file_size"], str(len(b"fake-mp4-bytes")))
+        self.assertIn("/61596876766579/video_reels", posts[0][0])
+        self.assertEqual(posts[0][1]["upload_phase"], "start")
+        self.assertEqual(posts[-1][1]["upload_phase"], "finish")
+        self.assertEqual(posts[-1][1]["video_id"], "v-1")
+        self.assertEqual(posts[-1][1]["video_state"], "PUBLISHED")
+        self.assertEqual(posts[-1][1]["description"], "캡션")
+
+    def test_upload_without_a_page_token_raises(self):
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith("IG_UMSPORTS_") and not k.startswith("FB_")}
+        with tempfile.TemporaryDirectory() as workdir:
+            video = os.path.join(workdir, "short.mp4")
+            with open(video, "wb") as handle:
+                handle.write(b"x")
+            with mock.patch.dict(os.environ, env, clear=True):
+                with self.assertRaises(RuntimeError):
+                    make_short.upload_facebook_reel(video, "캡션")
+
+
+# ---------------------------------------------------------------------------
+# 스레드: 임시 공개 주소 -> 컨테이너 -> FINISHED 확인 -> 게시
+# ---------------------------------------------------------------------------
+class ThreadsUploadTests(unittest.TestCase):
+    ENV = {"THREADS_USER_ID": "12345", "THREADS_ACCESS_TOKEN": "threads-token"}
+
+    def _response(self, status=200, payload=None):
+        response = mock.MagicMock(status_code=status)
+        response.json.return_value = payload if payload is not None else {}
+        response.text = json.dumps(payload or {})
+        return response
+
+    def test_credentials_need_a_token_and_default_to_me(self):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("THREADS_")}
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(make_short.threads_credentials(), ("", ""))
+        with mock.patch.dict(os.environ, {"THREADS_ACCESS_TOKEN": "t"}, clear=True):
+            self.assertEqual(make_short.threads_credentials(), ("me", "t"))
+        with mock.patch.dict(os.environ, self.ENV, clear=True):
+            self.assertEqual(make_short.threads_credentials(), ("12345", "threads-token"))
+
+    def test_text_is_clipped_to_500_characters(self):
+        text = make_short.threads_text("가" * 700)
+        self.assertLessEqual(len(text), make_short.THREADS_TEXT_LIMIT)
+        self.assertTrue(text.endswith("…"))
+        self.assertEqual(make_short.threads_text("짧은 본문"), "짧은 본문")
+
+    def test_container_asks_for_a_video_with_the_public_url(self):
+        response = self._response(payload={"id": "c-1"})
+        with mock.patch.object(make_short.requests, "post", return_value=response) as post:
+            container = make_short.create_threads_container(
+                "12345", "threads-token", "https://example.com/short.mp4", "본문")
+        self.assertEqual(container, "c-1")
+        self.assertIn("graph.threads.net", post.call_args.args[0])
+        self.assertIn("/12345/threads", post.call_args.args[0])
+        sent = post.call_args.kwargs["data"]
+        self.assertEqual(sent["media_type"], "VIDEO")
+        self.assertEqual(sent["video_url"], "https://example.com/short.mp4")
+        self.assertEqual(sent["text"], "본문")
+
+    def test_status_polling_waits_for_finished_then_returns(self):
+        statuses = [{"status": "IN_PROGRESS"}, {"status": "FINISHED"}]
+        calls = {"n": 0}
+
+        def fake_get(url, params=None, timeout=60):
+            payload = statuses[min(calls["n"], len(statuses) - 1)]
+            calls["n"] += 1
+            return self._response(payload=payload)
+
+        sleeps = []
+        with mock.patch.object(make_short.requests, "get", side_effect=fake_get):
+            payload = make_short.wait_threads_container(
+                "c-1", "t", attempts=5, seconds=7, sleep=sleeps.append, min_wait=0)
+        self.assertEqual(payload["status"], "FINISHED")
+        self.assertEqual(calls["n"], 2)
+        self.assertEqual(sleeps, [7])
+
+    def test_error_status_raises(self):
+        response = self._response(payload={"status": "ERROR", "error_message": "boom"})
+        with mock.patch.object(make_short.requests, "get", return_value=response):
+            with self.assertRaises(RuntimeError):
+                make_short.wait_threads_container("c-1", "t", sleep=lambda s: None, min_wait=0)
+
+    def test_upload_uses_a_temporary_public_url_and_cleans_it_up(self):
+        created = {"url": "https://github.com/o/r/releases/download/t/short.mp4",
+                   "release_id": 7, "tag": "t"}
+        with tempfile.TemporaryDirectory() as workdir:
+            video = os.path.join(workdir, "short.mp4")
+            with open(video, "wb") as handle:
+                handle.write(b"mp4")
+            with mock.patch.object(make_short, "create_public_video_url",
+                                   return_value=created) as create, \
+                    mock.patch.object(make_short, "delete_public_video_url",
+                                      return_value=True) as delete, \
+                    mock.patch.object(make_short, "create_threads_container",
+                                      return_value="c-9") as create_container, \
+                    mock.patch.object(make_short, "wait_threads_container",
+                                      return_value={"status": "FINISHED"}), \
+                    mock.patch.object(make_short, "publish_threads_container",
+                                      return_value="m-9") as publish:
+                media_id = make_short.upload_threads_video(video, "본문",
+                                                           user_id="12345", token="t")
+        self.assertEqual(media_id, "m-9")
+        create.assert_called_once_with(video)
+        self.assertEqual(create_container.call_args.args[2], created["url"])
+        publish.assert_called_once_with("12345", "c-9", "t")
+        delete.assert_called_once_with(created)
+
+    def test_a_failed_publish_still_deletes_the_temporary_release(self):
+        created = {"url": "https://github.com/o/r/releases/download/t/short.mp4",
+                   "release_id": 7, "tag": "t"}
+        with tempfile.TemporaryDirectory() as workdir:
+            video = os.path.join(workdir, "short.mp4")
+            with open(video, "wb") as handle:
+                handle.write(b"mp4")
+            with mock.patch.object(make_short, "create_public_video_url", return_value=created), \
+                    mock.patch.object(make_short, "delete_public_video_url",
+                                      return_value=True) as delete, \
+                    mock.patch.object(make_short, "create_threads_container", return_value="c-9"), \
+                    mock.patch.object(make_short, "wait_threads_container", return_value={}), \
+                    mock.patch.object(make_short, "publish_threads_container",
+                                      side_effect=RuntimeError("(1) error")):
+                with self.assertRaises(RuntimeError):
+                    make_short.upload_threads_video(video, "본문", user_id="12345", token="t")
+        delete.assert_called_once_with(created)
+
+    def test_create_public_video_url_uploads_a_release_asset(self):
+        posts = []
+
+        def fake_post(url, headers=None, json=None, params=None, data=None, timeout=None):
+            posts.append({"url": url, "json": json, "params": params,
+                          "data": data, "headers": headers})
+            if url.endswith("/releases"):
+                return self._response(status=201, payload={"id": 7,
+                                                           "tag_name": json["tag_name"]})
+            return self._response(status=201, payload={
+                "browser_download_url":
+                    "https://github.com/o/r/releases/download/t/short.mp4"})
+
+        with tempfile.TemporaryDirectory() as workdir:
+            video = os.path.join(workdir, "short.mp4")
+            with open(video, "wb") as handle:
+                handle.write(b"mp4")
+            with mock.patch.object(make_short.requests, "post", side_effect=fake_post):
+                info = make_short.create_public_video_url(video, token="gh", repo="o/r", tag="t")
+        self.assertEqual(info["url"],
+                         "https://github.com/o/r/releases/download/t/short.mp4")
+        self.assertEqual(info["release_id"], 7)
+        self.assertEqual(info["tag"], "t")
+        self.assertTrue(posts[0]["url"].endswith("/repos/o/r/releases"))
+        self.assertEqual(posts[0]["json"]["tag_name"], "t")
+        self.assertFalse(posts[0]["json"]["draft"])
+        self.assertTrue(posts[1]["url"].endswith("/repos/o/r/releases/7/assets"))
+        self.assertEqual(posts[1]["params"], {"name": "short.mp4"})
+        self.assertEqual(posts[1]["headers"]["Content-Type"], "video/mp4")
+        self.assertEqual(posts[1]["data"], b"mp4")
+
+    def test_create_public_video_url_needs_a_token_and_repository(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            video = os.path.join(workdir, "short.mp4")
+            with open(video, "wb") as handle:
+                handle.write(b"mp4")
+            with mock.patch.dict(os.environ, {}, clear=True):
+                with self.assertRaises(RuntimeError):
+                    make_short.create_public_video_url(video)
+
+    def test_delete_public_video_url_removes_the_release_and_tag(self):
+        with mock.patch.object(make_short.requests, "delete",
+                               return_value=self._response(status=204)) as delete:
+            ok = make_short.delete_public_video_url({"release_id": 7, "tag": "t"},
+                                                    token="gh", repo="o/r")
+        self.assertTrue(ok)
+        urls = [call.args[0] for call in delete.call_args_list]
+        self.assertTrue(urls[0].endswith("/repos/o/r/releases/7"))
+        self.assertTrue(urls[1].endswith("/repos/o/r/git/refs/tags/t"))
+
+
+# ---------------------------------------------------------------------------
+# main: 세 플랫폼을 각각 시도하고 결과를 meta 에 남긴다
+# ---------------------------------------------------------------------------
+class SnsExpansionMainTests(unittest.TestCase):
+    ENV = {"IG_UMSPORTS_USER_ID": "17841468862744233",
+           "IG_UMSPORTS_ACCESS_TOKEN": "page-token",
+           "THREADS_USER_ID": "12345",
+           "THREADS_ACCESS_TOKEN": "threads-token"}
+
+    def _run(self, workdir, extra_env=None):
+        out = os.path.join(workdir, "short.mp4")
+        state = os.path.join(workdir, "recent_quotes.txt")
+        env = dict(self.ENV) if extra_env is None else dict(extra_env)
+        with mock.patch.object(make_short, "render", side_effect=fake_render), \
+                mock.patch.object(make_short, "upload_video",
+                                  return_value=("https://youtu.be/abc",
+                                                {"status": {"privacyStatus": "public"}})), \
+                mock.patch.dict(os.environ, env, clear=True):
+            code, output = run_capture(["--upload", "--reels", "--fb-reels", "--threads",
+                                        "--quote-id", "hugo-night", "--out", out,
+                                        "--no-bgm", "--quote-state", state])
+        return code, output, out
+
+    def test_each_platform_is_published_and_recorded_in_meta(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            with mock.patch.object(make_short, "upload_reel", return_value="ig-1") as ig, \
+                    mock.patch.object(make_short, "upload_facebook_reel",
+                                      return_value="fb-1") as fb, \
+                    mock.patch.object(make_short, "upload_threads_video",
+                                      return_value="th-1") as th:
+                code, output, out = self._run(workdir)
+            self.assertEqual(code, 0)
+            self.assertIn("[Upload] https://youtu.be/abc", output)
+            self.assertEqual(ig.call_count, 1)
+            self.assertEqual(fb.call_count, 1)
+            self.assertEqual(th.call_count, 1)
+            with open(os.path.splitext(out)[0] + ".json", encoding="utf-8") as handle:
+                meta = json.load(handle)
+            self.assertEqual(meta["reels"]["id"], "ig-1")
+            self.assertEqual(meta["fb_reels"]["id"], "fb-1")
+            self.assertEqual(meta["threads"]["id"], "th-1")
+
+    def test_one_platform_failing_does_not_stop_the_others(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            with mock.patch.object(make_short, "upload_reel", return_value="ig-1"), \
+                    mock.patch.object(make_short, "upload_facebook_reel",
+                                      side_effect=RuntimeError("(10) Application does not have permission")) as fb, \
+                    mock.patch.object(make_short, "upload_threads_video",
+                                      return_value="th-1") as th:
+                code, output, out = self._run(workdir)
+            self.assertEqual(code, 0)
+            self.assertIn("[Upload] https://youtu.be/abc", output)
+            self.assertIn("[Facebook Reels] 실패: (10)", output)
+            self.assertEqual(fb.call_count, 1)
+            self.assertEqual(th.call_count, 1)
+            with open(os.path.splitext(out)[0] + ".json", encoding="utf-8") as handle:
+                meta = json.load(handle)
+            self.assertIn("error", meta["fb_reels"])
+            self.assertEqual(meta["reels"]["id"], "ig-1")
+            self.assertEqual(meta["threads"]["id"], "th-1")
+
+    def test_threads_is_skipped_without_a_token(self):
+        env = {k: v for k, v in self.ENV.items() if not k.startswith("THREADS_")}
+        with tempfile.TemporaryDirectory() as workdir:
+            with mock.patch.object(make_short, "upload_reel", return_value="ig-1"), \
+                    mock.patch.object(make_short, "upload_facebook_reel", return_value="fb-1"), \
+                    mock.patch.object(make_short, "upload_threads_video",
+                                      side_effect=AssertionError("must not call")):
+                code, output, out = self._run(workdir, env)
+            self.assertEqual(code, 0)
+            self.assertIn("[Threads] Skip (no token)", output)
+            with open(os.path.splitext(out)[0] + ".json", encoding="utf-8") as handle:
+                meta = json.load(handle)
+            self.assertEqual(meta["threads"], {"skipped": "no token"})
+
+
 if __name__ == "__main__":
     unittest.main()
