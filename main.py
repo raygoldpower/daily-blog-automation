@@ -2,6 +2,7 @@ import os
 import html as html_lib
 import requests
 import random
+import time
 from datetime import datetime
 import json
 import re
@@ -24,6 +25,9 @@ TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
 FACEBOOK_PAGE_ID = os.environ.get("FACEBOOK_PAGE_ID", "")
 FACEBOOK_ACCESS_TOKEN = os.environ.get("FACEBOOK_ACCESS_TOKEN", "")
 BLOG_ID = "4393162034375416055"
+# DRY_RUN=1 writes one generated article to a file and prints it, so the prompt
+# can be reviewed before anything reaches the blog or SNS.
+DRY_RUN = os.environ.get("DRY_RUN", "").strip().lower() in ("1", "true", "yes")
 
 SPORT_EMOJI = {
     "Soccer": "⚽", "Basketball": "🏀", "Baseball": "⚾", "General": "🏆",
@@ -31,7 +35,13 @@ SPORT_EMOJI = {
     "Conditioning": "🔥", "Mobility": "🤸", "Physiology": "🫀", "Physical Therapy": "🏥",
     "Biomechanics": "⚙️", "Anatomy": "🦴", "Body Balance": "⚖️", "Sports Medicine": "🩻",
     "Cross-Sport": "🌐", "생활 통증": "🩺",
+    "운동 이론": "📐", "근육과 관절 역학": "🔬", "식단과 회복": "🥗",
 }
+
+# One article belongs to exactly one of these. Pain signals stay the core of the
+# blog, but training theory, joint mechanics and nutrition get equal room so a
+# week of posts covers the whole subject, not only symptoms.
+CATEGORIES = ["생활 통증", "운동 이론", "근육과 관절 역학", "식단과 회복"]
 
 # Korean blog labels (the sport names in CHAINS/seeds stay English for logic).
 SPORT_LABEL_KO = {
@@ -77,8 +87,12 @@ def _build_topics():
         topic["series"] = series
         topic["episode"] = series_counter[series]
         topic["topic_id"] = "daily-" + str(topic.get("slug") or series_counter[series])
-        topic["sport"] = "생활 통증"
-        labels = ["생활 통증"]
+        category = topic.get("category") or "생활 통증"
+        if category not in CATEGORIES:
+            category = "생활 통증"
+        topic["category"] = category
+        topic["sport"] = category
+        labels = [category]
         for name in (topic.get("area"), topic.get("activity")):
             if name and name not in labels:
                 labels.append(name)
@@ -539,34 +553,46 @@ def extract_json_object(raw):
 
 
 def generate_topic_with_llm(existing_titles):
-    """Ask the LLM for one brand-new everyday signal (used once seeds run out)."""
+    """Ask the LLM for one new topic (used once the seed pool runs out).
+
+    The pool mixes four categories, so a generated topic has to be as deep as a
+    seed: a principle, a concrete prescription and a nutrition fact.
+    """
     recent = [t for t in existing_titles if t][:60]
     existing_block = "\n".join("- " + t for t in recent) if recent else "(없음)"
     prompt = (
-        "당신은 생활·운동 통증을 다루는 한국어 블로그의 글감을 기획합니다.\n"
-        "독자 한 사람이 일상이나 운동에서 실제로 겪는 신호 하나만 골라, 그 원리와 "
-        "10초 자가 체크, 1분 해결 동작으로 이어지는 새 글감을 만드세요.\n\n"
-        "좋은 예: '달릴 때 무릎 안쪽이 시큰할 때', '아침 첫발 뒤꿈치가 찌를 때', "
-        "'오래 서 있으면 발바닥이 아플 때'.\n"
-        "금지: 두 종목을 억지로 엮는 제목('야구와 골프가 같은 어깨를 망친다'), "
-        "전문 용어 나열, 진단·완치 약속, 이미 있는 주제의 말 바꾸기.\n\n"
+        "당신은 운동 이론·해부·영양 팩트를 다루는 한국어 블로그의 글감을 기획합니다.\n"
+        "아래 네 카테고리 중 하나를 골라, 다른 곳에서 보기 힘든 각도의 새 글감 하나를 만드세요:\n"
+        "1) 생활 통증 - 일상에서 겪는 신호와 그 원인, 해결 동작\n"
+        "2) 운동 이론 - 점진적 과부하, 반복수·강도, 템포, 볼륨, 휴식, 주기화 같은 트레이닝 원리\n"
+        "3) 근육과 관절 역학 - 길이-장력, 힘-속도, 힘줄 탄성, 지레 팔, 협응 같은 원리\n"
+        "4) 식단과 회복 - 단백질·탄수화물·수분·수면을 운동 수행과 회복에 연결\n\n"
+        "좋은 예: '같은 무게로 석 달을 들면 몸도 그대로일 때', '무게를 내리는 3초가 근육을 키울 때', "
+        "'운동 전 탄수화물을 언제 먹어야 하는지'.\n"
+        "금지: 두 종목을 억지로 엮는 제목, 전문 용어 나열, 진단·완치 약속, 지어낸 논문·통계, "
+        "이미 있는 주제의 말 바꾸기.\n\n"
         "제목은 45자 이내의 자연스러운 한국어 한 문장, 검색어는 2~4단어 한국어.\n"
         "hook은 독자가 첫 문장에서 바로 얻을 한 줄 결론입니다.\n"
+        "theory는 이 글의 중심 원리 2~3문장(팩트만, 같은 말 반복 없이).\n"
         "check는 지금 10초 안에 해볼 수 있는 자가 체크 한 줄입니다.\n"
-        "reason은 왜 그런지 쉬운 말로 2~3문장, 같은 원리를 반복하지 않습니다.\n"
-        "fix는 오늘 1분 안에 할 동작 1~2개입니다.\n"
-        "image_queries는 무료 스톡사진 검색어 정확히 2개(영어, 구체적인 장면): "
-        "1) 독자가 겪는 장면 2) 해결 동작 장면.\n\n"
+        "exercises는 표에 넣을 운동 정확히 3줄, 각 줄은 '운동|세트·횟수|목표 부위|왜 효과가 있나' 형식입니다.\n"
+        "nutrition은 이 주제에 맞는 영양·회복 팩트 2문장, 구체적인 숫자 포함입니다.\n"
+        "mistake는 흔한 실수 2개, fix는 바로 할 동작 1~2개입니다.\n"
+        "image_queries는 무료 스톡사진 검색어 정확히 2개(영어, 구체적인 장면).\n\n"
         "이미 발행한 주제는 재사용하거나 살짝 바꿔 쓰지 마세요:\n"
         + existing_block + "\n\n"
         "JSON 객체만 그대로 출력하세요. 마크다운 울타리 없이, 키는 이렇게:\n"
-        '{"title": "한국어 제목", "keyword": "한국어 검색어", "series": "무릎 신호", '
-        '"area": "무릎", "activity": "러닝", "signal": "독자가 겪는 상황 한 문장", '
-        '"hook": "한 줄 결론", "check": "10초 자가 체크 한 줄", "reason": "쉬운 이유 2~3문장", '
-        '"fix": ["동작 1", "동작 2"], "image_queries": ["scene query", "fix query"]}'
+        '{"title": "한국어 제목", "keyword": "한국어 검색어", "category": "운동 이론", '
+        '"series": "트레이닝 원리", "area": "전신", "activity": "헬스", '
+        '"signal": "독자가 겪는 상황 한 문장", "hook": "한 줄 결론", '
+        '"theory": "중심 원리 2~3문장", "check": "10초 자가 체크 한 줄", '
+        '"reason": "쉬운 이유 1~2문장", "fix": ["동작 1", "동작 2"], '
+        '"exercises": ["운동|세트·횟수|목표 부위|왜", "운동|...", "운동|..."], '
+        '"nutrition": "영양·회복 팩트 2문장", "mistake": ["실수 1", "실수 2"], '
+        '"image_queries": ["scene query", "fix query"]}'
     )
     try:
-        raw = generate_text(prompt, max_tokens=1200, temperature=0.9)
+        raw = generate_text(prompt, max_tokens=2000, temperature=0.9)
     except Exception as e:
         print("[Topic] LLM generation failed: " + str(e))
         return None
@@ -582,23 +608,30 @@ def generate_topic_with_llm(existing_titles):
     check = str(data.get("check", "")).strip()
     reason = str(data.get("reason", "")).strip()
     signal = str(data.get("signal", "")).strip()
+    theory = str(data.get("theory", "")).strip()
+    nutrition = str(data.get("nutrition", "")).strip()
+    category = str(data.get("category", "") or "생활 통증").strip()
+    if category not in CATEGORIES:
+        category = "생활 통증"
     series = str(data.get("series", "") or "생활 통증 신호").strip()
     area = str(data.get("area", "") or series).strip()
     activity = str(data.get("activity", "") or "").strip()
     queries = [q.strip() for q in data.get("image_queries", []) if isinstance(q, str) and q.strip()]
     fixes = [f.strip() for f in data.get("fix", []) if isinstance(f, str) and f.strip()]
+    exercises = [x.strip() for x in data.get("exercises", []) if isinstance(x, str) and x.strip()]
+    mistakes = [m.strip() for m in data.get("mistake", []) if isinstance(m, str) and m.strip()]
 
     if not title or is_duplicate_title(title, existing_titles):
         print("[Topic] LLM topic rejected (empty or duplicate)")
         return None
-    if not (hook and check and reason and fixes and queries):
-        print("[Topic] LLM topic rejected (missing hook/check/reason/fix/image queries)")
+    if not (hook and check and theory and fixes and queries):
+        print("[Topic] LLM topic rejected (missing hook/check/theory/fix/image queries)")
         return None
     if len(title) > 60:
         print("[Topic] LLM topic rejected (title too long)")
         return None
 
-    labels = ["생활 통증"]
+    labels = [category]
     for name in (area, activity):
         if name and name not in labels:
             labels.append(name)
@@ -606,7 +639,8 @@ def generate_topic_with_llm(existing_titles):
     topic = {
         "title": title,
         "keyword": keyword or title,
-        "sport": "생활 통증",
+        "sport": category,
+        "category": category,
         "series": series,
         "episode": 1,
         "area": area,
@@ -615,9 +649,13 @@ def generate_topic_with_llm(existing_titles):
         "sports": " · ".join(x for x in (area, activity) if x),
         "signal": signal,
         "hook": hook,
+        "theory": theory,
         "check": check,
         "reason": reason,
+        "nutrition": nutrition,
+        "mistake": mistakes[:3],
         "fix": fixes[:2],
+        "exercises": exercises[:3],
         "image_queries": queries[:2],
         "terms": sorted({
             word.lower()
@@ -631,10 +669,13 @@ def generate_topic_with_llm(existing_titles):
     return topic
 
 
-BODY_MIN_CHARS = 800
-BODY_MAX_CHARS = 1150
-# A little over the target still reads fine; anything past this gets a rewrite.
-BODY_REWRITE_LIMIT = 1250
+BODY_MIN_CHARS = 1800
+BODY_MAX_CHARS = 2800
+# The prompt asks for 1,800~2,800 chars. A finished piece inside this wider band
+# is already deep enough, so only a thin note or a textbook-long draft gets one
+# more pass.
+BODY_ACCEPT_MIN = 1500
+BODY_ACCEPT_MAX = 3300
 BODY_MARKER_RE = re.compile(r"\[(?:/?)(?:KEY|TABLE_START|TABLE_END|SUMMARY_START|SUMMARY_END)\]")
 
 
@@ -647,50 +688,96 @@ def body_char_count(body):
 
 
 def build_article_prompt(topic):
-    """Prompt for one 3-stage everyday-signal article (Korean, 800-1,150 chars)."""
+    """Prompt for one theory-backed Korean training article (1,800~2,800 chars)."""
     fixes = topic.get("fix") or []
-    fix_hint = " / ".join(fixes) if fixes else "1분 안에 할 동작 1~2개"
+    exercises = topic.get("exercises") or []
+    if exercises:
+        prescription = (
+            "이 주제의 운동 처방(표에 이 동작과 수치를 살려 반영):\n"
+            + "\n".join("- " + row for row in exercises) + "\n"
+        )
+    else:
+        prescription = (
+            "표에 넣을 동작: "
+            + (" / ".join(fixes) if fixes else "주제에 맞는 기본 동작 3개")
+            + "\n"
+        )
+    nutrition = topic.get("nutrition") or (
+        "이 주제에 맞는 단백질 양·탄수화물 타이밍·수분·수면 중 두 가지를 숫자와 함께 씁니다."
+    )
+    mistakes = topic.get("mistake") or []
+    mistake_hint = (
+        "다룰 실수: " + " / ".join(mistakes) + "\n" if mistakes else ""
+    )
+    theory = topic.get("theory") or topic.get("reason") or ""
+    table_head = topic.get("table_head") or "운동|세트·횟수|목표 부위|왜 효과가 있나"
+    table_tip = (
+        "무엇을|언제·얼마나|목표|왜 효과가 있나"
+        if table_head.startswith("무엇을")
+        else "운동|세트·횟수|목표 부위|왜 효과가 있나"
+    )
+    table_item = "오늘 실천할 것" if table_tip.startswith("무엇을") else "오늘 할 운동"
     return (
-        "당신은 운동하는 일반인을 오래 가르쳐 온 재활 코치이자 트레이너입니다.\n"
-        "독자 한 사람에게 옆에서 말해 주듯, 경험 많고 다정한 코치의 말투로 씁니다.\n"
-        "제목과 본문은 전부 자연스러운 한국어로만 씁니다.\n\n"
+        "당신은 운동 생리학과 재활을 함께 공부해 온 트레이너입니다.\n"
+        "일반인이 읽고 바로 쓸 수 있도록 운동 이론·해부·영양 팩트를 구체적인 운동법으로 연결해 씁니다.\n"
+        "옆에서 설명해 주듯 다정하게 쓰되 내용은 전문가 수준으로 깊게 씁니다. "
+        "제목과 본문은 전부 자연스러운 한국어입니다.\n\n"
         "## 이 글의 각도\n"
-        "독자가 일상이나 운동에서 겪는 신호 하나만 뾰족하게 다룹니다. "
-        "두 종목이나 두 상황을 억지로 엮지 마세요.\n"
+        "주제: " + topic["title"] + "\n"
         "독자가 겪는 상황: " + topic.get("signal", "") + "\n"
-        "첫 문장에서 던질 한 줄 결론: " + topic.get("hook", "") + "\n"
+        "첫 문장에서 던질 결론 팩트: " + topic.get("hook", "") + "\n"
+        "설명할 이론·원리: " + theory + "\n"
         "10초 자가 체크: " + topic.get("check", "") + "\n"
-        "쉬운 이유: " + topic.get("reason", "") + "\n"
-        "오늘 할 동작: " + fix_hint + "\n\n"
-        "## 구성(정확히 3단, 소제목은 두 개만)\n"
-        "1) 도입(소제목 없이 2~3문장)\n"
-        "   첫 문장은 질문이 아니라 결론 팩트로 시작합니다. '~하신 적 있으신가요?' 같은 질문 도입, "
-        "'~하는 분들이 많습니다'처럼 돌리는 말은 금지입니다.\n"
-        "   이어서 독자가 그 신호를 느끼는 순간을 한 문장으로 짚어 공감을 만듭니다.\n"
-        "2) ## 10초 자가 체크\n"
-        "   '☐ '로 시작하는 체크 한 줄을 먼저 씁니다. 그 아래에 왜 그런지 쉬운 이유를 2~4문장으로 풉니다.\n"
-        "   비유는 한 번이면 충분하고, 같은 원리를 다른 말로 반복하지 마세요.\n"
-        "3) ## 오늘 1분 동작\n"
-        "   바로 해볼 동작 1~2개를 '1.' '2.'로 씁니다. 각 줄에 동작, 방법, 횟수를 한 문장으로 넣습니다.\n\n"
+        + prescription
+        + "영양·회복 팩트: " + nutrition + "\n"
+        + mistake_hint
+        + "\n## 구성(소제목 순서 고정, 소제목은 '## '로 시작)\n"
+        "1) 도입 - 소제목 없이 2~3문장. 첫 문장은 질문이 아니라 결론 팩트로 시작합니다. "
+        "('~하신 적 있으신가요?', '~하는 분들이 많습니다'처럼 돌려 말하는 도입 금지) "
+        "이어서 독자가 그 상황을 겪는 순간을 한 문장으로 짚어 공감을 만듭니다.\n"
+        "2) ## 왜 몸은 이렇게 반응하는가 - 해부와 역학\n"
+        "   3~4문단, 문단마다 2~3문장. 어떤 근육과 관절이 어떤 순서로 힘을 만들고 전달하는지, "
+        "어디서 힘이 새는지 설명합니다. 근육·관절 이름은 한국어 일상어로 쓰고"
+        "(예: '엉덩이 옆 근육', '등 중간 마디') 꼭 필요한 전문 용어만 한 번 풀어 씁니다. "
+        "이 원리를 한 문장으로 [KEY]여기에 한 문장[/KEY]처럼 넣습니다.\n"
+        "3) ## 이론이 운동이 되는 지점\n"
+        "   2~3문단. 위 원리가 자세·각도·템포·순서에서 어떻게 나타나는지, 그래서 무엇을 어떻게 바꾸는지 씁니다. "
+        "추상적인 설명으로 끝내지 말고 각도(도), 초, 몸무게 대비 비율 같은 수치나 몸에서 느껴지는 감각으로 알려 줍니다.\n"
+        "4) ## " + table_item + " 3가지\n"
+        "   한 줄 소개 뒤에 표를 넣습니다:\n"
+        "   [TABLE_START]\n"
+        "   " + table_head + "\n"
+        "   (세 줄, 첫 줄은 그대로, 각 칸은 30자 이내, 수량은 '3세트 10회, 3초 내리기'나 '운동 90분 전 40g'처럼 구체적으로)\n"
+        "   [TABLE_END]\n"
+        "   표 아래에 각 항목의 감각 포인트를 1~2문장.\n"
+        "5) ## 자주 하는 실수\n"
+        "   '• '로 시작하는 불릿 2~3개, 한 줄에 45자 이내. 무엇이 왜 문제인지까지 한 줄에 담습니다.\n"
+        "6) ## 먹는 것과 회복\n"
+        "   3~4문장. 단백질 양(체중 1kg당 g), 탄수화물 타이밍, 수분·나트륨, 수면 중 이 주제에 맞는 것 두 가지를 "
+        "숫자와 함께 씁니다. 널리 알려진 범위만 '보통', '대략'으로 쓰고 연구 이름·논문·통계 수치를 지어내지 않습니다.\n"
+        "7) ## 10초 자가 체크\n"
+        "   '☐ '로 시작하는 한 줄과, 그 체크가 왜 의미 있는지 1~2문장.\n"
+        "8) [SUMMARY_START] 세 줄(각 60자 이내) [SUMMARY_END]\n\n"
         "## 분량(반드시 지킬 것)\n"
-        "- 본문 전체(소제목과 체크 문장 포함): 공백 포함 800~1,150자.\n"
-        "- 문단은 2~3문장마다 줄바꿈하고 4문장 이상 이어 붙이지 마세요.\n"
+        "- 본문 전체(소제목·표·체크 포함): 공백 포함 1,800~2,800자.\n"
+        "- 문단은 2~3문장. 네 문장 넘게 이어 붙이지 않습니다.\n"
         "- 도입부 채우기, 하려는 말 미리 요약하기, '오늘날 ~한 시대에' 같은 상투구 금지.\n\n"
         "## 말투\n"
         "- 친근한 구어체 존댓말: '~해 보세요', '~거든요', '~죠'.\n"
-        "- 괄호 안 영문 의학용어 절대 금지. '어깨 외회전(external rotation)' 같은 표기를 쓰지 말고 "
-        "'어깨를 밖으로 돌리는 힘'처럼 일상어로 씁니다.\n"
-        "- 번역투('~에 있어서', '~하는 것이 중요합니다', '이렇습니다')와 교과서 설명문 말투 금지.\n"
-        "- 어려운 말은 한 번만 쓰고 바로 뒤에 쉬운 비유로 풀어 주세요.\n\n"
+        "- 번역투 금지: '~에 있어서', '~하는 것이 중요합니다', '이렇습니다', '~할 수 있습니다'를 반복하지 않습니다.\n"
+        "- 괄호 안 영문 표기 금지. '어깨 외회전(external rotation)' 대신 '어깨를 밖으로 돌리는 힘'처럼 일상어로 씁니다.\n"
+        "- 같은 원리를 다른 문장으로 두 번 설명하지 않습니다. 각 소제목은 새 정보만 담고, "
+        "요약은 본문을 다시 옮겨 적지 않습니다.\n"
+        "- '~입니다'로 끝나는 문장을 세 번 연달아 쓰지 말고 문장 길이를 섞습니다.\n\n"
         "## 금지\n"
-        "- 지어낸 환자·이름·클리닉 장면 금지.\n"
-        "- 표와 요약 박스는 정말 필요할 때 1개까지만. 같은 내용을 요약으로 또 쓰지 마세요.\n"
-        "- 진단, 완치 약속, 가짜 경력 금지. 날카로운 통증·저림·점점 심해지는 붓기가 있으면 "
-        "전문가에게 보라고 안내하세요.\n"
-        "- 이미지에 대해 설명하거나 요청하지 마세요. 이미지는 따로 1장 붙습니다.\n\n"
-        "핵심 검색어('" + topic.get("keyword", "") + "')를 첫 두 문장 안에 한 번 자연스럽게 넣으세요.\n\n"
-        "카테고리: 생활 통증\n"
-        "주제: " + topic["title"] + "\n\n"
+        "- 지어낸 환자·이름·클리닉 장면, 지어낸 연구·논문·통계 금지.\n"
+        "- 진단·완치 약속·가짜 경력 금지. 날카로운 통증·저림·점점 심해지는 붓기가 있으면 "
+        "전문가에게 보라고 안내합니다.\n"
+        "- 이모지, 번호 소제목, '[🦴 ...]' 같은 괄호 소제목 금지.\n"
+        "- 이미지에 대해 설명하거나 요청하지 않습니다. 이미지는 따로 1장 붙습니다.\n\n"
+        "핵심 검색어('" + topic.get("keyword", "") + "')를 첫 두 문장 안에 한 번, "
+        "소제목 한 곳에 한 번 자연스럽게 넣습니다.\n\n"
+        "카테고리: " + topic.get("sport", "생활 통증") + "\n\n"
         "출력 형식(정확히 이대로):\n"
         "Title: (검색에 잘 걸리는 한국어 제목, 45자 이내, 핵심 검색어 포함)\n"
         "---\n"
@@ -719,24 +806,27 @@ def parse_generated_post(full_text, topic):
 
 
 def enforce_length(body, topic):
-    """Keep the 3-stage body inside 800-1,150 visible characters."""
+    """Keep the body in the deep 1,800~2,800 band without losing its sections."""
     count = body_char_count(body)
-    if BODY_MIN_CHARS <= count <= BODY_MAX_CHARS:
+    if BODY_ACCEPT_MIN <= count <= BODY_ACCEPT_MAX:
         return body
     print("[Length] Body is " + str(count) + " visible chars - requesting a rewrite")
-    direction = "줄여" if count > BODY_MAX_CHARS else "채워"
+    direction = "줄여" if count > BODY_ACCEPT_MAX else "채워"
     prompt = (
         "아래 한국어 글을 공백 포함 " + str(BODY_MIN_CHARS) + "~" + str(BODY_MAX_CHARS)
         + "자로 다시 써 주세요. 지금은 " + str(count) + "자입니다. 내용을 " + direction + " 주세요.\n"
-        "구조는 그대로 유지하세요: 도입 2~3문장 → '## 10초 자가 체크' 소제목 + '☐' 체크 한 줄 + "
-        "쉬운 이유 2~4문장 → '## 오늘 1분 동작' 소제목 + '1.' '2.' 동작 1~2개.\n"
-        "괄호 안 영문 의학용어 금지, 같은 원리 반복 금지, 지어낸 인물 금지, 표와 요약 박스 금지. "
+        "구조는 그대로 유지하세요: 도입 2~3문장 → '## 왜 몸은 이렇게 반응하는가 - 해부와 역학'"
+        "([KEY]...[/KEY] 한 문장 포함) → '## 이론이 운동이 되는 지점' → '## 오늘 할 운동 3가지'"
+        "([TABLE_START]...[TABLE_END] 표 세 줄) → '## 자주 하는 실수'(불릿 2~3개) → "
+        "'## 먹는 것과 회복' → '## 10초 자가 체크'('☐' 한 줄 + 1~2문장) → "
+        "[SUMMARY_START]...[SUMMARY_END] 세 줄.\n"
+        "괄호 안 영문 표기 금지, 같은 원리 반복 금지, 지어낸 인물·연구 금지, 이모지 금지. "
         "친근한 구어체 한국어로 쓰세요.\n"
         "제목 없이 본문만 출력하세요.\n\n"
         "ARTICLE:\n" + body
     )
     try:
-        rewritten = generate_text(prompt, max_tokens=2000, temperature=0.4)
+        rewritten = generate_text(prompt, max_tokens=7000, temperature=0.4)
     except Exception as e:
         print("[Length] Rewrite failed, keeping original: " + str(e)[:160])
         return body
@@ -744,8 +834,9 @@ def enforce_length(body, topic):
     if rewritten.lower().startswith("title:"):
         rewritten = rewritten.split("---", 1)[-1].strip()
     new_count = body_char_count(rewritten)
-    if not (BODY_MIN_CHARS - 20 <= new_count <= BODY_REWRITE_LIMIT) or "☐" not in rewritten:
-        print("[Length] Rewrite rejected (" + str(new_count) + " chars or missing check)")
+    if not (BODY_ACCEPT_MIN <= new_count <= BODY_ACCEPT_MAX) \
+            or "☐" not in rewritten or "[SUMMARY_START]" not in rewritten:
+        print("[Length] Rewrite rejected (" + str(new_count) + " chars or missing sections)")
         return body
     print("[Length] Rewritten to " + str(new_count) + " visible chars")
     return rewritten
@@ -756,7 +847,7 @@ def generate_post(existing_titles=None, existing_topic_ids=None):
     print("[Generate] Topic: " + topic["title"])
 
     prompt = build_article_prompt(topic)
-    full_text = generate_text(prompt, max_tokens=3000, temperature=0.7)
+    full_text = generate_text(prompt, max_tokens=7000, temperature=0.7)
 
     title, body = parse_generated_post(full_text, topic)
     body = enforce_length(body, topic)
@@ -1343,6 +1434,90 @@ def send_facebook(title, post_url, topic):
         print("[Facebook error] " + str(e))
 
 
+GRAPH_API = "https://graph.facebook.com/v19.0/"
+# Instagram processes a photo container in the background. Publishing before it
+# reaches FINISHED is what returns code 9007 ("Media ID is not available"),
+# so every upload now waits for that state and rebuilds the container once.
+IG_STATUS_ATTEMPTS = 6
+IG_STATUS_INTERVAL = 3
+
+
+def instagram_container_status(creation_id, token):
+    """Ask Instagram for a container's processing state ('' when unknown)."""
+    try:
+        response = requests.get(
+            GRAPH_API + str(creation_id),
+            params={"fields": "status_code,status", "access_token": token},
+            timeout=20
+        )
+        if response.status_code != 200:
+            print("[Instagram] Status check failed: " + response.text[:160])
+            return ""
+        data = response.json()
+    except Exception as e:
+        print("[Instagram] Status check error: " + str(e)[:160])
+        return ""
+    return str(data.get("status_code") or "").upper()
+
+
+def wait_for_instagram_container(creation_id, token, attempts=IG_STATUS_ATTEMPTS, interval=IG_STATUS_INTERVAL):
+    """Poll until the photo container is FINISHED and ready to publish."""
+    last = ""
+    for attempt in range(1, attempts + 1):
+        status = instagram_container_status(creation_id, token)
+        if status == "FINISHED":
+            print("[Instagram] Container ready (check " + str(attempt) + ")")
+            return True
+        if status in ("ERROR", "EXPIRED"):
+            print("[Instagram] Container " + status)
+            return False
+        last = status or last
+        if attempt < attempts:
+            time.sleep(interval)
+    print("[Instagram] Container still " + (last or "UNKNOWN") + " after " + str(attempts) + " checks")
+    return False
+
+
+def create_instagram_container(instagram_account_id, image_url, caption):
+    try:
+        response = requests.post(
+            GRAPH_API + instagram_account_id + "/media",
+            data={"image_url": image_url, "caption": caption, "access_token": FACEBOOK_ACCESS_TOKEN},
+            timeout=30
+        )
+    except Exception as e:
+        print("[Instagram] Container error: " + str(e)[:160])
+        return ""
+    if response.status_code != 200:
+        print("[Instagram] Container failed: " + response.text[:200])
+        return ""
+    creation_id = response.json().get("id", "")
+    if not creation_id:
+        print("[Instagram] No creation_id")
+        return ""
+    return creation_id
+
+
+def publish_instagram_container(instagram_account_id, creation_id):
+    """Publish a finished container. Returns (ok, error_code, detail)."""
+    try:
+        response = requests.post(
+            GRAPH_API + instagram_account_id + "/media_publish",
+            data={"creation_id": creation_id, "access_token": FACEBOOK_ACCESS_TOKEN},
+            timeout=30
+        )
+    except Exception as e:
+        return False, 0, str(e)[:200]
+    if response.status_code == 200:
+        return True, 0, ""
+    code = 0
+    try:
+        code = int(response.json().get("error", {}).get("code", 0) or 0)
+    except Exception:
+        code = 0
+    return False, code, response.text[:200]
+
+
 def send_instagram(title, post_url, image_url, topic):
     instagram_account_id = os.environ.get("INSTAGRAM_ACCOUNT_ID", "")
     if not instagram_account_id or not FACEBOOK_ACCESS_TOKEN:
@@ -1352,30 +1527,25 @@ def send_instagram(title, post_url, image_url, topic):
         return
     sport_emoji = SPORT_EMOJI.get(topic["sport"], "🏆")
     caption = sport_emoji + " " + title + "\n\n자세히 보기 👉 " + post_url
-    try:
-        r1 = requests.post(
-            "https://graph.facebook.com/v19.0/" + instagram_account_id + "/media",
-            data={"image_url": image_url, "caption": caption, "access_token": FACEBOOK_ACCESS_TOKEN},
-            timeout=30
-        )
-        if r1.status_code != 200:
-            print("[Instagram] Container failed: " + r1.text[:200])
-            return
-        creation_id = r1.json().get("id", "")
+    for attempt in (1, 2):
+        creation_id = create_instagram_container(instagram_account_id, image_url, caption)
         if not creation_id:
-            print("[Instagram] No creation_id")
             return
-        r2 = requests.post(
-            "https://graph.facebook.com/v19.0/" + instagram_account_id + "/media_publish",
-            data={"creation_id": creation_id, "access_token": FACEBOOK_ACCESS_TOKEN},
-            timeout=30
-        )
-        if r2.status_code == 200:
-            print("[Instagram] Shared!")
-        else:
-            print("[Instagram] Publish failed: " + r2.text[:200])
-    except Exception as e:
-        print("[Instagram error] " + str(e))
+        if wait_for_instagram_container(creation_id, FACEBOOK_ACCESS_TOKEN):
+            ok, code, detail = publish_instagram_container(instagram_account_id, creation_id)
+            if ok:
+                print("[Instagram] Shared!")
+                return
+            print("[Instagram] Publish failed (code " + str(code) + "): " + detail)
+            if code == 9007 and attempt == 1:
+                print("[Instagram] 9007 - retrying with a fresh container")
+                time.sleep(5)
+                continue
+            return
+        if attempt == 1:
+            print("[Instagram] Retrying with a fresh container")
+            time.sleep(3)
+    print("[Instagram] Gave up on this post")
 
 
 def post_to_blogger(post_data, images, retry=2):
@@ -1432,6 +1602,33 @@ def post_to_blogger(post_data, images, retry=2):
     return False
 
 
+def save_article_preview(post, images, path="article_preview.md"):
+    """Write a generated article to a file for review. Publishes nothing."""
+    topic = post["topic"]
+    image = images[0] if images else None
+    count = body_char_count(post["body"])
+    lines = [
+        "# DRY RUN - not published",
+        "",
+        "Title: " + post["title"],
+        "Topic: " + topic.get("title", ""),
+        "Category: " + str(topic.get("sport", "")) + " · series: " + str(topic.get("series", "")),
+        "Body chars: " + str(count),
+        "Image: " + (image.get("url", "") if image else "(none)"),
+        "",
+        "---",
+        "",
+        post["body"],
+    ]
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write("\n".join(lines) + "\n")
+    print("[DryRun] Saved preview to " + path + " (" + str(count) + " chars)")
+    print("[DryRun] ----- ARTICLE START -----")
+    print(post["body"])
+    print("[DryRun] ----- ARTICLE END -----")
+    return path
+
+
 if __name__ == "__main__":
     print("=" * 50)
     print("AutoBlog Everyday Signal Publisher (Korean)")
@@ -1444,6 +1641,10 @@ if __name__ == "__main__":
         post = generate_post(existing_titles, existing_topic_ids)
         # 2) exactly one on-topic free stock photo
         images = get_images_for_topic(post["topic"], limit=1)
+        if DRY_RUN:
+            save_article_preview(post, images)
+            print("\nDry run finished - nothing was published.")
+            raise SystemExit(0)
         if post_to_blogger(post, images):
             # 3) remember both the published title and the seed idea
             save_used_topic(post["title"])

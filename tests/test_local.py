@@ -19,16 +19,48 @@ import main  # noqa: E402
 import request_indexing  # noqa: E402
 
 
-SAMPLE_BODY = """달리기를 하다가 무릎 안쪽이 시큰해지는 순간이 있죠. 그건 무릎이 약해서가 아니라, 한 발로 디딜 때 골반을 잡아 주는 엉덩이 옆 근육이 먼저 지쳐서 생기는 신호입니다. 처음엔 몇 걸음만 참으면 괜찮다가, 거리가 길어질수록 아픈 시간이 늘어나고 내리막에서 유난히 신경 쓰이게 됩니다. 무릎만 붙잡고 쉬면 다음 달리기에서 같은 자리가 다시 아프죠.
+SAMPLE_BODY = """무릎 안쪽 통증은 무릎이 약해서가 아니라 착지할 때 엉덩이가 버티지 못해서 생깁니다. 달리기를 하다 몇 킬로미터를 넘기면 무릎 안쪽이 시큰해지고, 내리막에서 유난히 신경 쓰이는 날이 있죠. 그때 무릎만 붙잡고 쉬면 다음 달리기에서 같은 자리가 다시 아픕니다.
+
+## 왜 몸은 이렇게 반응하는가 - 해부와 역학
+한 발로 디딜 때 체중은 발바닥에서 무릎을 거쳐 골반으로 올라갑니다. 이때 골반이 옆으로 떨어지지 않게 잡아 주는 것이 엉덩이 옆 근육입니다. 이 근육이 피로해지면 골반이 한쪽으로 툭 내려앉고, 그 각도를 무릎 안쪽 인대와 힘줄이 대신 받습니다.
+무릎은 앞뒤로만 움직이는 관절이라 옆으로 흔들리는 힘에 약합니다. 골반이 흔들리면 무릎도 같이 흔들리고, 착지할 때마다 안쪽에 힘이 몰립니다. [KEY]무릎 통증을 줄이는 열쇠는 무릎이 아니라 골반을 잡는 엉덩이 근육에 있습니다.[/KEY]
+발이 안쪽으로 꺾이며 착지하는 습관도 같은 방향으로 부담을 더합니다. 신발 밑창 안쪽이 유난히 빨리 닳는다면 이 습관을 의심해 볼 수 있습니다.
+
+## 이론이 운동이 되는 지점
+골반을 잡는 힘은 서 있는 자세에서 먼저 확인됩니다. 한 발로 서서 10초를 버티면 엉덩이 옆에 힘이 들어오는데, 이때 반대쪽 골반이 아래로 처지면 그 힘이 모자란 상태입니다.
+달릴 때는 이 힘이 0.2초 안에 나와야 합니다. 그래서 무거운 무게보다 한 발로 버티는 시간과 정확한 각도가 먼저입니다. 무릎이 안쪽으로 무너지지 않게 발을 골반 너비로 두고, 엉덩이를 살짝 조인 채 달려 보세요.
+골반이 흔들리는 사람은 보폭이 짧아지고 발이 몸 앞쪽에 떨어지는 경향이 있습니다. 발이 몸 아래에 떨어지도록 걸음 리듬을 조금 올리면 무릎 한쪽에 힘이 머무는 시간이 줄어듭니다. 이 감각은 트레드밀에서 5분만 확인해도 충분합니다.
+
+## 오늘 할 운동 3가지
+아래 세 동작을 순서대로 하면 골반을 잡는 힘부터 착지 감각까지 이어집니다.
+[TABLE_START]
+운동|세트·횟수|목표 부위|왜 효과가 있나
+옆으로 누워 다리 들기|3세트 12회, 2초 유지|엉덩이 옆|골반이 처지지 않게 잡는 힘
+한 발 균형 잡기|3세트 30초|발목·엉덩이|흔들리는 골반을 버티는 감각
+스텝 다운|3세트 8회, 3초 내리기|앞허벅지·엉덩이|착지할 때 무릎 정렬
+[TABLE_END]
+옆으로 누워 다리를 들 때는 골반이 뒤로 돌아가지 않게 배에 힘을 살짝 주세요. 스텝 다운은 낮은 박스에서 시작해 무릎이 안쪽으로 들지 않는 범위까지만 내려갑니다.
+
+## 자주 하는 실수
+• 무릎에 테이프만 붙이고 엉덩이 운동은 건너뛰는 것, 원인은 그대로 남습니다.
+• 아픈 날에도 거리를 그대로 채우는 것, 다음 날 붓기가 늘어납니다.
+• 한 발 균형을 벽에 기대어 대충 넘기는 것, 감각이 남지 않습니다.
+• 스트레칭만 하고 힘을 기르는 운동을 빼먹는 것, 통증은 그대로 돌아옵니다.
+
+## 먹는 것과 회복
+달리기 거리를 늘린 주에는 단백질을 체중 1kg당 1.6~2.2g 먹는 것이 회복에 도움이 됩니다. 70kg이면 하루 110~150g, 한 끼 25~40g씩 나눠 먹습니다.
+운동 후 24시간 안에 이 총량을 채우면 근육 회복은 대부분 해결됩니다. 잠은 7시간 이상 자야 다음 날 골반을 잡는 근육이 다시 힘을 냅니다.
+물은 운동 전후 체중 차이 1kg당 1L를 기준으로 나눠 마시면 부족과 과잉을 함께 피할 수 있습니다.
 
 ## 10초 자가 체크
-☐ 한 발로 서서 10초 버티며 반대쪽 골반이 옆으로 떨어지는지 봅니다.
-한 발로 서 있으면 골반이 기울지 않게 엉덩이 옆 근육이 버팁니다. 이 근육이 약하면 골반이 한쪽으로 툭 떨어지고, 그걸 무릎 안쪽 힘줄이 대신 받아요. 무릎을 붙이는 테이프보다 엉덩이를 쓰는 연습이 오래가는 이유입니다. 골반이 흔들리면 무릎도 같이 흔들리고, 착지할 때마다 안쪽 힘줄에 힘이 몰립니다. 그래서 근육을 키우는 동작이 무릎을 주무르는 것보다 먼저입니다. 발이 안쪽으로 꺾이며 착지하는 습관도 함께 고쳐야 합니다.
+☐ 한 발로 서서 10초를 버티며 반대쪽 골반이 아래로 처지는지 봅니다.
+골반이 처지면 엉덩이 옆 근육이 제 역할을 못하고 있다는 신호입니다. 이 상태로 거리를 늘리면 무릎 안쪽이 먼저 아파집니다.
 
-## 오늘 1분 동작
-1. 옆으로 누워 위쪽 무릎을 10번 들어 올리기, 양쪽 2세트. 골반이 뒤로 돌아가지 않게 배에 힘을 살짝 주세요.
-2. 벽을 짚고 한 발로 서서 골반을 수평으로 10초 버티기 5번. 흔들려도 괜찮으니 천천히 버텨 보세요.
-무릎이 아픈 날은 거리를 줄이고, 이 두 동작을 달리기 전에 먼저 해 보세요. 동작이 익숙해지면 눈을 감고 해 보면 더 좋습니다. 달리기 전에 1분만 투자하면 같은 거리를 달려도 무릎에 걸리는 느낌이 달라집니다. 무릎 안쪽 통증이 계속된다면 신발 밑창 마모도 함께 확인해 보세요. 날카롭게 찌르거나 붓기가 생기면 달리기를 멈추고 전문가에게 확인하세요."""
+[SUMMARY_START]
+무릎 안쪽 통증은 골반을 잡는 엉덩이 근육이 지쳐 생기는 경우가 많습니다.
+한 발 균형과 스텝 다운으로 골반을 버티는 힘부터 되살리세요.
+단백질 하루 총량과 7시간 수면이 회복의 바탕입니다.
+[SUMMARY_END]"""
 
 
 def make_image(url, alt, source="Unsplash", tags=None):
@@ -67,7 +99,7 @@ class TempFileMixin(unittest.TestCase):
 
 class TopicPoolTests(unittest.TestCase):
     def test_pool_is_rich_and_well_formed(self):
-        self.assertGreaterEqual(len(main.TOPICS), 30)
+        self.assertGreaterEqual(len(main.TOPICS), 50)
         titles = [t["title"] for t in main.TOPICS]
         self.assertEqual(len(titles), len(set(titles)), "seed titles must be unique")
         for topic in main.TOPICS:
@@ -76,7 +108,28 @@ class TopicPoolTests(unittest.TestCase):
                 self.assertTrue(topic.get(field), "%s missing %s" % (topic["title"], field))
             self.assertGreaterEqual(len(topic["image_queries"]), 1)
             self.assertLessEqual(len(topic["fix"]), 2)
-            self.assertEqual(topic["sport"], "생활 통증")
+            self.assertIn(topic["sport"], main.CATEGORIES)
+
+    def test_pool_covers_theory_mechanics_and_nutrition(self):
+        # The pool is not symptom-only any more: theory, joint mechanics and
+        # nutrition each get a real share of the daily rotation.
+        counts = {}
+        for topic in main.TOPICS:
+            counts[topic["sport"]] = counts.get(topic["sport"], 0) + 1
+        for category in main.CATEGORIES:
+            self.assertGreaterEqual(counts.get(category, 0), 6, category + " is too thin")
+        self.assertGreaterEqual(counts["생활 통증"], 30)
+
+    def test_deep_seeds_carry_theory_prescription_and_nutrition(self):
+        for topic in main.TOPICS:
+            if topic["sport"] == "생활 통증":
+                continue
+            self.assertTrue(topic.get("theory"), topic["title"] + " missing theory")
+            self.assertEqual(len(topic.get("exercises") or []), 3, topic["title"])
+            self.assertTrue(topic.get("nutrition"), topic["title"] + " missing nutrition")
+            self.assertEqual(len(topic.get("mistake") or []), 2, topic["title"])
+            for row in topic["exercises"]:
+                self.assertEqual(len(row.split("|")), 4, row + " must have four columns")
 
     def test_topics_are_single_everyday_signals(self):
         # No mechanical "sport A and sport B" pairing survives in the pool.
@@ -89,12 +142,13 @@ class TopicPoolTests(unittest.TestCase):
     def test_body_areas_are_covered(self):
         joined = " ".join(t["series"] for t in main.TOPICS)
         for area in ("발과 발목", "무릎", "고관절", "허리",
-                     "어깨", "목", "팔꿈치", "정강이"):
+                     "어깨", "목", "팔꿈치", "정강이",
+                     "트레이닝 원리", "근육과 관절 역학", "식단과 회복"):
             self.assertIn(area, joined, area + " should appear in the pool")
 
     def test_labels_are_korean_and_small(self):
         for topic in main.TOPICS:
-            self.assertEqual(topic["labels"][0], "생활 통증")
+            self.assertEqual(topic["labels"][0], topic["sport"])
             self.assertLessEqual(len(topic["labels"]), 4)
             self.assertTrue(topic["area"])
 
@@ -107,17 +161,34 @@ class TopicPoolTests(unittest.TestCase):
 
 
 class PromptTests(unittest.TestCase):
-    def test_prompt_targets_three_stage_compressed_read(self):
+    def test_prompt_targets_the_deep_long_read(self):
         prompt = main.build_article_prompt(main.TOPICS[0])
-        self.assertIn("800~1,150자", prompt)
-        self.assertIn("10초 자가 체크", prompt)
-        self.assertIn("오늘 1분 동작", prompt)
-        self.assertIn("두 종목이나 두 상황을 억지로 엮지 마세요", prompt)
+        self.assertIn("1,800~2,800자", prompt)
+        self.assertIn("## 왜 몸은 이렇게 반응하는가", prompt)
+        self.assertIn("## 이론이 운동이 되는 지점", prompt)
+        self.assertIn("## 오늘 할 운동 3가지", prompt)
+        self.assertIn("## 먹는 것과 회복", prompt)
+        self.assertIn("## 10초 자가 체크", prompt)
+        self.assertIn("[TABLE_START]", prompt)
         self.assertIn("첫 문장은 질문이 아니라 결론 팩트", prompt)
+
+    def test_prompt_carries_the_seed_theory_and_prescription(self):
+        topic = [t for t in main.TOPICS if t["slug"] == "overload-same-weight"][0]
+        prompt = main.build_article_prompt(topic)
+        self.assertIn(topic["theory"], prompt)
+        self.assertIn(topic["exercises"][0], prompt)
+        self.assertIn(topic["nutrition"], prompt)
+        self.assertIn(topic["mistake"][0], prompt)
+
+    def test_nutrition_seeds_switch_the_table_header(self):
+        topic = [t for t in main.TOPICS if t["slug"] == "protein-per-meal"][0]
+        prompt = main.build_article_prompt(topic)
+        self.assertIn("무엇을|언제·얼마나|목표|왜 효과가 있나", prompt)
+        self.assertIn("## 오늘 실천할 것 3가지", prompt)
 
     def test_prompt_bans_parenthetical_english_terms(self):
         prompt = main.build_article_prompt(main.TOPICS[0])
-        self.assertIn("괄호 안 영문 의학용어 절대 금지", prompt)
+        self.assertIn("괄호 안 영문 표기 금지", prompt)
         self.assertIn("어깨 외회전(external rotation)", prompt)
         self.assertIn("일상어로", prompt)
 
@@ -127,16 +198,17 @@ class PromptTests(unittest.TestCase):
         self.assertIn("구어체", prompt)
         self.assertIn("번역투", prompt)
 
-    def test_prompt_forbids_fake_story_and_repetition(self):
+    def test_prompt_forbids_fake_story_repetition_and_fake_sources(self):
         prompt = main.build_article_prompt(main.TOPICS[0])
         self.assertIn("지어낸 환자", prompt)
-        self.assertIn("반복하지 마세요", prompt)
-        self.assertIn("요약 박스", prompt)
+        self.assertIn("지어낸 연구", prompt)
+        self.assertIn("두 번 설명하지 않습니다", prompt)
+        self.assertIn("요약은 본문을 다시 옮겨 적지 않습니다", prompt)
 
     def test_prompt_asks_for_one_image_not_a_description(self):
         prompt = main.build_article_prompt(main.TOPICS[0])
         self.assertIn("이미지는 따로 1장", prompt)
-        self.assertIn("이미지에 대해 설명하거나 요청하지 마세요", prompt)
+        self.assertIn("이미지에 대해 설명하거나 요청하지 않습니다", prompt)
 
 
 class ParseTests(unittest.TestCase):
@@ -349,11 +421,13 @@ class HtmlTests(TempFileMixin):
         html = main.body_to_html(SAMPLE_BODY, self.images(), topic)
         self.assertEqual(html.count("<img"), 1)
         self.assertNotIn("Photo by", html)
-        self.assertEqual(html.count("<h2"), 2)
+        self.assertEqual(html.count("<h2"), 6)
         self.assertIn("10초 자가 체크", html)
-        self.assertIn("오늘 1분 동작", html)
+        self.assertIn("오늘 할 운동 3가지", html)
         self.assertIn("&#9744;", html)  # the single self check box
         self.assertIn("엉덩이 옆 근육", html)
+        self.assertIn("<table", html)
+        self.assertIn("핵심 정리", html)
         self.assertNotIn("[SUMMARY_START]", html)
         self.assertNotIn("[TABLE_START]", html)
         self.assertNotIn("☐", html)
@@ -398,28 +472,36 @@ class EnforceLengthTests(unittest.TestCase):
 
 
 class GeneratePostTests(TempFileMixin):
-    def test_generate_post_uses_short_article_flow(self):
+    def test_generate_post_uses_the_deep_article_flow(self):
         topic = main.TOPICS[0]
-        text = "Title: Short Test Title\n---\n" + SAMPLE_BODY
+        text = "Title: Deep Test Title\n---\n" + SAMPLE_BODY
         with mock.patch.object(main, "choose_topic", return_value=topic), \
                 mock.patch.object(main, "generate_text", return_value=text) as generator:
             post = main.generate_post([])
-        self.assertEqual(post["title"], "Short Test Title")
-        self.assertIn("10초 자가 체크", post["body"])
+        self.assertEqual(post["title"], "Deep Test Title")
+        self.assertIn("## 왜 몸은 이렇게 반응하는가", post["body"])
         self.assertEqual(generator.call_count, 1)
+        self.assertEqual(generator.call_args.kwargs["max_tokens"], 7000)
 
     def test_llm_topic_json_is_accepted(self):
         payload = {
             "title": "오래 서 있으면 발바닥 앞이 화끈거리는 이유",
             "keyword": "발바닥 앞 통증",
+            "category": "생활 통증",
             "series": "발과 발목 신호",
             "area": "발 앞쪽",
             "activity": "서서 일하기",
             "signal": "서서 일하면 발 앞쪽이 저린 사람",
             "hook": "발 앞쪽이 저린 건 신발 폭 때문에 발가락이 눌려서입니다.",
+            "theory": "발가락이 모이면 사이 신경이 눌립니다.",
             "check": "발가락을 붙이고 서서 둘째·셋째 사이가 저린지 봅니다.",
             "reason": "발가락이 모이면 사이 신경이 눌립니다.",
             "fix": ["발가락 벌리기 10번", "넓은 신발로 10분 걷기"],
+            "exercises": ["발가락 벌리기|10회|발가락|신경 통로 확보",
+                          "한 발 균형|30초|발목|안정",
+                          "발 아치 롤|20초|발바닥|근막 이완"],
+            "nutrition": "단백질 25~40g과 수면 7시간이 회복을 돕습니다.",
+            "mistake": ["좁은 신발 계속 신기", "발만 주무르기"],
             "image_queries": ["standing feet shoes", "barefoot toes floor"],
         }
         with mock.patch.object(main, "generate_text", return_value=json.dumps(payload)):
@@ -428,8 +510,20 @@ class GeneratePostTests(TempFileMixin):
         self.assertEqual(topic["title"], payload["title"])
         self.assertEqual(len(topic["image_queries"]), 2)
         self.assertEqual(topic["sport"], "생활 통증")
+        self.assertEqual(topic["theory"], payload["theory"])
+        self.assertEqual(len(topic["exercises"]), 3)
         self.assertTrue(topic["topic_id"].startswith("llm-"))
         self.assertEqual(topic["labels"], ["생활 통증", "발 앞쪽", "서서 일하기"])
+
+    def test_llm_topic_without_theory_is_rejected(self):
+        payload = {
+            "title": "새로운 주제", "keyword": "검색어", "category": "운동 이론",
+            "series": "트레이닝 원리", "area": "전신", "activity": "헬스",
+            "signal": "상황", "hook": "결론", "check": "체크",
+            "fix": ["동작 1"], "image_queries": ["a", "b"],
+        }
+        with mock.patch.object(main, "generate_text", return_value=json.dumps(payload)):
+            self.assertIsNone(main.generate_topic_with_llm([]))
 
     def test_llm_topic_duplicate_is_rejected(self):
         payload = {"title": main.TOPICS[0]["title"], "focus": "f", "anatomy": "a", "rehab": "r",
@@ -509,10 +603,105 @@ class EndToEndDryRunTests(TempFileMixin):
         self.assertEqual(main.load_used_topics(), [])
 
 
+class InstagramTests(unittest.TestCase):
+    def setUp(self):
+        self.topic = main.TOPICS[0]
+        self._patchers = [
+            mock.patch.object(main, "FACEBOOK_ACCESS_TOKEN", "token"),
+            mock.patch.dict(os.environ, {"INSTAGRAM_ACCOUNT_ID": "ig-1"}),
+            mock.patch.object(main.time, "sleep", return_value=None),
+        ]
+        for patcher in self._patchers:
+            patcher.start()
+
+    def tearDown(self):
+        for patcher in reversed(self._patchers):
+            patcher.stop()
+
+    def status(self, code):
+        response = mock.Mock(status_code=200)
+        response.json.return_value = {"status_code": code}
+        return response
+
+    def container(self, creation_id="c1"):
+        response = mock.Mock(status_code=200)
+        response.json.return_value = {"id": creation_id}
+        return response
+
+    def test_waits_for_finished_before_publishing(self):
+        # IN_PROGRESS twice, then FINISHED: the publish happens only after the
+        # container is ready, which is what prevents code 9007.
+        posts = [self.container("c1"), mock.Mock(status_code=200)]
+        with mock.patch.object(main.requests, "post", side_effect=posts) as poster, \
+                mock.patch.object(main.requests, "get",
+                                  side_effect=[self.status("IN_PROGRESS"),
+                                               self.status("IN_PROGRESS"),
+                                               self.status("FINISHED")]):
+            main.send_instagram("제목", "https://blog/p", "https://img/1.jpg", self.topic)
+        self.assertEqual(poster.call_count, 2)
+        self.assertEqual(poster.call_args_list[1].args[0].endswith("/media_publish"), True)
+        self.assertEqual(poster.call_args_list[1].kwargs["data"]["creation_id"], "c1")
+
+    def test_error_container_is_rebuilt_once(self):
+        posts = [self.container("c1"), self.container("c2"), mock.Mock(status_code=200)]
+        with mock.patch.object(main.requests, "post", side_effect=posts) as poster, \
+                mock.patch.object(main.requests, "get",
+                                  side_effect=[self.status("ERROR"), self.status("FINISHED")]):
+            main.send_instagram("제목", "https://blog/p", "https://img/1.jpg", self.topic)
+        self.assertEqual(poster.call_count, 3)
+        self.assertEqual(poster.call_args_list[2].kwargs["data"]["creation_id"], "c2")
+
+    def test_code_9007_retries_with_a_fresh_container(self):
+        failed = mock.Mock(status_code=400)
+        failed.json.return_value = {"error": {"code": 9007, "message": "Media ID is not available"}}
+        failed.text = '{"error": {"code": 9007}}'
+        posts = [self.container("c1"), failed, self.container("c2"), mock.Mock(status_code=200)]
+        with mock.patch.object(main.requests, "post", side_effect=posts) as poster, \
+                mock.patch.object(main.requests, "get", return_value=self.status("FINISHED")):
+            main.send_instagram("제목", "https://blog/p", "https://img/1.jpg", self.topic)
+        self.assertEqual(poster.call_count, 4)
+        self.assertEqual(poster.call_args_list[3].kwargs["data"]["creation_id"], "c2")
+
+    def test_gives_up_when_container_never_finishes(self):
+        posts = [self.container("c1"), self.container("c2")]
+        with mock.patch.object(main.requests, "post", side_effect=posts) as poster, \
+                mock.patch.object(main.requests, "get", return_value=self.status("IN_PROGRESS")):
+            main.send_instagram("제목", "https://blog/p", "https://img/1.jpg", self.topic)
+        self.assertEqual(poster.call_count, 2)  # two containers, no publish
+
+    def test_no_image_skips_without_calling_api(self):
+        with mock.patch.object(main.requests, "post") as poster:
+            main.send_instagram("제목", "https://blog/p", "", self.topic)
+        poster.assert_not_called()
+
+
+class PreviewTests(TempFileMixin):
+    def test_preview_writes_the_article_and_publishes_nothing(self):
+        post = {"title": "미리보기 제목", "body": SAMPLE_BODY, "topic": main.TOPICS[0]}
+        path = os.path.join(self.tmp.name, "article_preview.md")
+        with mock.patch.object(main.requests, "post") as poster:
+            main.save_article_preview(post, [], path=path)
+        poster.assert_not_called()
+        with open(path, encoding="utf-8") as handle:
+            saved = handle.read()
+        self.assertIn("DRY RUN", saved)
+        self.assertIn("미리보기 제목", saved)
+        self.assertIn("## 10초 자가 체크", saved)
+        self.assertIn("Body chars: " + str(main.body_char_count(SAMPLE_BODY)), saved)
+
+
 class LengthConstantTests(unittest.TestCase):
-    def test_compressed_format_bounds(self):
-        self.assertEqual(main.BODY_MIN_CHARS, 800)
-        self.assertEqual(main.BODY_MAX_CHARS, 1150)
+    def test_deep_format_bounds(self):
+        self.assertEqual(main.BODY_MIN_CHARS, 1800)
+        self.assertEqual(main.BODY_MAX_CHARS, 2800)
+        self.assertLess(main.BODY_ACCEPT_MIN, main.BODY_MIN_CHARS)
+        self.assertGreater(main.BODY_ACCEPT_MAX, main.BODY_MAX_CHARS)
+
+    def test_body_inside_the_accept_band_is_not_rewritten(self):
+        between = "가" * 1600
+        with mock.patch.object(main, "generate_text") as patched:
+            self.assertEqual(main.enforce_length(between, main.TOPICS[0]), between)
+        patched.assert_not_called()
 
 
 if __name__ == "__main__":
