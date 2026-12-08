@@ -1,4 +1,4 @@
-"""유명 명언 → 20초 스포츠 명언 릴스 (1080x1920, 나레이션 없음).
+"""유명 명언 → 한지·수채화 5컷 스포츠 동기부여 릴스 (1080x1920, 나레이션 없음).
 
 흐름
     명언 하나를 고른다(저장소에 큐레이션한 '실제로 남겨진' 명언, 창작·왜곡 없음).
@@ -6,30 +6,34 @@
         명언(id)과 인물(author), 분위기(mood)를 피한다.
       - 명언은 운동선수 발언에 한정하지 않는다. 철학자·작가·지도자·과학자·스포츠인의
         유명한 말을 고르되, 화면과 연출은 언제나 스포츠(트랙·코트·체육관·재기)다.
-      - 명언마다 mood(따뜻한 피아노 / 웅장한 오케스트라 / 고독한 그릿)가 붙고
-        그 mood의 BGM·색보정·비네트·사진 검색어가 함께 따라간다.
-    -> 네 박자(총 20초, 크로스페이드 0.5초)
-        intro  4.3s   인물 소개 (SPORTS QUOTE / 이름 / 한 줄 소개)
-        build  5.2s   명언의 앞부분 — 빌드업
-        kill   7.0s   명언의 킬 포인트 — 가장 크게. 설명도 교훈도 덧붙이지 않는다
-        linger 3.5s   글자 없음. 이미지와 BGM, 작은 @umsportskorea 워터마크만 남긴다
-    -> 컷마다 무료 스톡 실사 사진(스포츠 장면) + 느린 Ken Burns 줌 + 크로스페이드
-    -> 자막은 저장소 동봉 Pretendard ExtraBold로 PIL에서 그려 투명 PNG로 얹는다
+      - 명언마다 mood가 붙고 그 mood의 BGM이 함께 따라간다.
+    -> 명언 하나를 다섯 컷 스토리로 푼다(총 24.0초).
+        1  표지   4.5s  오늘의 한 줄 + 명언 + 인물 + 노란 형광펜 한 줄
+        2  원칙1  4.5s  번호가 붙은 실천 원칙 + 훈련·루틴 장면 + 한 줄 마무리
+        3  원칙2  4.5s
+        4  원칙3  4.5s
+        5  원칙4  6.0s  마지막 컷. 묵직한 한 방으로 끝낸다
+    -> 배경은 한지(#F6F0E5→#EDE4D3) 질감, 컷마다 상단에 수채화 일러스트 한 장
+    -> 글자는 저장소 동봉 명조체(Noto Serif KR, OFL). 제목은 살짝 굵게(stroke 1px)
+    -> 컷 경계는 0.24초 한지 디졸브(글자 겹침 없음), 컷마다 1.00→1.045 미세 줌
     -> BGM은 mood별 트랙(assets/bgm_*.mp3)만. AI 음성 없음.
 
-원칙
-    - 명언은 창작·왜곡하지 않는다. QUOTES의 문장은 실제 발언이고,
-      화면에 올리는 문구(build + kill)는 그 번역문에서 잘라 쓴 부분만 쓴다.
-    - 영상에는 말소리가 없다. 사진과 글자, 음악이 전부다.
-    - 억지 기승전결을 만들지 않는다. 킬 포인트 뒤에는 맺음말 없이 여운만 둔다.
+스토리
+    - GEMINI_API_KEY가 있으면 명언에 맞는 5컷 스토리(표지 한 줄·마무리 한 줄·실천 원칙 4개)를
+      생성해 검증한다. 검증을 통과하지 못하거나 키가 없으면 저장소에 큐레이션한
+      STORY_POOL로 대체한다(같은 명언 id의 스토리).
+    - 명언 인용은 창작·왜곡하지 않는다. 화면의 명언은 QUOTES의 번역문(build + kill)에서
+      잘라 온 부분만 쓰고, 생성 모델이 만든 문장은 인용이 아니라 우리말 원칙에만 쓴다.
+    - 수채화 일러스트: GEMINI_API_KEY + SHORTS_AI_ART=auto(기본)면 컷마다 생성하고,
+      실패하거나 꺼져 있으면 assets/watercolor/의 5장을 순서대로 쓴다.
 
 Usage
     python3 make_short.py --out downloads/short.mp4                 # 오늘의 명언
-    python3 make_short.py --dry-run                                 # 고른 명언 + 캡션만 출력
+    python3 make_short.py --dry-run                                 # 고른 명언 + 스토리 + 캡션만 출력
     python3 make_short.py --list-quotes                             # 명언 풀 전체 보기
     python3 make_short.py --quote-id churchill-never-give-in --out short.mp4
     python3 make_short.py --mood quiet_grit --out short.mp4         # 분위기 지정
-    python3 make_short.py --script script.json --out short.mp4      # 문구 직접 지정
+    python3 make_short.py --script story.json --out short.mp4       # 스토리 직접 지정
     python3 make_short.py --upload --privacy public --out short.mp4
     python3 make_short.py --upload --force                          # 오늘 이미 올렸어도 다시
     python3 make_short.py --upload --reels --out short.mp4          # 유튜브 + 인스타 릴스
@@ -41,7 +45,8 @@ Usage
 (--force 로 무시). 다음 날 실행은 이 기록을 보고 다른 명언·다른 인물을 고른다.
 
 Environment (all optional)
-    UNSPLASH_ACCESS_KEY / PEXELS_API_KEY / PIXABAY_API_KEY  stock photos
+    GEMINI_API_KEY / GEMINI_MODEL                          스토리·일러스트 생성
+    SHORTS_AI_ART (auto|0|1, default auto)                 AI 수채화 생성 여부
     YT_CLIENT_ID / YT_CLIENT_SECRET / YT_REFRESH_TOKEN     upload (YouTube)
     IG_UMSPORTS_USER_ID / IG_UMSPORTS_ACCESS_TOKEN        --reels upload
     IG_GRAPH_VERSION (default v23.0)                        Graph API 버전
@@ -51,18 +56,18 @@ Environment (all optional)
         (토큰이 없으면 [Threads] Skip (no token) 으로 건너뛴다. 본문은 500자까지)
     GITHUB_TOKEN / GITHUB_REPOSITORY                     --threads 공개 영상 주소
         (워크플로가 주는 토큰으로 임시 릴리스 에셋을 만들어 쓰고, 게시 뒤 지운다)
-    SHORTS_SECONDS (default 20)        영상 길이(초, 15~22 권장)
+    SHORTS_SECONDS (default 24)        영상 길이(초). 기본 구성은 4.5+4.5+4.5+4.5+6.0
     SHORTS_BGM_VOLUME (default 1.0)
     SHORTS_QUOTE_STATE (default assets/recent_quotes.txt)   최근 명언 기록
 """
 
 import argparse
+import base64
 import datetime
 import http.client
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -73,111 +78,109 @@ import requests
 
 DEFAULT_QUOTE_STATE = os.environ.get("SHORTS_QUOTE_STATE", "assets/recent_quotes.txt")
 DEFAULT_BGM_VOLUME = float(os.environ.get("SHORTS_BGM_VOLUME", "1.0"))
-DURATION = float(os.environ.get("SHORTS_SECONDS", "20"))
+# 다섯 컷: 앞 네 컷 4.5초, 마지막 컷만 6.0초 — 마지막에 여운을 더 준다.
+SLIDE_SECONDS = (4.5, 4.5, 4.5, 4.5, 6.0)
+DURATION = float(os.environ.get("SHORTS_SECONDS", str(sum(SLIDE_SECONDS))))
 WIDTH, HEIGHT, FPS = 1080, 1920, 30
 BRAND_HANDLE = "@umsportskorea"
 BGM_FADE_IN = 0.4        # seconds: 조용한 도입을 살리려고 아주 짧게
 BGM_FADE_OUT = 1.6       # seconds: 마지막 컷에서 여운을 남기며 사라진다
 BGM_PEAK_LIMIT = 0.97    # true peak 방어(리미터)
-ACT_GAP = 0.5            # 컷 사이 크로스페이드(초)
-BEATS = ("intro", "build", "kill", "linger")
-BEAT_SECONDS = (4.3, 5.2, 7.0, 3.5)      # 합 20초 — 킬 포인트가 가장 길다
-MAX_LINE_CHARS = 17      # 화면 한 줄 길이
-MAX_BUILD_LINES = 3      # build 컷에 올리는 최대 줄 수
-MAX_KILL_LINES = 4       # kill 컷에 올리는 최대 줄 수
-MAX_PART_LINES = MAX_KILL_LINES   # --script 로 온 문구를 나눌 때의 한 컷 최대 줄 수
-MAX_QUOTE_WIDTH = 940    # 좌우 70px 여백 사이 사용 폭
-MIN_FONT_SIZE, MAX_FONT_SIZE = 48, 92
-BUILD_MAX_FONT, BUILD_MIN_FONT = 74, 42
-KILL_MAX_FONT, KILL_MIN_FONT = 104, 54
-QUOTE_CENTER_Y = 0.715   # build 자막 블록 중심(화면 높이 비율)
-KILL_CENTER_Y = 0.60     # kill 자막 블록 중심 — 물러난 만큼 여운이 남는다
-INTRO_CENTER_Y = 0.47    # intro: 인물 소개 블록 중심
-EYEBROW_SIZE, SUB_SIZE = 30, 33
-WATERMARK_SIZE = 26      # @umsportskorea 작은 워터마크
-WATERMARK_MARGIN = 54    # 오른쪽·아래 여백(px)
 RECENT_QUOTE_HISTORY = 14    # 같은 명언이 다시 나오지 않는 기간(일)
 RECENT_AUTHOR_HISTORY = 8    # 같은 인물이 다시 나오지 않는 기간(일)
-# 저장소에 Pretendard ExtraBold(OFL)를 함께 두어 로컬·GitHub Actions가 같은 글자를 쓴다.
+
+# --- 한지·수채화 스타일 토큰 (시안 work/quote-reels-preview 와 같은 값) --------
+SLIDE_NAMES = ("cover", "1", "2", "3", "4")
+DIP = 0.24               # 컷 경계 한지 디졸브 반폭(초)
+ZOOM = 0.045             # 컷마다 1.00 → 1.045 미세 줌
+MARGIN = 110             # 좌우 여백(px)
+TEXT_W = WIDTH - MARGIN * 2          # 860px
+TEXT_TOP = 878           # 글자 블록이 시작하는 y
+TEXT_BOTTOM = 1748       # 워터마크 위로 글자가 넘지 않는 한계
+ART_HEIGHT = 700         # 상단 수채화 일러스트 높이
+ART_FADE = 0.70          # 일러스트가 한지로 녹아드는 지점(높이 비율)
+PAPER_TOP = (246, 240, 229)      # #F6F0E5
+PAPER_BOTTOM = (237, 228, 211)   # #EDE4D3
+INK = (44, 38, 32)               # #2C2620
+INK_SOFT = (74, 66, 58)          # #4A423A
+INK_ATTR = (128, 116, 101)       # #807465
+INK_MARK = (166, 156, 140)       # #A69C8C
+HILITE = (250, 205, 76)          # #FACD4C
+WATERMARK_SIZE = 25
+WATERMARK_Y = 1816
+LINE_FACTOR = 1.24       # 줄 간격 = 글자 크기 × 1.24
+# 종류별 글자 크기(px)와 자간, 굵기(stroke) — 시안 값 그대로
+TYPE = {
+    "hook": {"size": 60, "tracking": 2.0, "color": INK, "stroke": 1},
+    "quote": {"size": 46, "tracking": 1.0, "color": INK_SOFT, "stroke": 0},
+    "attr": {"size": 27, "tracking": 4.0, "color": INK_ATTR, "stroke": 0},
+    "close": {"size": 46, "tracking": 1.0, "color": INK, "stroke": 0, "highlight": True},
+    "head": {"size": 54, "tracking": 1.0, "color": INK, "stroke": 1},
+    "body": {"size": 46, "tracking": 1.0, "color": INK_SOFT, "stroke": 0},
+}
+# 컷마다 오는 글자 블록 사이의 여백(px)
+GAP_AFTER = {"hook": 74, "quote": 16, "attr": 86, "head": 76, "body": 80}
+MIN_FONT_SIZE = 24       # 넘칠 때 줄여 내려가는 하한
+# 한 컷에 올릴 수 있는 (최대 줄 수, 줄당 최대 글자) — 생성 문장 검증에도 같은 값을 쓴다.
+TEXT_LIMITS = {
+    "hook": (2, 12),
+    "quote": (3, 17),
+    "close": (1, 18),
+    "head": (2, 12),
+    "body": (3, 18),
+}
+ART_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "watercolor")
+FALLBACK_ART = tuple(os.path.join(ART_DIR, name) for name in (
+    "01_dawn_run.png", "02_shoes_door.png", "03_desk_candle.png",
+    "04_court_dawn.png", "05_hill_sunrise.png"))
+# 저장소에 명조체(OFL)를 함께 두어 로컬·GitHub Actions가 같은 글자를 쓴다.
 FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "fonts")
 FONT_FILE_HINTS = (
-    os.path.join(FONT_DIR, "Pretendard-ExtraBold.otf"),
-    "/usr/share/fonts/truetype/noto/NotoSansCJK-Bold.ttc",
-    "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
-    "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/pickle-hwp/NotoSansCJKkr-Regular.otf",
+    os.path.join(FONT_DIR, "NotoSerifKR-Regular.otf"),
+    "/usr/share/fonts/pickle-hwp/NotoSerifCJKkr-Regular.otf",
+    "/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/noto/NotoSerifCJK-Regular.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSerifCJKkr-Regular.otf",
+    "/usr/share/fonts/truetype/nanum/NanumMyeongjo.ttf",
+    "/usr/share/fonts/truetype/nanum/NanumMyeongjoBold.ttf",
 )
-# Wikimedia asks for a contact in the User-Agent; without it the API answers 403.
-UA = {"User-Agent": "UMSports-Shorts/1.0 "
-                    "(https://github.com/raygoldpower/daily-blog-automation; "
-                    "min85power@gmail.com)"}
 YOUTUBE_UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/videos"
 TRANSIENT_STATUS = (429, 500, 502, 503, 504)
-
-STOCK_QUERY_STOPWORDS = frozenset(
-    "a an the of at in on with and or to for from by off over under into "
-    "photo image stock picture shot".split())
+GEMINI_TEXT_MODELS = tuple(model for model in (
+    os.environ.get("GEMINI_MODEL") or "gemini-2.5-flash",
+    "gemini-flash-latest",
+    "gemini-2.5-flash-lite",
+    "gemini-2.0-flash") if model)
+IMAGE_MODELS = tuple(model for model in (
+    os.environ.get("SHORTS_IMAGE_MODEL") or "gemini-3.1-flash-lite-image",
+    "gemini-3.1-flash-image",
+    "gemini-2.5-flash-image") if model)
+IMAGE_PROMPT_SUFFIX = ("soft watercolor and gouache illustration on warm cream korean "
+                       "hanji paper, muted pastel palette, gentle morning light, "
+                       "no text, no letters, no logo, no watermark")
 
 
 # ---------------------------------------------------------------------------
-# 분위기(mood): BGM · 색보정 · 비네트 · 줌을 한 묶음으로 정한다
+# 분위기(mood): BGM 한 곡을 고른다
 # ---------------------------------------------------------------------------
-# warm_piano     위로·격려·다시 일어남 — 따뜻한 피아노와 스트링, 새벽빛 골든톤
-# epic_orchestra 한계 돌파·결의·승부 — 묵직한 오케스트라, 높은 대비의 밤 경기장
-# quiet_grit     고독한 훈련·인내·버팀 — 절제된 첼로와 피아노 맥박, 어두운 체육관
+# warm_piano     위로·격려·다시 일어남 — 따뜻한 피아노와 스트링
+# epic_orchestra 한계 돌파·결의·승부 — 묵직한 오케스트라
+# quiet_grit     고독한 훈련·인내·버팀 — 절제된 첼로와 피아노 맥박
 MOODS = {
-    "warm_piano": {
-        "label": "위로 · 격려 · 다시 일어남",
-        "bgm": "assets/bgm_warm_piano.mp3",
-        "eq": "eq=saturation=1.04:contrast=1.04:brightness=0.03:gamma=1.03",
-        "colorbalance": "colorbalance=rs=0.06:gs=0.02:bs=-0.06:rm=0.03:bm=-0.02",
-        "zoom": 0.05,
-        "vignette": 0.85,
-    },
-    "epic_orchestra": {
-        "label": "한계 돌파 · 결의 · 승부",
-        "bgm": "assets/bgm_epic_orchestra.mp3",
-        "eq": "eq=saturation=0.92:contrast=1.18:brightness=-0.06:gamma=0.94",
-        "colorbalance": "colorbalance=rs=-0.02:bs=0.06:rm=-0.01:bm=0.03",
-        "zoom": 0.09,
-        "vignette": 1.05,
-    },
-    "quiet_grit": {
-        "label": "고독한 훈련 · 인내 · 버팀",
-        "bgm": "assets/bgm_quiet_grit.mp3",
-        "eq": "eq=saturation=0.68:contrast=1.20:brightness=-0.09:gamma=0.92",
-        "colorbalance": "colorbalance=rs=-0.05:gs=0.01:bs=0.05:rm=-0.03:bm=0.04",
-        "zoom": 0.065,
-        "vignette": 1.15,
-    },
+    "warm_piano": {"label": "위로 · 격려 · 다시 일어남",
+                   "bgm": "assets/bgm_warm_piano.mp3"},
+    "epic_orchestra": {"label": "한계 돌파 · 결의 · 승부",
+                       "bgm": "assets/bgm_epic_orchestra.mp3"},
+    "quiet_grit": {"label": "고독한 훈련 · 인내 · 버팀",
+                   "bgm": "assets/bgm_quiet_grit.mp3"},
 }
 DEFAULT_MOOD = "warm_piano"
-
-# 명언에 queries가 없을 때 mood별로 쓰는 스포츠 장면(intro · build · kill · linger).
-MOOD_QUERIES = {
-    "warm_piano": ("running track sunrise", "runner stretching dawn",
-                    "runner crossing finish", "track golden hour"),
-    "epic_orchestra": ("stadium tunnel empty", "team huddle pitch",
-                      "sprint finish line", "stadium floodlights night"),
-    "quiet_grit": ("gym weights dark", "athlete training sweat",
-                   "barbell lockout", "gym window dawn"),
-}
-# 컷마다 Ken Burns 줌 강도 배율 — 킬 포인트 컷을 가장 세게 민다.
-BEAT_ZOOM = (0.7, 1.0, 1.3, 0.6)
-# 명언 검색어가 비었을 때 마지막으로 쓰는 스포츠 장면.
-ACT_FALLBACK_QUERIES = ("stadium dawn empty", "athlete training",
-                        "athlete competition", "stadium night")
 
 
 def mood_of(quote):
     """명언의 분위기 이름. 모르는 값이면 기본값."""
     mood = str((quote or {}).get("mood") or "").strip()
     return mood if mood in MOODS else DEFAULT_MOOD
-
-
-def mood_bgm(quote):
-    """그 분위기의 BGM 경로(저장소 기준 상대 경로)."""
-    return MOODS[mood_of(quote)]["bgm"]
 
 
 # ---------------------------------------------------------------------------
@@ -774,6 +777,247 @@ QUOTES = [
 ]
 
 
+# ---------------------------------------------------------------------------
+# 5컷 스토리 (큐레이션 폴백)
+# ---------------------------------------------------------------------------
+# 생성 모델(Gemini)이 없거나 검증에 실패했을 때 쓰는 손으로 쓴 스토리.
+#   hook        표지 맨 위 두 줄 (오늘의 한 줄)
+#   close       표지 노란 형광펜 한 줄
+#   principles  실천 원칙 4개: (제목 줄들, 본문 줄들, 형광펜 한 줄)
+#   sport       수채화 일러스트 프롬프트에 쓰는 종목
+# 명언 인용은 여기 쓰지 않는다 — 화면의 명언은 QUOTES의 번역문에서만 잘라 온다.
+STORY_POOL = {
+    "kobe-work": {
+        "sport": "basketball",
+        "hook": ("재능은 하루를", "못 이긴다"),
+        "close": "코트는 새벽 4시에 열린다",
+        "principles": (
+            (("남들 자는 시간에", "먼저 나가라"),
+             ("경기장 불은 새벽 4시에도", "켜져 있었다.", "먼저 서는 쪽이 이긴다."),
+             "한 시간 먼저가 하루를 바꾼다"),
+            (("연습은", "아무도 안 볼 때도"),
+             ("관중이 없는 체육관에서", "던진 슛만 남는다.", "기록은 거기서 갈린다."),
+             "보이지 않는 시간이 실력을 만든다"),
+            (("변명을", "메모하지 마라"),
+             ("몸이 무겁고 일정이 꼬여도", "오늘 할 몫은 줄지 않는다.", "줄이면 그게 습관이 된다."),
+             "변명 한 줄에 하루가 샌다"),
+            (("끝까지", "해보고 말해라"),
+             ("안 될 이유는 어디에나 있다.", "해본 사람만 아는 이유도 있다.", "둘은 다르게 생겼다."),
+             "안 해본 쪽이 더 잘 안다"),
+        ),
+    },
+    "seneca-difficult": {
+        "sport": "running",
+        "hook": ("어려운 건", "일이 아니라 시작이다"),
+        "close": "신발 끈을 묶는 순간 끝난다",
+        "principles": (
+            (("완벽한 날을", "기다리지 마라"),
+             ("바람이 세도 트랙은 그대로다.", "먼저 발을 올려놓으면 된다.", "나머지는 몸이 따라온다."),
+             "시작이 절반이 아니라 전부다"),
+            (("1킬로미터를", "가볍게 뛰어라"),
+             ("거창한 계획은", "첫 주에 무너진다.", "오늘 1킬로면 충분하다."),
+             "작게 시작한 사람이 오래 간다"),
+            (("몸이", "싫다고 할 때가 진짜다"),
+             ("3킬로쯤 다리가 무거워진다.", "그때 멈추면 매번 그 자리다.", "한 걸음만 더 딛는다."),
+             "멈추는 지점은 매번 같다"),
+            (("기록은", "어제의 너와 겨룬다"),
+             ("남의 기록은 남의 것이다.", "어제보다 10초 빠르면 충분하다.", "그 10초가 쌓여 1분이 된다."),
+             "겨룰 상대는 어제의 나뿐이다"),
+        ),
+    },
+    "jordan-failure": {
+        "sport": "basketball",
+        "hook": ("실패한 슛이", "나를 만들었다"),
+        "close": "그래서 오늘도 다시 던진다",
+        "principles": (
+            (("놓친 슛을", "세어 봐라"),
+             ("9천 개가 넘는다.", "그 숫자만큼 코트에 섰다.", "안 서면 0개다."),
+             "던진 사람만 놓친다"),
+            (("결승슛을", "두려워하지 마라"),
+             ("26번은 그 슛을 놓쳤다.", "그래도 27번째에 또 섰다.", "다음 공은 언제나 온다."),
+             "다음 공은 준비한 사람에게 온다"),
+            (("실패를", "설명하지 마라"),
+             ("이유를 붙이면 핑계가 된다.", "핑계는 다음 실패를 부른다.", "기록만 남기고 다시 던져라."),
+             "핑계 대신 숫자를 남겨라"),
+            (("끝난 경기를", "다시 보지 마라"),
+             ("잘못한 장면만 돌려보면", "몸이 먼저 굳는다.", "다음 경기가 남아 있다."),
+             "다음 경기가 진짜 실력이다"),
+        ),
+    },
+    "bruce-lee-kick": {
+        "sport": "martial arts",
+        "hook": ("1만 가지보다", "1만 번이다"),
+        "close": "한 동작이 무기가 된다",
+        "principles": (
+            (("기본 동작을", "하나 골라라"),
+             ("도장에서 제일 지루한 동작.", "그게 제일 세다.", "매일 같은 각도로 다시."),
+             "지루함을 이긴 동작만 남는다"),
+            (("한 번을", "완벽하게 반복해라"),
+             ("1만 가지를 한 번씩 하면", "남는 게 없다.", "하나를 1만 번 하면 몸이 안다."),
+             "몸이 기억하면 실전에서 나온다"),
+            (("속도를", "나중에 붙여라"),
+             ("정확하지 않은 빠름은", "그냥 흔들림이다.", "각도가 먼저, 속도가 다음이다."),
+             "각도가 맞으면 속도는 따라온다"),
+            (("할 수 없는 걸", "탓하지 마라"),
+             ("오늘 몸이 안 따라주면", "오늘 할 수 있는 만큼만.", "그것도 훈련이다."),
+             "탓하는 동안 몸은 그대로다"),
+        ),
+    },
+    "bannister-pain": {
+        "sport": "athletics track",
+        "hook": ("4분의 벽은", "머릿속에 있었다"),
+        "close": "한 걸음이 벽을 지운다",
+        "principles": (
+            (("힘든 순간을", "지나쳐 봐라"),
+             ("숨이 터지는 그 지점.", "넘기면 몸이 달라진다.", "다들 거기서 멈춘다."),
+             "멈춘 자리 바로 위가 진짜다"),
+            (("1초를", "먼저 계산해라"),
+             ("4분 벽은 하루에 안 무너졌다.", "래프 한 바퀴씩 1초를 깎았다.", "큰 기록도 그렇게 온다."),
+             "1초가 모여 4분의 벽이 된다"),
+            (("숨이 차면", "리듬을 세라"),
+             ("발 소리에 맞춰 숨을 쉰다.", "숨이 리듬이 되면", "다리가 다시 움직인다."),
+             "리듬을 잡으면 다리가 따라온다"),
+            (("오늘의 기록을", "의심하지 마라"),
+             ("몸은 생각보다 늦게 답한다.", "그래도 매일 적어라.", "숫자는 거짓말하지 않는다."),
+             "숫자는 배신하지 않는다"),
+        ),
+    },
+    "ali-suffer": {
+        "sport": "boxing",
+        "hook": ("지금의 고통이", "나중의 나다"),
+        "close": "오늘 견디면 내일이 바뀐다",
+        "principles": (
+            (("싫은 훈련을", "먼저 해라"),
+             ("샌드백 앞에 서기 싫은 날.", "그날 먼저 장갑을 낀다.", "그 하루가 실력을 만든다."),
+             "싫은 것부터 하는 게 실력이다"),
+            (("고통을", "설명하지 마라"),
+             ("아픈 이유를 찾느라", "시간을 다 쓰지 마라.", "오늘 할 몫은 정해져 있다."),
+             "몸은 이유보다 반복을 기억한다"),
+            (("챔피언을", "오늘 하루로 봐라"),
+             ("벨트는 하루에 생기지 않는다.", "오늘 3라운드, 내일 4라운드.", "그렇게 쌓인다."),
+             "하루가 쌓여 12라운드가 된다"),
+            (("링 밖에서도", "같이 살아라"),
+             ("경기 끝나면 관중은 없다.", "혼자 남는다.", "그때도 할 일을 하면 이긴다."),
+             "혼자 있을 때 실력이 보인다"),
+        ),
+    },
+    "hugo-night": {
+        "sport": "trail running",
+        "hook": ("어두운 밤도", "끝이 있다"),
+        "close": "오늘 밤도 지나간다",
+        "principles": (
+            (("잠이 안 오면", "일어나 앉아라"),
+             ("뒤척이는 시간보다 낫다.", "한 줄이라도 적어라.", "내일이 달라진다."),
+             "적어 둔 한 줄이 나를 붙잡는다"),
+            (("새벽을", "기다리지 마라"),
+             ("해는 기다려도 빨리 뜨지 않는다.", "그래도 시간은 간다.", "그 사이에 준비하면 된다."),
+             "밤은 준비하는 사람에게 짧다"),
+            (("창밖을", "한 번 보아라"),
+             ("도시 불빛도 다 꺼진 시간.", "그때 쓴 글이 진짜다.", "낮에는 말할 수 없는 것들."),
+             "아무도 안 볼 때 쓴 게 남는다"),
+            (("아침이 오면", "다시 걸어라"),
+             ("밤에 정리한 마음을 들고", "문을 나선다.", "오늘도 한 걸음이면 된다."),
+             "걸을 수 있으면 아직 끝이 아니다"),
+        ),
+    },
+    "edison-perspiration": {
+        "sport": "weight training",
+        "hook": ("1퍼센트는", "반짝임일 뿐"),
+        "close": "나머지 99퍼센트를 채운다",
+        "principles": (
+            (("반복을", "세어라"),
+             ("오늘 몇 개를 들었는지", "숫자로 남겨라.", "느낌은 두고두고 거짓말한다."),
+             "기록된 반복만 실력이 된다"),
+            (("감이 없을 때", "더 해라"),
+             ("몸이 안 좋아도 10세트.", "감은 하다 보면 온다.", "안 하면 계속 없다."),
+             "감은 기다리는 게 아니다"),
+            (("한 동작을", "끝까지 다시"),
+             ("1세트를 대충 하면", "50분도 대충이 된다.", "마지막 한 개까지 정확하게."),
+             "마지막 한 개가 몸을 바꾼다"),
+            (("안 된 시도를", "적어 둬라"),
+             ("전구가 안 켜진 이유도", "다음 실험의 재료다.", "실패는 데이터다."),
+             "쓸모없는 시도는 없었다"),
+        ),
+    },
+    "serena-recover": {
+        "sport": "tennis",
+        "hook": ("이긴 횟수가 아니라", "일어난 횟수다"),
+        "close": "넘어지면 다시 서면 된다",
+        "principles": (
+            (("실점을", "빨리 잊어라"),
+             ("다음 포인트가 먼저 온다.", "아쉬운 랠리를 곱씹으면", "다음 공도 놓친다."),
+             "다음 공을 보는 사람이 이긴다"),
+            (("코트에", "한 번 더 서라"),
+             ("지고 나서 드는 생각은", "코트에 서야 정리된다.", "복기는 다음 경기에서."),
+             "생각보다 몸이 먼저 안다"),
+            (("약점을", "숨기지 마라"),
+             ("상대는 내 약점을 안다.", "숨기면 더 맞는다.", "먼저 인정하면 준비하게 된다."),
+             "인정한 약점만 고칠 수 있다"),
+            (("이기는 법보다", "다시 서는 법"),
+             ("신발 끈을 다시 묶는다.", "라켓을 챙긴다.", "그 두 동작이면 충분하다."),
+             "다시 서는 법을 먼저 배워라"),
+        ),
+    },
+    "wooden-do": {
+        "sport": "basketball court",
+        "hook": ("할 수 있는 일에", "불을 켜라"),
+        "close": "오늘은 그 하나만 한다",
+        "principles": (
+            (("기본을", "지루해하지 마라"),
+             ("자유투 500개를 던진다.", "끝나도 어제와 비슷하다.", "그 비슷함이 쌓인다."),
+             "비슷한 하루가 쌓이면 다르다"),
+            (("못하는 걸", "세지 마라"),
+             ("안 되는 목록은 길다.", "그 목록은 나를 못하게 한다.", "할 수 있는 것부터 적어라."),
+             "할 수 있는 것 하나로 시작한다"),
+            (("코트를", "정리해라"),
+             ("공은 제자리에 둔다.", "신발은 나란히.", "기본은 늘 같은 자리에서 온다."),
+             "정리된 하루가 정확한 슛을 만든다"),
+            (("세월을", "두려워하지 마라"),
+             ("매일 같은 걸 해도", "매일 조금씩 다르다.", "그게 늙지 않는 방법이다."),
+             "매일이 어제와 같아지지 않게"),
+        ),
+    },
+    "son-talent": {
+        "sport": "soccer training",
+        "hook": ("재능은", "입장권일 뿐"),
+        "close": "오늘 훈련이 나를 증명한다",
+        "principles": (
+            (("재능을", "자랑하지 마라"),
+             ("터널을 나오면 숫자만 남는다.", "어제 뛴 거리, 오늘 슈팅 수.", "그게 실력이다."),
+             "경기장은 재능을 세지 않는다"),
+            (("남보다", "한 번 더 뛰어라"),
+             ("추가 시간의 달리기 30분.", "누구도 안 보는 시간이다.", "그 시간이 다리가 된다."),
+             "안 보이는 시간이 경기력이 된다"),
+            (("컨디션을", "핑계로 삼지 마라"),
+             ("몸이 무거우면 기술로 뛴다.", "기술도 없으면 머리로 뛴다.", "뛰는 방법은 여러 가지다."),
+             "뛰는 법은 하나가 아니다"),
+            (("매일", "같은 루틴을 지켜라"),
+             ("아침 스트레칭 10분.", "경기 전 같은 준비 동작.", "루틴이 흔들리면 경기도 흔들린다."),
+             "루틴이 나를 대신해 준비한다"),
+        ),
+    },
+    "epictetus-view": {
+        "sport": "climbing",
+        "hook": ("흔드는 건", "일이 아니라 생각이다"),
+        "close": "생각을 놓으면 손이 편해진다",
+        "principles": (
+            (("결과가 아니라", "다음을 봐라"),
+             ("떨어지면 다음 홀드가 보인다.", "벽은 그대로 있다.", "바뀐 건 내 표정뿐이다."),
+             "벽은 내가 흔들린다고 안 흔들린다"),
+            (("두려움을", "소리 내어 말해라"),
+             ("무섭다고 말하면", "팔에 들어오던 힘이 풀린다.", "말하는 순간 작아진다."),
+             "말해 버리면 절반은 끝난다"),
+            (("오늘의 등반만", "생각해라"),
+             ("정상은 멀리 있다.", "다음 홀드 하나만 잡으면 된다.", "그게 반복되면 정상이다."),
+             "다음 홀드 하나면 충분하다"),
+            (("내 손에", "없는 건 놓아라"),
+             ("날씨, 컨디션, 남의 기록.", "내가 못 정하는 것들이다.", "내가 정하는 건 다음 동작."),
+             "내 손에 있는 것에만 힘을 쓴다"),
+        ),
+    },
+}
+
+
 def _line_units(sentence):
     """한 글자 관형어(이·그·한·두)가 다음 단어와 떨어지지 않게 묶은 단어 목록."""
     determiners = {"이", "그", "한", "저", "두", "세", "네", "몇", "온", "옛"}
@@ -840,7 +1084,8 @@ def _partition(units, lines, max_chars):
     return list(reversed(rows))
 
 
-def wrap_balanced(text, max_chars=MAX_LINE_CHARS, max_lines=MAX_KILL_LINES):
+def wrap_balanced(text, max_chars=TEXT_LIMITS["quote"][1],
+                  max_lines=TEXT_LIMITS["quote"][0]):
     """문장을 가장 고른 줄로 나눈다(킬 포인트가 마지막 한 단어로 떨어지지 않게)."""
     rows = []
     for sentence in split_sentences(_normalize_space(text)):
@@ -865,337 +1110,137 @@ def find_quote(quote_id):
             return quote
     raise SystemExit("알 수 없는 명언 id: " + str(quote_id))
 # ---------------------------------------------------------------------------
-# Stock photos (Pexels -> Unsplash -> Pixabay -> Wikimedia Commons)
+# 수채화 일러스트: Gemini 생성(켜져 있으면) -> 저장소 동봉 5장
 # ---------------------------------------------------------------------------
 def _short_error(exc, limit=160):
     return re.sub(r"\s+", " ", str(exc))[:limit]
 
 
-def _source_of(url):
-    host = urllib.parse.urlparse(url).netloc.lower()
-    if "unsplash" in host:
-        return "Unsplash"
-    if "pexels" in host:
-        return "Pexels"
-    if "pixabay" in host:
-        return "Pixabay"
-    if "wikimedia" in host or "wikipedia" in host:
-        return "Wikimedia Commons"
-    return host
+def ai_art_enabled():
+    """AI 수채화 생성 여부.
 
-
-def stock_credit(source, author=""):
-    """\"사진: Pexels / 작성자\" — 작성자 이름이 없으면 출처만 적는다."""
-    source = (source or "").strip()
-    author = re.sub(r"\s+", " ", str(author or "")).strip()
-    if not source:
-        return ""
-    return "사진: " + source + (" / " + author if author else "")
-
-
-def _pexels_portrait(query, count, timeout=15):
-    key = os.environ.get("PEXELS_API_KEY")
-    if not key:
-        return []
-    try:
-        response = requests.get(
-            "https://api.pexels.com/v1/search",
-            headers={"Authorization": key},
-            params={"query": query, "per_page": count, "orientation": "portrait"},
-            timeout=timeout,
-        )
-        if response.status_code != 200:
-            return []
-        found = []
-        for photo in response.json().get("photos", []) or []:
-            sizes = photo.get("src") or {}
-            found.append({
-                "url": sizes.get("portrait") or sizes.get("large") or sizes.get("original"),
-                "credit": stock_credit("Pexels", photo.get("photographer")),
-                "alt": photo.get("alt") or query,
-                "fit": "cover",
-            })
-        return found
-    except Exception as exc:
-        print("[Stock] Pexels " + _short_error(exc))
-        return []
-
-
-def _unsplash_portrait(query, count, timeout=15):
-    key = os.environ.get("UNSPLASH_ACCESS_KEY")
-    if not key:
-        return []
-    try:
-        response = requests.get(
-            "https://api.unsplash.com/search/photos",
-            params={"query": query, "per_page": count, "orientation": "portrait",
-                    "client_id": key},
-            timeout=timeout,
-        )
-        if response.status_code != 200:
-            return []
-        found = []
-        for photo in response.json().get("results", []) or []:
-            found.append({
-                "url": photo["urls"]["regular"],
-                "credit": stock_credit("Unsplash", (photo.get("user") or {}).get("name")),
-                "alt": photo.get("alt_description") or query,
-                "fit": "cover",
-            })
-        return found
-    except Exception as exc:
-        print("[Stock] Unsplash " + _short_error(exc))
-        return []
-
-
-def _pixabay_portrait(query, count, timeout=15):
-    key = os.environ.get("PIXABAY_API_KEY")
-    if not key:
-        return []
-    try:
-        response = requests.get(
-            "https://pixabay.com/api/",
-            params={"key": key, "q": query, "image_type": "photo",
-                    "orientation": "vertical", "per_page": count, "safesearch": "true"},
-            timeout=timeout,
-        )
-        if response.status_code != 200:
-            return []
-        found = []
-        for hit in response.json().get("hits", []) or []:
-            found.append({
-                "url": hit.get("largeImageURL") or hit["webformatURL"],
-                "credit": stock_credit("Pixabay", hit.get("user")),
-                "alt": hit.get("tags") or query,
-                "fit": "cover",
-            })
-        return found
-    except Exception as exc:
-        print("[Stock] Pixabay " + _short_error(exc))
-        return []
-
-
-def _looks_synthetic(*hints):
-    """AI 생성 그림·표지·로고는 실사 사진이 아니므로 걸러 낸다."""
-    text = " ".join(str(hint or "") for hint in hints).lower()
-    banned = ("midjourney", "stable diffusion", "dall-e", "dalle", "craiyon",
-              "ai generated", "ai-generated", "generated by ai", "text-to-image",
-              "book cover", "novel cover", "poster", "logo", "illustration",
-              "drawing", "painting", "caricature", "clip art", "clipart")
-    return any(word in text for word in banned)
-
-
-def _openverse_portrait(query, count, timeout=25):
-    """키 없이 쓸 수 있는 Openverse(CC0·BY·BY-SA) 실사 사진. 세로 사진만 받는다."""
-    try:
-        response = requests.get(
-            "https://api.openverse.org/v1/images/",
-            params={"q": str(query or "").strip(), "page_size": max(count * 2, 6),
-                    "license": "cc0,by,by-sa", "aspect_ratio": "tall",
-                    "size": "large", "mature": "false"},
-            headers=UA, timeout=timeout,
-        )
-        if response.status_code != 200:
-            return []
-        found = []
-        for item in response.json().get("results", []) or []:
-            width, height = item.get("width") or 0, item.get("height") or 0
-            if width < 640 or height <= width:
-                continue
-            title = item.get("title") or ""
-            creator = item.get("creator") or ""
-            licence = (item.get("license") or "").upper()
-            version = item.get("license_version") or ""
-            if _looks_synthetic(title, creator, " ".join(
-                    tag.get("name", "") for tag in item.get("tags") or [])):
-                continue
-            credit = stock_credit("Openverse", creator)
-            if licence:
-                credit += (" (CC %s %s)" % (licence, version)) if version else " (CC %s)" % licence
-            found.append({
-                "url": item.get("url"),
-                "credit": credit,
-                "alt": title or query,
-                "tags": " ".join(tag.get("name", "") for tag in item.get("tags") or []),
-                "fit": "cover",
-            })
-        return found[:count]
-    except Exception as exc:
-        print("[Openverse] " + _short_error(exc))
-        return []
-
-
-def search_commons(query, count=6, timeout=25):
-    """Keyless fallback: Wikimedia Commons photos under a free licence.
-
-    Wikimedia's originals are often wider than tall, so portrait photos are
-    listed first: a 9:16 frame crops much less from them.
+    SHORTS_AI_ART=0 이면 절대 생성하지 않고, 1 이면 키가 없어도 시도한다.
+    auto(기본)는 GEMINI_API_KEY 가 있을 때만 생성한다.
     """
-    try:
-        response = requests.get(
-            "https://commons.wikimedia.org/w/api.php",
-            params={
-                "action": "query", "format": "json", "generator": "search",
-                "gsrsearch": str(query or "").strip() + " filetype:bitmap",
-                "gsrnamespace": 6, "gsrlimit": max(count * 3, 12),
-                "prop": "imageinfo", "iiprop": "url|size|extmetadata",
-                "iiurlwidth": 2400,
-            },
-            headers=UA, timeout=timeout,
-        )
-        pages = (response.json().get("query") or {}).get("pages", {}) or {}
-    except Exception as exc:
-        print("[Commons] " + _short_error(exc))
-        return []
-    found = []
-    for page in pages.values():
-        info = (page.get("imageinfo") or [{}])[0]
-        meta = info.get("extmetadata", {})
-        licence = meta.get("LicenseShortName", {}).get("value", "")
-        tokens = re.split(r"[\s\-]+", licence.upper())
-        if not licence or "NC" in tokens or "ND" in tokens:
-            continue
-        if _looks_synthetic(page.get("title", ""), meta.get("Artist", {}).get("value", "")):
-            continue
-        width, height = info.get("width", 0), info.get("height", 0)
-        if min(width, height) < 700 or width * height < 1000000:
-            continue
-        if str(page.get("title", "")).lower().endswith(
-                (".pdf", ".djvu", ".svg", ".tif", ".tiff", ".webm", ".ogv", ".gif")):
-            continue
-        artist = re.sub(r"<[^>]+>", "", meta.get("Artist", {}).get("value", "")).strip()
-        artist = re.sub(r"\s+", " ", artist)[:40]
-        credit = stock_credit("Wikimedia Commons", artist)
-        if licence:
-            credit += " (" + licence + ")"
-        found.append({
-            "url": info.get("thumburl") or info.get("url"),
-            "credit": credit,
-            "alt": page.get("title", ""),
-            "tags": re.sub(r"<[^>]+>", " ", meta.get("Categories", {}).get("value", ""))[:400],
-            "fit": "cover",
-            "tall": height >= width,
-        })
-    found.sort(key=lambda image: not image.get("tall"))
-    return found[:count]
-
-
-def search_stock_photos(query, count=4, timeout=15):
-    """무료 스톡에서 세로 사진 후보를 찾는다(키가 없으면 Commons로 내려간다)."""
-    query = str(query or "").strip()
-    if not query:
-        return []
-    for name, fetcher in (("Pexels", _pexels_portrait),
-                          ("Unsplash", _unsplash_portrait),
-                          ("Pixabay", _pixabay_portrait)):
-        images = fetcher(query, count, timeout=timeout)
-        if images:
-            print("[Stock] %s '%s' %d장" % (name, query, len(images)))
-            return images
-    images = _openverse_portrait(query, count, timeout=max(timeout + 10, 25))
-    if images:
-        print("[Stock] Openverse '%s' %d장" % (query, len(images)))
-        return images
-    images = search_commons(query, count, timeout=max(timeout + 10, 25))
-    if images:
-        print("[Stock] Commons '%s' %d장" % (query, len(images)))
-        return images
-    print("[Stock] '%s' 사진 없음" % query)
-    return []
-
-
-def normalize_stock_query(query, max_words=4):
-    """검색어를 2~4단어의 짧은 동작 키워드로 다듬는다(문장형·추상어 방지)."""
-    text = str(query or "").lower()
-    text = re.sub(r"['’]s\b", "", text)
-    text = re.sub(r"[^a-z0-9\s]", " ", text)
-    words = [word for word in text.split() if word not in STOCK_QUERY_STOPWORDS]
-    if not words:
-        return ""
-    if len(words) > max_words:
-        words = words[-max_words:]
-    return " ".join(words)
-
-
-def shorten_stock_query(query):
-    """2단계 폴백용 더 짧은 검색어(보통 핵심 명사 2개). 이미 짧으면 빈 문자열."""
-    words = normalize_stock_query(query, max_words=8).split()
-    if len(words) <= 2:
-        return ""
-    return " ".join(words[-2:])
-
-
-def stock_query_chain(query):
-    """1차 검색어 → 2차 짧은 검색어 순서. 검색 실패 때 한 번 더 시도한다."""
-    primary = normalize_stock_query(query) or str(query or "").strip()
-    chain = [primary] if primary else []
-    short = shorten_stock_query(primary)
-    if short and short not in chain:
-        chain.append(short)
-    return chain
-
-
-def pick_photos(queries, count=4, timeout=25):
-    """검색어 순서대로 사진 한 장씩(최대 count장). 같은 사진은 두 번 쓰지 않는다."""
-    queries = [str(query or "").strip() for query in (queries or []) if str(query or "").strip()]
-    picked, used = [], set()
-    for query in queries:
-        if len(picked) >= count:
-            break
-        for candidate in stock_query_chain(query):
-            images = search_stock_photos(candidate, 4, timeout=timeout)
-            fresh = [image for image in images
-                     if image.get("url") and image["url"] not in used]
-            if fresh:
-                picked.append(fresh[0])
-                used.add(fresh[0]["url"])
-                break
-    return picked[:count]
-
-
-def image_matches_query(image, query):
-    """사진의 제목·궤테고리가 검색어와 실제로 맞물리는지 본다.
-
-    키 없는 경로(Openverse·Commons)는 검색어와 무관한 사진(가령 '기찻길', '무지개')을
-    섞어 돌려주기 때문에, 검색어의 핵심 단어가 하나도 안 나오면 버린다.
-    """
-    words = [word for word in re.split(r"\W+", str(query or "").lower())
-             if len(word) >= 4 and word not in STOCK_QUERY_STOPWORDS]
-    if not words:
+    flag = str(os.environ.get("SHORTS_AI_ART", "auto")).strip().lower()
+    if flag in ("0", "false", "off", "no"):
+        return False
+    if flag in ("1", "true", "on", "yes"):
         return True
-    haystack = (str(image.get("alt") or "") + " " + str(image.get("tags") or "")).lower()
-    return any(word in haystack for word in words)
+    return bool(os.environ.get("GEMINI_API_KEY"))
 
 
-def prepare_act_photos(script, timeout=25, queries=None):
-    """기·승·전·결 네 컷에 쓸 사진을 컷 순서대로 고른다(못 찾은 컷은 None)."""
-    plan = list(queries or script.get("queries") or script.get("act_queries") or [])
-    plan = [str(query or "").strip() for query in plan][:len(BEATS)]
-    while len(plan) < len(BEATS):
-        plan.append(ACT_FALLBACK_QUERIES[len(plan)])
-    photos, used = [], set()
-    for index, query in enumerate(plan):
-        image, fallback = None, None
-        for candidate in stock_query_chain(query) + stock_query_chain(
-                ACT_FALLBACK_QUERIES[index]):
-            images = search_stock_photos(candidate, 4, timeout=timeout)
-            fresh = [item for item in images
-                     if item.get("url") and item["url"] not in used]
-            related = [item for item in fresh if image_matches_query(item, candidate)]
-            if related:
-                image = related[0]
-                break
-            if fallback is None and fresh:
-                fallback = fresh[0]
-        image = image or fallback
-        if image:
-            used.add(image["url"])
-        photos.append(image)
-    found = sum(1 for photo in photos if photo)
-    print("[Photo] %d/%d컷 사진: %s" % (
-        found, len(BEATS),
-        ", ".join((photo or {}).get("credit", "-") for photo in photos)))
-    return photos
+# 생성 모델이 장면 프롬프트를 주지 않았을 때 쓰는 다섯 장면(표지 + 원칙 1~4).
+ART_SCENES = (
+    "{sport} at dawn, an athlete walking toward the light",
+    "athlete's shoes and water bottle by an open door in the morning",
+    "desk with an open notebook, a small candle and a window at night",
+    "empty {sport} court at sunrise, long shadows on the ground",
+    "a lone runner climbing a hill toward the rising sun",
+)
+
+
+def art_prompts(story):
+    """컷 다섯 장의 영어 프롬프트(표지 + 원칙 1~4)."""
+    given = [str(item or "").strip() for item in (story.get("art") or [])]
+    given += [""] * max(0, len(SLIDE_NAMES) - len(given))
+    sport = str(story.get("sport") or "athletics").strip() or "athletics"
+    built = [scene.format(sport=sport) for scene in ART_SCENES]
+    return [given[index] or built[index] for index in range(len(SLIDE_NAMES))]
+
+
+def fallback_art(index):
+    """저장소에 동봉한 수채화 한 장(없으면 None -> 그림 없이 한지만)."""
+    if not FALLBACK_ART:
+        return None
+    path = FALLBACK_ART[index % len(FALLBACK_ART)]
+    return path if os.path.isfile(path) else None
+
+
+def _image_request_error(response, model):
+    error = RuntimeError("%s HTTP %s: %s" % (model, response.status_code,
+                                            _short_error(response.text, 200)))
+    error.status = response.status_code
+    return error
+
+
+def _gemini_image_bytes(prompt, model, timeout=120):
+    """gemini-*-image 계열: generateContent 로 그림 한 장(3:2, 수채화)."""
+    key = os.environ.get("GEMINI_API_KEY")
+    url = ("https://generativelanguage.googleapis.com/v1beta/models/"
+           + model + ":generateContent")
+    configs = (
+        {"responseModalities": ["IMAGE"],
+         "imageConfig": {"aspectRatio": "3:2", "imageSize": "1K"}},
+        {"responseModalities": ["TEXT", "IMAGE"],
+         "imageConfig": {"aspectRatio": "3:2", "imageSize": "1K"}},
+        {"responseModalities": ["TEXT", "IMAGE"]},
+    )
+    last = None
+    for config in configs:
+        response = requests.post(url, params={"key": key},
+                                 json={"contents": [{"parts": [{"text": prompt}]}],
+                                       "generationConfig": config},
+                                 timeout=timeout)
+        if response.status_code == 200:
+            for candidate in response.json().get("candidates", []) or []:
+                for part in (candidate.get("content") or {}).get("parts", []) or []:
+                    inline = part.get("inlineData") or part.get("inline_data") or {}
+                    if inline.get("data"):
+                        return base64.b64decode(inline["data"])
+            last = _image_request_error(response, model)
+            break       # 200인데 그림이 없으면 설정을 바꿔도 같다
+        last = _image_request_error(response, model)
+        if response.status_code != 400:
+            break       # 400(설정 문제)만 다음 config 로 다시
+    raise last or RuntimeError(model + " 응답 없음")
+
+
+def generate_art(prompt, out_path, timeout=120):
+    """수채화 한 장. 꺼져 있거나 실패하면 None(저장소 동봉 그림으로 대체)."""
+    if not ai_art_enabled():
+        return None
+    text = _normalize_space(prompt)
+    if not text:
+        return None
+    if "watercolor" not in text.lower():
+        text = text + ", " + IMAGE_PROMPT_SUFFIX
+    for model in IMAGE_MODELS:
+        for attempt in range(2):
+            try:
+                data = _gemini_image_bytes(text, model, timeout)
+            except Exception as exc:  # noqa: BLE001
+                print("[Art] " + model + " 사용 불가: " + _short_error(exc))
+                data = None
+                if getattr(exc, "status", None) in TRANSIENT_STATUS and attempt == 0:
+                    time.sleep(8)
+                    continue
+            break
+        if data and len(data) > 1000:
+            os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
+            with open(out_path, "wb") as handle:
+                handle.write(data)
+            print("[Art] Gemini 수채화: " + model)
+            return out_path
+    return None
+
+
+def prepare_art(story, workdir):
+    """컷마다 쓸 수채화 한 장. 생성이 안 되면 저장소 동봉 그림을 순서대로 쓴다."""
+    prompts = art_prompts(story)
+    paths, made = [], 0
+    for index, prompt in enumerate(prompts):
+        out_path = os.path.join(workdir, "art_%02d.png" % index)
+        if generate_art(prompt, out_path):
+            paths.append(out_path)
+            made += 1
+            continue
+        paths.append(fallback_art(index))
+    if made:
+        print("[Art] 수채화 %d/%d장 생성, 나머지는 동봉 그림" % (made, len(prompts)))
+    else:
+        print("[Art] 동봉 수채화 %d장 사용" % len([path for path in paths if path]))
+    return paths
 
 
 # ---------------------------------------------------------------------------
@@ -1213,82 +1258,7 @@ def split_sentences(text):
     return [part.strip() for part in parts if part.strip()]
 
 
-def wrap_lines(text, max_chars=MAX_LINE_CHARS):
-    """문장 단위로 끊고, 문장 안에서는 줄 길이를 고르게 맞춰 나눈다.
-
-    "그래서 내가 성공한 / 것이다." 처럼 꼬리를 잘라먹지 않도록, 줄 수를 먼저 정하고
-    (글자수 / 최대길이) 각 줄이 같은 폭이 되도록 단어 경계에서 나눈다.
-    """
-    lines = []
-    for sentence in split_sentences(text):
-        words = sentence.split()
-        if not words:
-            continue
-        # "이·그·한" 같은 한 글자 관형어가 다음 단어와 떨어지지 않게 묶는다.
-        units = []
-        for word in words:
-            if len(word) == 1 and units:
-                units[-1] = units[-1] + " " + word
-            else:
-                units.append(word)
-        joined = " ".join(units)
-        count = max(1, -(-len(joined) // max_chars))
-        target = len(joined) / count
-        current, made = [], 0
-        for unit in units:
-            candidate = " ".join(current + [unit])
-            need_more = made < count - 1
-            if current and (len(candidate) > max_chars
-                            or (need_more and len(candidate) > target)):
-                lines.append(" ".join(current))
-                current = [unit]
-                made += 1
-            else:
-                current.append(unit)
-        if current:
-            lines.append(" ".join(current))
-    return lines
-
-
-def split_display(screen, max_chars=MAX_LINE_CHARS, max_lines=MAX_PART_LINES):
-    """화면 문구 → (승 컷 줄들, 전 컷 줄들).
-
-    먼저 문장 경계에서 반으로 가른다(문장이 여러 개고, 양쪽이 각 3줄 안에 들어갈 때).
-    한 문장짜리이거나 한쪽이 너무 길면, 줄을 같은 폭으로 나눠 절반씩 싣는다.
-    줄이 너무 많으면 앞부분만 쓰고 말줄임표를 붙인다(발취임을 밝힌다).
-    """
-    sentences = split_sentences(screen)
-    if len(sentences) >= 2:
-        best = min(range(1, len(sentences)),
-                   key=lambda k: abs(len(" ".join(sentences[:k]))
-                                    - len(" ".join(sentences[k:]))))
-        first = wrap_lines(" ".join(sentences[:best]), max_chars)
-        second = wrap_lines(" ".join(sentences[best:]), max_chars)
-        if first and second and len(first) <= max_lines and len(second) <= max_lines:
-            return first, second
-    # 한 문장이면 쉼표에서 한 번 끊어 본다("삶이 짧은 것이 아니라, / 우리가 ...").
-    text = _normalize_space(screen)
-    commas = [index for index, char in enumerate(text) if char in ",、"]
-    commas = [index for index in commas
-              if index >= 6 and len(text) - index >= 8]
-    if commas:
-        middle = len(text) / 2
-        cut = min(commas, key=lambda index: abs(index - middle))
-        first = wrap_lines(text[:cut + 1], max_chars)
-        second = wrap_lines(text[cut + 1:], max_chars)
-        if first and second and len(first) <= max_lines and len(second) <= max_lines:
-            return first, second
-    lines = wrap_lines(screen, max_chars)
-    if len(lines) > max_lines * 2:
-        lines = lines[:max_lines * 2]
-        lines[-1] = lines[-1].rstrip(".,") + "…"
-    if len(lines) < 2:
-        return lines, []
-    cut = (len(lines) + 1) // 2
-    return lines[:cut], lines[cut:]
-
-
-def quote_for(day=None, recent=(), recent_authors=(), recent_moods=()):
+def quote_for(day=None, recent=(), recent_authors=(), recent_moods=(), pool=None):
     """그날 쓸 명언 하나.
 
     날짜로 회전 순서를 정하고, 최근에 쓴 명언(id)·인물(author)·분위기(mood)를 피한다.
@@ -1299,12 +1269,13 @@ def quote_for(day=None, recent=(), recent_authors=(), recent_moods=()):
     recent = {str(item) for item in (recent or ()) if item}
     authors = {str(item) for item in (recent_authors or ()) if item}
     moods = {str(item) for item in (recent_moods or ()) if item}
-    total = len(QUOTES)
+    quotes = list(pool or QUOTES)
+    total = len(quotes)
     start = day.toordinal() % total
 
     def rotated():
         for offset in range(total):
-            yield QUOTES[(start + offset) % total]
+            yield quotes[(start + offset) % total]
 
     # (인물 피하기, 분위기 피하기)를 엄격한 쪽부터 푼다.
     for avoid_authors, avoid_moods in ((True, True), (True, False), (False, False)):
@@ -1319,14 +1290,14 @@ def quote_for(day=None, recent=(), recent_authors=(), recent_moods=()):
     for quote in rotated():      # 최근 것만 남았다면 회전 순서대로 하나
         if quote["id"] not in recent:
             return quote
-    return QUOTES[start]
+    return quotes[start]
 
 
-def quote_for_mood(mood, day=None, recent=(), recent_authors=()):
+def quote_for_mood(mood, day=None, recent=(), recent_authors=(), pool=None):
     """지정한 분위기 안에서 그날 쓸 명언 하나."""
     if mood not in MOODS:
         raise SystemExit("알 수 없는 mood: " + str(mood))
-    pool = [quote for quote in QUOTES if mood_of(quote) == mood]
+    pool = [quote for quote in (pool or QUOTES) if mood_of(quote) == mood]
     if not pool:
         raise SystemExit("그 분위기의 명언이 없습니다: " + mood)
     day = day or datetime.date.today()
@@ -1361,95 +1332,295 @@ def quote_screen(quote):
     return _normalize_space((quote.get("build") or "") + " " + (quote.get("kill") or ""))
 
 
-def quote_script(quote):
-    """명언 항목 → 렌더링용 스크립트 dict."""
+# ---------------------------------------------------------------------------
+# 스토리 만들기: Gemini 생성 -> 검증 -> 큐레이션 폴백
+# ---------------------------------------------------------------------------
+# 생성 모델은 '인용'이 아니라 우리말 원칙만 쓴다. 화면의 명언은 QUOTES의 번역문에서
+# 잘라 오므로, 모델이 명언을 바꿔 쓰거나 만들어 낼 여지가 없다.
+STORY_PROMPT = """너는 '유엠스포츠'의 스포츠 동기부여 릴스 작가다.
+아래 명언 하나로 24초짜리 다섯 컷 스토리를 쓴다.
+
+[구성]
+- cover: hook 은 명언을 꺼내기 전에 시선을 잡는 두 줄(각 12자 이내, 마침표 없이),
+  close 는 표지 마지막에 노란 형광펜으로 그어질 한 줄(18자 이내).
+- principles: 실천 원칙 네 개. 각 원칙은
+  head(명령형 제목 1~2줄, 각 12자 이내),
+  body(구체적인 훈련·루틴·경기 장면 2~3줄, 각 18자 이내),
+  close(그 원칙을 남기는 형광펜 한 줄, 18자 이내).
+- 네 번째 원칙의 close 가 영상의 마지막 문장이다. 묵직한 한 방으로 끝낸다.
+  설명하지 말고 짧게 끊는다. (예: "먼저 멈춰서 지는 사람만 있다")
+
+[문체]
+- 짧고 단정한 한국어. 한 문장은 15자 안팎. 존댓말이 아니라 명령형·단정형.
+- 영어, 한자, 이모지, 따옴표 인용은 쓰지 않는다.
+- 인물의 말이나 일화를 새로 만들지 않는다. 명언 인용은 우리가 따로 붙인다.
+  확인되지 않은 기록을 사실처럼 쓰지 말고, 누구나 겪는 훈련 장면으로 쓴다.
+- 같은 단어와 문장 구조를 반복하지 않는다. 네 원칙은 서로 다른 장면이어야 한다.
+- 숫자는 '1만', '30분', '10초'처럼 한 줄에 하나만.
+
+[형식] 설명 없이 아래 JSON 만 출력한다.
+{{"hook": ["...", "..."], "close": "...",
+ "principles": [{{"head": ["..."], "body": ["...", "...", "..."], "close": "..."}},
+                {{"head": ["..."], "body": ["...", "..."], "close": "..."}},
+                {{"head": ["..."], "body": ["...", "..."], "close": "..."}},
+                {{"head": ["..."], "body": ["...", "..."], "close": "..."}}],
+ "art": ["english watercolor scene for the cover", "...", "...", "...",
+         "english watercolor scene for principle 4"],
+ "sport": "basketball"}}
+
+[오늘의 명언] {author}
+{ko}
+
+[원문] {original}
+[주제] {keywords}
+"""
+
+
+def quote_lines_for(quote):
+    """표지에 올릴 명언 줄. 번역문에서 잘라 온 부분만 쓰고, 길면 킬 포인트만 남긴다."""
+    screen = _normalize_space(quote_screen(quote)) or _normalize_space(quote.get("ko") or "")
+    lines = wrap_balanced(screen, TEXT_LIMITS["quote"][1], TEXT_LIMITS["quote"][0])
+    if screen and _normalize_space(" ".join(lines)) == screen:
+        return lines
+    kill = _normalize_space(quote.get("kill") or "")
+    lines = wrap_balanced(kill, TEXT_LIMITS["quote"][1], TEXT_LIMITS["quote"][0]) if kill else []
+    return lines or wrap_balanced(screen, TEXT_LIMITS["quote"][1],
+                                  TEXT_LIMITS["quote"][0])
+
+
+def story_base(quote):
+    """명언 항목 -> 스토리 공통 필드(인물·번역·배경·분위기·BGM)."""
     mood = mood_of(quote)
     preset = MOODS[mood]
-    build = _normalize_space(quote.get("build") or "")
-    kill = _normalize_space(quote.get("kill") or "")
-    build_lines = wrap_balanced(build, MAX_LINE_CHARS, MAX_BUILD_LINES) if build else []
-    kill_lines = wrap_balanced(kill, MAX_LINE_CHARS, MAX_KILL_LINES) if kill else []
-    screen = quote_screen(quote)
-    queries = list(quote.get("queries") or MOOD_QUERIES[mood])
-    while len(queries) < len(BEATS):
-        queries.append(MOOD_QUERIES[mood][len(queries)])
     return {
-        "id": quote.get("id", ""),
-        "quote": quote.get("ko", ""),
-        "screen": screen,
-        "build": build,
-        "kill": kill,
-        "build_lines": list(build_lines),
-        "kill_lines": list(kill_lines),
-        "quote_lines": list(build_lines) + list(kill_lines),
-        # --script 로 만든 예전 스크립트와 같은 이름도 채워 둔다.
-        "part1_lines": list(build_lines),
-        "part2_lines": list(kill_lines),
-        "author": quote.get("author", ""),
-        "author_en": quote.get("author_en", ""),
-        "role": quote.get("role", ""),
-        "original": quote.get("original", ""),
-        "context": quote.get("context", ""),
-        "title": quote.get("title") or _normalize_space(kill or screen),
+        "id": str(quote.get("id") or ""),
+        "author": str(quote.get("author") or ""),
+        "author_en": str(quote.get("author_en") or ""),
+        "role": str(quote.get("role") or ""),
+        "original": str(quote.get("original") or ""),
+        "ko": str(quote.get("ko") or ""),
+        "context": str(quote.get("context") or ""),
+        "title": str(quote.get("title") or "") or _normalize_space(quote.get("kill") or ""),
         "keywords": list(quote.get("keywords") or []),
         "themes": list(quote.get("themes") or []),
         "mood": mood,
         "mood_label": preset["label"],
         "bgm": preset["bgm"],
-        "tone": {key: preset[key] for key in ("eq", "colorbalance", "zoom", "vignette")},
         "tags": quote_tags(quote),
-        "queries": list(queries[:len(BEATS)]),
-        "act_queries": list(queries[:len(BEATS)]),
-        "photo_queries": list(queries[:len(BEATS)]),
+        "cover": {"hook": [], "quote": quote_lines_for(quote), "close": ""},
+        "principles": [],
+        "art": [],
+        "sport": "",
     }
 
 
+def curated_story(quote):
+    """저장소에 손으로 쓴 5컷 스토리(없으면 None)."""
+    seed = STORY_POOL.get(str(quote.get("id") or ""))
+    if not seed:
+        return None
+    story = story_base(quote)
+    story["cover"] = {"hook": list(seed["hook"]), "quote": quote_lines_for(quote),
+                      "close": seed["close"]}
+    story["principles"] = [
+        {"head": list(head), "body": list(body), "close": close}
+        for head, body, close in seed["principles"]]
+    story["sport"] = seed.get("sport", "")
+    story["source"] = "curated"
+    return story
+
+
+def _text_lines(value, kind, label):
+    """한 필드를 줄 목록으로 바꾸고 길이를 검사한다(넘치면 ValueError).
+
+    모델이 준 줄바꿈이 규칙에 맞으면 그대로 살리고, 넘치면 같은 문장을 다시 나눈다.
+    """
+    max_lines, max_chars = TEXT_LIMITS[kind]
+    given = []
+    if isinstance(value, (list, tuple)):
+        given = [_normalize_space(item) for item in value if _normalize_space(item)]
+    flat = _normalize_space(" ".join(given) if given else value)
+    if not flat:
+        raise ValueError(label + " 가 비었습니다")
+
+    def fits(rows):
+        return (rows and len(rows) <= max_lines
+                and all(len(row) <= max_chars for row in rows)
+                and not any(re.search(r"[A-Za-z]", row) for row in rows))
+
+    if given and fits(given):
+        return given
+    rows = wrap_balanced(flat, max_chars, max_lines)
+    if fits(rows) and _normalize_space(" ".join(rows)) == flat:
+        return rows
+    raise ValueError("%s 가 너무 깁니다: %s" % (label, flat[:24]))
+
+
+def normalize_story(data, quote, source="gemini"):
+    """생성·직접 지정 스토리를 검증해 렌더링용 스토리로 만든다."""
+    if not isinstance(data, dict):
+        raise ValueError("스토리가 JSON 객체가 아닙니다")
+    story = story_base(quote)
+    cover = data.get("cover") if isinstance(data.get("cover"), dict) else {}
+    hook = _text_lines(cover.get("hook") or data.get("hook"), "hook", "표지 한 줄")
+    close = _text_lines(cover.get("close") or data.get("close"), "close", "표지 형광펜")
+    quote_lines = cover.get("quote") or data.get("quote_lines")
+    if quote_lines:
+        quote_lines = _text_lines(quote_lines, "quote", "명언 줄")
+    else:
+        quote_lines = quote_lines_for(quote)
+    principles = data.get("principles")
+    if not isinstance(principles, list) or len(principles) != len(SLIDE_NAMES) - 1:
+        count = len(principles) if isinstance(principles, list) else 0
+        raise ValueError("실천 원칙은 네 개여야 합니다(지금 %d개)" % count)
+    rows = []
+    for index, principle in enumerate(principles):
+        if not isinstance(principle, dict):
+            raise ValueError("%d번 원칙이 객체가 아닙니다" % (index + 1))
+        rows.append({
+            "head": _text_lines(principle.get("head"), "head", "%d번 원칙 제목" % (index + 1)),
+            "body": _text_lines(principle.get("body"), "body", "%d번 원칙 본문" % (index + 1)),
+            "close": " ".join(_text_lines(principle.get("close"), "close",
+                                          "%d번 원칙 마무리" % (index + 1))),
+        })
+    seen = set()
+    for line in hook + [close[0]] + [text for row in rows for text in row["head"]
+                                     + row["body"] + [row["close"]]]:
+        if line in seen:
+            raise ValueError("같은 문장이 두 번 나옵니다: " + line)
+        seen.add(line)
+    story["cover"] = {"hook": hook, "quote": quote_lines, "close": close[0]}
+    story["principles"] = rows
+    art = data.get("art")
+    art = [str(item or "").strip() for item in art] if isinstance(art, list) else []
+    story["art"] = [item for item in art if item][:len(SLIDE_NAMES)]
+    story["sport"] = _normalize_space(data.get("sport") or "")
+    story["source"] = source
+    return story
+
+
+def parse_story_json(raw):
+    """모델 응답에서 JSON 객체만 골라낸다."""
+    text = str(raw or "").strip()
+    text = re.sub(r"^```(?:json)?|```$", "", text, flags=re.M).strip()
+    match = re.search(r"\{.*\}", text, flags=re.S)
+    if not match:
+        return None
+    try:
+        data = json.loads(match.group(0))
+    except json.JSONDecodeError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _call_gemini_text(prompt, timeout=90):
+    """Gemini 텍스트 생성. 429/5xx 는 한 번 기다렸다 다시, 모델도 여러 개 시도한다."""
+    key = os.environ.get("GEMINI_API_KEY")
+    if not key:
+        return ""
+    last = None
+    for model in GEMINI_TEXT_MODELS:
+        url = ("https://generativelanguage.googleapis.com/v1beta/models/"
+               + model + ":generateContent")
+        for attempt in range(2):
+            try:
+                response = requests.post(
+                    url, params={"key": key},
+                    json={"contents": [{"parts": [{"text": prompt}]}],
+                          "generationConfig": {"temperature": 1.0,
+                                               "responseMimeType": "application/json",
+                                               "maxOutputTokens": 1600}},
+                    timeout=timeout,
+                )
+                if response.status_code in TRANSIENT_STATUS and attempt == 0:
+                    time.sleep(8)
+                    continue
+                response.raise_for_status()
+                parts = response.json()["candidates"][0]["content"].get("parts", [])
+                text = "".join(part.get("text", "") for part in parts).strip()
+                if text:
+                    return text
+            except Exception as exc:  # noqa: BLE001
+                last = exc
+                status = getattr(getattr(exc, "response", None), "status_code", None)
+                if status in TRANSIENT_STATUS and attempt == 0:
+                    time.sleep(8)
+                    continue
+                print("[Story] " + model + " 실패: " + _short_error(exc))
+                break
+    if last:
+        print("[Story] 생성 실패: " + _short_error(last))
+    return ""
+
+
+def generate_story(quote, timeout=90):
+    """명언 하나로 5컷 스토리를 생성한다. 실패하면 None."""
+    if not os.environ.get("GEMINI_API_KEY"):
+        return None
+    prompt = STORY_PROMPT.format(
+        author=str(quote.get("author") or ""),
+        ko=str(quote.get("ko") or ""),
+        original=str(quote.get("original") or "(원문 미확인)"),
+        keywords=" · ".join(str(word) for word in quote.get("keywords") or []))
+    raw = _call_gemini_text(prompt, timeout=timeout)
+    data = parse_story_json(raw)
+    if not data:
+        print("[Story] JSON 을 읽지 못했습니다")
+        return None
+    try:
+        story = normalize_story(data, quote, source="gemini")
+    except ValueError as exc:
+        print("[Story] 검증 실패: " + _short_error(exc))
+        return None
+    print("[Story] Gemini 생성: %s" % story["cover"]["hook"][0])
+    return story
+
+
+def story_for_quote(quote, allow_ai=True):
+    """생성 -> 큐레이션 순서로 스토리를 고른다(둘 다 없으면 None)."""
+    if allow_ai:
+        story = generate_story(quote)
+        if story:
+            return story
+    return curated_story(quote)
+
+
+def quotes_with_story():
+    """큐레이션 스토리가 있는 명언만(생성 모델이 없을 때 자동 선택 풀)."""
+    return [quote for quote in QUOTES if quote["id"] in STORY_POOL]
+
+
 def load_script(path):
-    """--script JSON: 직접 만든 문구. 명언 풀과 같은 모양이면 그대로 쓴다."""
+    """--script JSON: 직접 쓴 5컷 스토리.
+
+    quote(명언 원문) + cover(hook · close) + principles(4개) + art(선택) 를 읽는다.
+    """
     with open(path, encoding="utf-8") as handle:
         data = json.load(handle)
     if not isinstance(data, dict):
         raise ValueError("script must be a JSON object: " + path)
-    screen = data.get("screen") or data.get("quote") or ""
-    lines = data.get("quote_lines") or data.get("sentences")
-    if not lines and not screen:
+    quote = {
+        "id": data.get("id") or "script",
+        "author": data.get("author") or "",
+        "author_en": data.get("author_en") or "",
+        "role": data.get("role") or "",
+        "original": data.get("original") or "",
+        "ko": data.get("quote") or data.get("ko") or "",
+        "build": data.get("build") or "",
+        "kill": data.get("kill") or "",
+        "context": data.get("context") or "",
+        "title": data.get("title") or "",
+        "keywords": data.get("keywords") or [],
+        "themes": data.get("themes") or [],
+        "mood": data.get("mood") if data.get("mood") in MOODS else DEFAULT_MOOD,
+    }
+    if not quote["ko"]:
         raise ValueError("script has no quote: " + path)
-    if lines and not screen:
-        screen = " ".join(str(line) for line in lines)
-    part1 = data.get("part1_lines")
-    part2 = data.get("part2_lines")
-    if not isinstance(part1, list) or not isinstance(part2, list):
-        part1, part2 = split_display(screen)
-    data["screen"] = _normalize_space(screen)
-    data["part1_lines"] = [str(line).strip() for line in part1 if str(line).strip()]
-    data["part2_lines"] = [str(line).strip() for line in part2 if str(line).strip()]
-    if data.get("build") or data.get("kill"):
-        data["build_lines"] = wrap_balanced(str(data.get("build") or ""),
-                                            MAX_LINE_CHARS, MAX_BUILD_LINES)
-        data["kill_lines"] = wrap_balanced(str(data.get("kill") or ""),
-                                           MAX_LINE_CHARS, MAX_KILL_LINES)
-    data.setdefault("build_lines", data["part1_lines"])
-    data.setdefault("kill_lines", data["part2_lines"])
-    data["quote_lines"] = data["build_lines"] + data["kill_lines"]
-    data.setdefault("quote", data["screen"])
-    data.setdefault("title", _normalize_space(
-        str(data.get("kill") or "") or data["screen"]))
-    data.setdefault("tags", [])
-    data.setdefault("keywords", [])
-    data.setdefault("act_queries", list(ACT_FALLBACK_QUERIES))
-    data.setdefault("queries", data["act_queries"])
-    data.setdefault("photo_queries", data.get("queries") or data["act_queries"])
-    for key in ("author", "author_en", "role", "original", "context"):
-        data.setdefault(key, "")
-    mood = data.get("mood") if data.get("mood") in MOODS else DEFAULT_MOOD
-    data["mood"] = mood
-    data["mood_label"] = MOODS[mood]["label"]
-    data.setdefault("bgm", MOODS[mood]["bgm"])
-    data.setdefault("tone", {key: MOODS[mood][key]
-                            for key in ("eq", "colorbalance", "zoom", "vignette")})
-    if not data.get("author"):
-        data["author"] = ""
-    return data
+    quote.setdefault("author", "")
+    story = normalize_story(data, quote, source="script")
+    if data.get("tags"):
+        story["tags"] = [str(tag) for tag in data["tags"]]
+    return story
 
 
 def youtube_title(script, limit=95):
@@ -1496,13 +1667,26 @@ def build_caption(script):
     if answer:
         blocks.append(answer)
 
-    quote = _normalize_space(script.get("quote") or script.get("screen") or "")
+    quote = _normalize_space(script.get("ko") or script.get("quote")
+                             or script.get("screen") or "")
     if quote:
         text = "“" + quote + "”"
         who = attribution(script)
         if who:
             text += "\n— " + who
         blocks.append(text)
+
+    principles = script.get("principles") or []
+    if principles:
+        rows = []
+        for index, principle in enumerate(principles, start=1):
+            head = _normalize_space(" ".join(principle.get("head") or []))
+            close = _normalize_space(principle.get("close") or "")
+            row = "%d. %s" % (index, head)
+            if close:
+                row += " — " + close
+            rows.append(row)
+        blocks.append("\n".join(rows))
 
     context = _normalize_space(script.get("context") or "")
     if context:
@@ -1530,38 +1714,13 @@ def build_caption(script):
 
 
 # ---------------------------------------------------------------------------
-# Typography (rendered with PIL from the shipped Pretendard ExtraBold)
+# 한지 배경 · 명조체 조판 (PIL)
 # ---------------------------------------------------------------------------
-def text_width_units(text):
-    """한글 1.0, 영문/숫자 0.56, 공백 0.32 기준의 대략적인 글자 폭."""
-    total = 0.0
-    for char in str(text or ""):
-        if char == " ":
-            total += 0.32
-        elif ord(char) < 128:
-            total += 0.56
-        else:
-            total += 1.0
-    return total
-
-
-def fit_font_size(lines, width=MAX_QUOTE_WIDTH,
-                  minimum=MIN_FONT_SIZE, maximum=MAX_FONT_SIZE, measure=None):
-    """가장 긴 줄이 width 안에 들어오는, 모든 줄 공통의 글자 크기."""
-    if measure is not None:
-        # 글자 폭은 크기에 비례하므로 가장 큰 크기에서 한 번만 재고 비례로 줄인다.
-        widest = max((measure(line, maximum) for line in lines), default=0)
-        if widest <= 0:
-            return maximum
-        return int(max(minimum, min(maximum, width * maximum / widest)))
-    widest = max((text_width_units(line) for line in lines), default=0)
-    if widest <= 0:
-        return maximum
-    return int(max(minimum, min(maximum, width / widest)))
+_FONT_CACHE = {}
 
 
 def find_font_file():
-    """화면 글꼴 파일. 저장소 assets/fonts/Pretendard-ExtraBold.otf 를 먼저 쓴다."""
+    """화면 글꼴 파일. 저장소 assets/fonts/NotoSerifKR-Regular.otf 를 먼저 쓴다."""
     for hint in FONT_FILE_HINTS:
         if os.path.exists(hint):
             return hint
@@ -1571,184 +1730,249 @@ def find_font_file():
 def _load_font(size):
     from PIL import ImageFont
 
-    path = find_font_file()
-    if not path:
-        raise RuntimeError("글꼴 파일이 없습니다: assets/fonts/Pretendard-ExtraBold.otf")
-    return ImageFont.truetype(path, size)
+    size = max(8, int(size))
+    if size not in _FONT_CACHE:
+        path = find_font_file()
+        if not path:
+            raise RuntimeError("명조체 글꼴 파일이 없습니다: assets/fonts/NotoSerifKR-Regular.otf")
+        _FONT_CACHE[size] = ImageFont.truetype(path, size)
+    return _FONT_CACHE[size]
 
 
-def _draw_tracked(draw, center_x, center_y, text, font, fill, tracking=0.0):
-    """자간(tracking)을 직접 적용해 가운데 정렬로 한 줄을 그린다."""
-    widths = [draw.textlength(char, font=font) for char in text]
-    total = sum(widths) + tracking * max(len(text) - 1, 0)
+def text_width(text, font, tracking=0.0):
+    """자간을 포함한 한 줄의 폭(px)."""
+    if not text:
+        return 0.0
+    return sum(font.getlength(char) for char in text) + tracking * (len(text) - 1)
+
+
+def fit_font_line(text, size, tracking=0.0, width=TEXT_W):
+    """한 줄이 width 안에 들어오는 글자 크기와 폰트(넘치면 줄인다)."""
+    size = int(size)
+    for _ in range(5):
+        font = _load_font(size)
+        measured = text_width(text, font, tracking)
+        if measured <= width or size <= MIN_FONT_SIZE:
+            return font, size
+        size = max(MIN_FONT_SIZE, int(size * width / measured) - 1)
+    return _load_font(size), size
+
+
+def draw_spaced(draw, center_x, top_y, text, font, fill, tracking=0.0, stroke=0):
+    """자간을 직접 적용해 가운데 정렬로 한 줄을 그린다."""
+    total = text_width(text, font, tracking)
     x = center_x - total / 2
-    for char, width in zip(text, widths):
-        draw.text((x, center_y), char, font=font, fill=fill, anchor="lm")
-        x += width + tracking
+    for char in text:
+        draw.text((x, top_y), char, font=font, fill=fill,
+                  stroke_width=stroke, stroke_fill=fill)
+        x += font.getlength(char) + tracking
     return total
 
 
-def render_overlay(layer, out_path, width=WIDTH, height=HEIGHT):
-    """자막 한 장(투명 PNG). layer = lines · eyebrow · sub · watermark · center · 크기 범위.
+def make_paper(path, width=WIDTH, height=HEIGHT, seed=7):
+    """따뜻한 한지 질감 배경(세로 그라데이션 + 얼룩 + 섬유 + 미세 노이즈)."""
+    import random
 
-    저장소에 동봉한 Pretendard ExtraBold로 그리므로 로컬과 GitHub Actions가 같은
-    글자를 쓰고, 그림자는 PIL 가우시안 블러로 부드럽게 깐다.
-    watermark(@umsportskorea)는 글자 블록과 무관하게 오른쪽 아래에 작게 그린다.
-    """
+    from PIL import Image, ImageChops, ImageDraw, ImageFilter
+
+    rnd = random.Random(seed)
+    base = Image.new("RGB", (1, 2))
+    base.putpixel((0, 0), PAPER_TOP)
+    base.putpixel((0, 1), PAPER_BOTTOM)
+    canvas = base.resize((width, height), Image.BILINEAR)
+
+    # 큰 붓 번짐(얼룩): 작은 판에 그리고 늘려서 블러 -> 부드럽고 빠르다.
+    small = (max(2, width // 8), max(2, height // 8))
+    blot = Image.new("L", small, 0)
+    blot_draw = ImageDraw.Draw(blot)
+    for _ in range(140):
+        cx = rnd.randint(-30, small[0] + 30)
+        cy = rnd.randint(-30, small[1] + 30)
+        rx = rnd.randint(8, 34)
+        ry = rnd.randint(6, 26)
+        blot_draw.ellipse([cx - rx, cy - ry, cx + rx, cy + ry], fill=rnd.randint(10, 26))
+    blot = blot.resize((width, height), Image.BILINEAR).filter(ImageFilter.GaussianBlur(46))
+    blot = blot.point(lambda value: min(255, value * 2))
+    paper_dark = Image.new("RGB", (width, height), (222, 210, 188))
+    canvas = Image.composite(paper_dark, canvas, blot.point(lambda value: int(value * 0.55)))
+
+    # 가는 섬유 결
+    fibers = Image.new("L", (width, height), 0)
+    fiber_draw = ImageDraw.Draw(fibers)
+    for _ in range(600):
+        x, y = rnd.randint(0, width), rnd.randint(0, height)
+        fiber_draw.line([(x, y), (x + rnd.randint(-30, 30), y + rnd.randint(-8, 8))],
+                        fill=rnd.randint(5, 14), width=1)
+    fibers = fibers.filter(ImageFilter.GaussianBlur(0.8)).point(lambda value: int(value * 0.7))
+    canvas = Image.composite(Image.new("RGB", (width, height), (255, 252, 244)),
+                             canvas, fibers)
+
+    # 미세 종이 노이즈
+    noise = Image.effect_noise((width, height), 3).convert("RGB")
+    canvas = ImageChops.add(canvas, noise, scale=1.0, offset=-128)
+    canvas.save(path, "PNG")
+    return path
+
+
+def paste_art(canvas, path, height=ART_HEIGHT, fade=ART_FADE):
+    """상단에 수채화 한 장을 붙이고 아래로 한지에 녹인다."""
+    from PIL import Image, ImageDraw
+
+    art = Image.open(path).convert("RGB")
+    width = canvas.width
+    art = art.resize((width, int(round(art.height * width / art.width))), Image.LANCZOS)
+    if art.height > height:
+        top = max(0, (art.height - height) // 2)
+        art = art.crop((0, top, width, min(art.height, top + height)))
+    if art.height != height:
+        art = art.resize((width, height), Image.LANCZOS)
+
+    mask = Image.new("L", (width, height), 255)
+    mask_draw = ImageDraw.Draw(mask)
+    fade_start = int(height * fade)
+    for y in range(fade_start, height):
+        t = (y - fade_start) / max(height - fade_start - 1, 1)
+        mask_draw.line([(0, y), (width, y)], fill=int(255 * (1 - t) ** 2.1))
+    canvas.paste(art, (0, 0), mask)
+
+
+def _layout(spec):
+    """컷 하나의 글자 줄과 크기를 미리 계산한다(세로 가운데 정렬용)."""
+    rows, total = [], 0
+    for item in spec["items"]:
+        kind = item["kind"]
+        style = TYPE[kind]
+        lines = [str(line).strip() for line in item["lines"] if str(line).strip()]
+        for index, line in enumerate(lines):
+            font, size = fit_font_line(line, style["size"], style["tracking"])
+            rows.append({"kind": kind, "text": line, "font": font,
+                         "size": size, "style": style,
+                         "gap_after": GAP_AFTER.get(kind, 0)
+                         if index == len(lines) - 1 else 0})
+            total += int(size * LINE_FACTOR) + rows[-1]["gap_after"]
+    return rows, total
+
+
+def draw_slide(canvas, spec):
+    """한 컷의 글자를 한지 위에 그린다(형광펜은 글자 뒤에 깔린다)."""
     from PIL import Image, ImageDraw, ImageFilter
 
-    lines = [str(line).strip() for line in layer.get("lines") or [] if str(line).strip()]
-    eyebrow = str(layer.get("eyebrow") or "").strip()
-    sub = str(layer.get("sub") or "").strip()
-    watermark = str(layer.get("watermark") or "").strip()
-    if not (lines or eyebrow or watermark):
-        raise ValueError("자막이 비어 있습니다")
+    rows, total = _layout(spec)
+    if not rows:
+        raise ValueError("컷에 올릴 글자가 없습니다")
+    start = int(min(TEXT_TOP, max(820, 1160 - total / 2)))
+    if start + total > TEXT_BOTTOM:
+        start = max(760, TEXT_BOTTOM - total)
 
-    center = float(layer.get("center", QUOTE_CENTER_Y))
-    max_size = int(layer.get("max_size", MAX_FONT_SIZE))
-    min_size = int(layer.get("min_size", MIN_FONT_SIZE))
-    measure = lambda text, size: _load_font(size).getlength(text)  # noqa: E731
-    size = fit_font_size(lines or [eyebrow], width=width - 140,
-                         minimum=min_size, maximum=max_size, measure=measure)
-    font = _load_font(size)
-    tracking = -round(size * 0.012, 2)      # 큰 글씨는 살짝 조여야 단단해 보인다
-    leading = int(round(size * 1.42))
-
-    rows = []      # (text, font, color, tracking, gap_before, row_height)
-    if eyebrow:
-        rows.append((eyebrow.upper(), _load_font(EYEBROW_SIZE),
-                     (255, 255, 255, 205), 7.0, 0, EYEBROW_SIZE))
-    for index, line in enumerate(lines):
-        gap = (26 if eyebrow else 0) if index == 0 else leading - size
-        rows.append((line, font, (255, 255, 255, 255), tracking, gap, size))
-    if sub:
-        rows.append((sub, _load_font(SUB_SIZE), (238, 238, 238, 225), 1.6, 40, SUB_SIZE))
-
-    total = sum(row[5] + row[4] for row in rows)
-    cursor = height * center - total / 2
-
-    layer_image = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    shadow = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(layer_image)
-    shadow_draw = ImageDraw.Draw(shadow)
-
-    # 글자 뒤에 옅고 부드러운 어둠막을 깐다(밝은 사진 위에서도 읽히게).
-    if layer.get("scrim") and rows:
-        block_width = max(
-            draw.textlength(text, font=row_font)
-            + row_tracking * max(len(text) - 1, 0) for text, row_font, _, row_tracking, _, _ in rows)
-        block_width = min(width - 90, block_width + 96)
-        block_height = total + 56
-        box = ((width - block_width) / 2, height * center - block_height / 2,
-               (width + block_width) / 2, height * center + block_height / 2)
-        scrim = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-        scrim_draw = ImageDraw.Draw(scrim)
-        scrim_draw.rounded_rectangle(box, radius=34, fill=(0, 0, 0, 125))
-        scrim = scrim.filter(ImageFilter.GaussianBlur(34))
-        layer_image = Image.alpha_composite(scrim, layer_image)
-        draw = ImageDraw.Draw(layer_image)
-    for text, row_font, color, row_tracking, gap, row_height in rows:
-        cursor += gap
-        baseline = cursor + row_height / 2
-        # 자간은 한 글자씩 그려서 넣는다(픽셀 단위로 동일하게 재현된다).
-        _draw_tracked(shadow_draw, width / 2, baseline + 7, text, row_font,
-                      (0, 0, 0, 170), row_tracking)
-        _draw_tracked(draw, width / 2, baseline, text, row_font, color, row_tracking)
-        cursor += row_height
-
-    if watermark:
-        mark_font = _load_font(WATERMARK_SIZE)
-        mark_x = width - WATERMARK_MARGIN
-        mark_y = height - WATERMARK_MARGIN
-        draw.text((mark_x + 1, mark_y + 2), watermark, font=mark_font,
-                  fill=(0, 0, 0, 120), anchor="rs")
-        draw.text((mark_x, mark_y), watermark, font=mark_font,
-                  fill=(255, 255, 255, 165), anchor="rs")
-
-    shadow = shadow.filter(ImageFilter.GaussianBlur(13))
-    composed = Image.alpha_composite(shadow, layer_image)
-    composed.save(out_path)
-    print("      자막 %d줄 · %dpx · %s" % (len(lines), size,
-                                          os.path.basename(find_font_file() or "")))
-    return out_path
+    draw = ImageDraw.Draw(canvas)
+    cursor = start
+    for row in rows:
+        style = row["style"]
+        ascent, _ = row["font"].getmetrics()
+        if style.get("highlight"):
+            track = style["tracking"]
+            measured = text_width(row["text"], row["font"], track)
+            band_height = int(row["size"] * 0.98)
+            band = Image.new("L", (canvas.width, canvas.height), 0)
+            band_draw = ImageDraw.Draw(band)
+            top = cursor + ascent - int(row["size"] * 0.74)
+            band_draw.rounded_rectangle(
+                [(canvas.width - measured) / 2 - 16, top,
+                 (canvas.width + measured) / 2 + 16, top + band_height],
+                radius=band_height // 2, fill=190)
+            band = band.filter(ImageFilter.GaussianBlur(2.5))
+            canvas.paste(Image.new("RGB", canvas.size, HILITE), (0, 0), band)
+            draw = ImageDraw.Draw(canvas)
+        stroke = int(style.get("stroke") or 0)
+        draw_spaced(draw, canvas.width / 2, cursor, row["text"], row["font"],
+                    style["color"], tracking=style["tracking"], stroke=stroke)
+        cursor += int(row["size"] * LINE_FACTOR) + row["gap_after"]
+    mark_font = _load_font(WATERMARK_SIZE)
+    draw_spaced(ImageDraw.Draw(canvas), canvas.width / 2, WATERMARK_Y,
+                BRAND_HANDLE, mark_font, INK_MARK, tracking=4.0)
+    return canvas
 
 
-def act_seconds(total=DURATION, weights=BEAT_SECONDS):
-    """전체 길이를 기·승·전·결 비율로 나눈 각 컷 길이(합이 정확히 total)."""
+def cover_items(story):
+    """표지(1번 컷)의 글자 블록."""
+    cover = story.get("cover") or {}
+    items = []
+    hook = [str(line).strip() for line in cover.get("hook") or [] if str(line).strip()]
+    if hook:
+        items.append({"kind": "hook", "lines": hook})
+    quote = [str(line).strip() for line in cover.get("quote") or [] if str(line).strip()]
+    if quote:
+        quote[0] = "“" + quote[0]
+        quote[-1] = quote[-1] + "”"
+        items.append({"kind": "quote", "lines": quote})
+    if str(story.get("author") or "").strip():
+        items.append({"kind": "attr", "lines": [str(story["author"]).strip()]})
+    close = str(cover.get("close") or "").strip()
+    if close:
+        items.append({"kind": "close", "lines": [close]})
+    return items
+
+
+def slide_specs(story):
+    """다섯 컷의 글자 구성: 표지 + 번호가 붙은 실천 원칙 4개."""
+    specs = [{"name": SLIDE_NAMES[0], "items": cover_items(story)}]
+    principles = story.get("principles") or []
+    if len(principles) != len(SLIDE_NAMES) - 1:
+        raise ValueError("실천 원칙은 네 개여야 합니다(지금 %d개)" % len(principles))
+    for index, principle in enumerate(principles):
+        head = [str(line).strip() for line in principle.get("head") or [] if str(line).strip()]
+        body = [str(line).strip() for line in principle.get("body") or [] if str(line).strip()]
+        if not head or not body:
+            raise ValueError("%d번 원칙에 제목이나 본문이 비었습니다" % (index + 1))
+        head[0] = "%d. %s" % (index + 1, head[0])
+        items = [{"kind": "head", "lines": head}, {"kind": "body", "lines": body}]
+        close = str(principle.get("close") or "").strip()
+        if close:
+            items.append({"kind": "close", "lines": [close]})
+        specs.append({"name": SLIDE_NAMES[index + 1], "items": items})
+    return specs
+
+
+def render_slides(story, workdir, art_paths=None, paper_path=None):
+    """다섯 컷 PNG를 그린다. 배경 한지는 한 장만 만들어 복사해 쓴다."""
+    from PIL import Image
+
+    paper_path = paper_path or make_paper(os.path.join(workdir, "paper.png"))
+    paper = Image.open(paper_path).convert("RGB")
+    art_paths = art_paths if art_paths is not None else prepare_art(story, workdir)
+    paths = []
+    for index, spec in enumerate(slide_specs(story)):
+        canvas = paper.copy()
+        art = art_paths[index] if index < len(art_paths) else None
+        if art and os.path.isfile(str(art)):
+            paste_art(canvas, art)
+        draw_slide(canvas, spec)
+        out_path = os.path.join(workdir, "slide_%d.png" % (index + 1))
+        canvas.save(out_path, "PNG")
+        paths.append(out_path)
+        print("[Slide] %d/%d %s" % (index + 1, len(SLIDE_NAMES), os.path.basename(out_path)))
+    return paths
+
+
+# ---------------------------------------------------------------------------
+# 컷 길이 · 영상 합성
+# ---------------------------------------------------------------------------
+def slide_seconds(total=None, weights=SLIDE_SECONDS):
+    """전체 길이를 다섯 컷에 나눈 각 컷 길이(합이 정확히 total)."""
+    total = DURATION if total is None else float(total)
     ratio = sum(weights)
     values = [round(total * weight / ratio, 3) for weight in weights]
     values[-1] = round(total - sum(values[:-1]), 3)
     return tuple(values)
 
 
-def act_windows(total=DURATION, weights=BEAT_SECONDS):
-    """[(시작, 끝), ...] 네 컷의 시간 구간."""
+def slide_windows(total=None, weights=SLIDE_SECONDS):
+    """[(시작, 끝), ...] 다섯 컷의 시간 구간."""
     windows, cursor = [], 0.0
-    for length in act_seconds(total, weights):
+    for length in slide_seconds(total, weights):
         windows.append((round(cursor, 3), round(cursor + length, 3)))
         cursor += length
     return windows
-
-
-def act_layers(script, total=None):
-    """네 박자(intro·build·kill·linger)의 자막 정의(그릴 내용 + 시간 + 페이드).
-
-    마지막 linger 컷에는 글자를 올리지 않는다. 작은 워터마크만 남겨 킬 포인트의
-    여운이 교훈 문구로 흐려지지 않게 한다.
-    """
-    total = total or DURATION
-    windows = act_windows(total, BEAT_SECONDS)
-    build_lines = [str(line) for line in script.get("build_lines") or [] if str(line).strip()]
-    kill_lines = [str(line) for line in script.get("kill_lines") or [] if str(line).strip()]
-    if not kill_lines:       # --script 로 만든 예전 스크립트
-        kill_lines = [str(line) for line in script.get("part2_lines") or [] if str(line).strip()]
-        build_lines = [str(line) for line in script.get("part1_lines") or [] if str(line).strip()]
-    author = _normalize_space(script.get("author") or "")
-    specs = [
-        {"name": "intro", "lines": [author] if author else [],
-         "eyebrow": "SPORTS QUOTE", "sub": _normalize_space(script.get("role") or ""),
-         "center": INTRO_CENTER_Y, "max_size": 88, "min_size": 56, "scrim": True},
-        {"name": "build", "lines": build_lines, "center": QUOTE_CENTER_Y,
-         "max_size": BUILD_MAX_FONT, "min_size": BUILD_MIN_FONT, "scrim": True},
-        {"name": "kill", "lines": kill_lines, "center": KILL_CENTER_Y,
-         "max_size": KILL_MAX_FONT, "min_size": KILL_MIN_FONT, "scrim": True},
-        {"name": "linger", "lines": [], "center": KILL_CENTER_Y},
-    ]
-    layers = []
-    for spec, (start, end) in zip(specs, windows):
-        name = spec["name"]
-        fade_in = {"intro": 0.5, "build": 0.3, "kill": 0.28, "linger": 0.6}[name]
-        fade_out = {"intro": 0.4, "build": 0.3, "kill": 0.5, "linger": 0.0}[name]
-        layer = {
-            **spec,
-            "watermark": BRAND_HANDLE,
-            "start": start,
-            "end": end,
-            "fade_in_at": round(start + (0.25 if name == "intro" else 0.12), 3),
-            "fade_in": fade_in,
-        }
-        if fade_out:
-            layer["fade_out_at"] = round(max(start + 0.2, end - fade_out - 0.12), 3)
-            layer["fade_out"] = fade_out
-        else:
-            layer["fade_out_at"] = round(end - 0.05, 3)
-            layer["fade_out"] = 0.0
-        layers.append(layer)
-    # 그릴 내용이 없는 레이어(작가 이름 없음 등)는 통째로 건너뛴다.
-    return [layer for layer in layers
-            if layer.get("lines") or layer.get("eyebrow") or layer.get("watermark")]
-
-
-def render_text_layers(script, workdir, total=None):
-    """네 박자의 자막을 각각 투명 PNG로 그리고, 파일 경로를 붙여 돌려준다."""
-    rendered = []
-    for layer in act_layers(script, total):
-        path = os.path.join(workdir, "text_%s.png" % layer["name"])
-        render_overlay(layer, path)
-        rendered.append({**layer, "path": path})
-    if not rendered:
-        raise ValueError("자막이 비어 있습니다")
-    return rendered
 
 
 def probe_duration(path):
@@ -1758,106 +1982,6 @@ def probe_duration(path):
         capture_output=True, text=True, check=True,
     )
     return float(result.stdout.strip())
-
-
-def make_gradient(path, width=WIDTH, height=HEIGHT, strength=1.0):
-    """어두운 그라데이션 + 비네트. strength로 mood마다 짙기를 바꾼다."""
-    from PIL import Image
-
-    image = Image.new("RGBA", (width, height))
-    pixels = image.load()
-    strength = max(0.0, min(float(strength), 1.6))
-    for y in range(height):
-        ratio = y / max(height - 1, 1)
-        if ratio < 0.16:
-            vertical = int(70 * (1 - ratio / 0.16))          # 상단 살짝 어둡게
-        elif ratio < 0.40:
-            vertical = 0
-        else:
-            vertical = int(215 * ((ratio - 0.40) / 0.60) ** 1.15)
-        for x in range(0, width, 1):
-            nx = (x - width / 2) / (width / 2)
-            ny = (y - height / 2) / (height / 2)
-            edge = min(1.0, (nx * nx * 0.55 + ny * ny * 0.45) ** 0.5)
-            vignette = int(58 * max(0.0, edge - 0.55) / 0.45 * strength)
-            pixels[x, y] = (0, 0, 0, min(245, int((vertical + vignette) * min(strength, 1.15))))
-    image.save(path)
-    return path
-
-
-def clip_durations(seconds, gap=ACT_GAP):
-    """크로스페이드로 이을 때 클립마다 필요한 길이(합에서 겹치는 만큼 빠진다)."""
-    lengths = list(seconds)
-    return [round(length + gap, 3) for length in lengths[:-1]] + [round(lengths[-1], 3)]
-
-
-def clip_offsets(durations, gap=ACT_GAP):
-    """크로스페이드가 겹치는 만큼 앞당긴 클립 시작 시각."""
-    offsets, cursor = [], 0.0
-    for length in durations:
-        offsets.append(round(cursor, 3))
-        cursor += length - gap
-    return offsets
-
-
-def render_backdrop(image_path, duration, out_path, gradient=None, zoom=0.07,
-                    grade=None):
-    """사진 한 장 → 느린 줌인 + mood 색보정 9:16 클립(오디오 없음)."""
-    frames = max(int(round(duration * FPS)), 2)
-    grade = grade or {}
-    filters = ["scale=2160:3840:force_original_aspect_ratio=increase",
-               "crop=2160:3840"]
-    filters.append(grade.get("eq") or "eq=saturation=0.78:contrast=1.10:brightness=-0.05:gamma=0.95")
-    if grade.get("colorbalance"):
-        filters.append(grade["colorbalance"])
-    if image_path:
-        rate = zoom / max(frames, 1)
-        filters.append("zoompan=z='min(1+%.6f*on,%.3f)':d=1:"
-                       "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=%dx%d:fps=%d"
-                       % (rate, 1 + zoom, WIDTH, HEIGHT, FPS))
-        graph = "[0:v]" + ",".join(filters) + ",setsar=1[zoom]"
-        command = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-                   "-loop", "1", "-i", image_path]
-        if gradient:
-            command += ["-loop", "1", "-i", gradient]
-            graph += ";[zoom][1:v]overlay=0:0:format=auto,format=yuv420p[vout]"
-        else:
-            graph += ";[zoom]format=yuv420p[vout]"
-        command += ["-filter_complex", graph, "-map", "[vout]"]
-    else:  # 사진을 못 구했을 때: 어두운 배경 위에 글자만
-        command = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
-                   "-f", "lavfi", "-i",
-                   "color=c=0x0D1116:s=%dx%d:r=%d" % (WIDTH, HEIGHT, FPS)]
-    command += ["-t", "%.3f" % duration, "-frames:v", str(frames),
-                "-r", str(FPS), "-c:v", "libx264", "-preset", "veryfast",
-                "-crf", "19", "-pix_fmt", "yuv420p", out_path]
-    subprocess.run(command, check=True)
-    return out_path
-
-
-def merge_clips(clip_paths, durations, out_path, gap=ACT_GAP):
-    """사진 클립을 크로스페이드로 잇는다(클립 하나면 그대로 복사)."""
-    if len(clip_paths) == 1:
-        shutil.copyfile(clip_paths[0], out_path)
-        return out_path
-    inputs = []
-    for path in clip_paths:
-        inputs += ["-i", path]
-    filters, previous = [], "[0:v]"
-    for index, offset in enumerate(clip_offsets(durations, gap)[1:], start=1):
-        label = "[x%d]" % index
-        filters.append("%s[%d:v]xfade=transition=fade:duration=%.3f:offset=%.3f%s"
-                       % (previous, index, gap, offset, label))
-        previous = label
-    filters.append(previous + "format=yuv420p[vout]")
-    subprocess.run(
-        ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"] + inputs
-        + ["-filter_complex", ";".join(filters), "-map", "[vout]",
-           "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
-           "-pix_fmt", "yuv420p", "-r", str(FPS), out_path],
-        check=True,
-    )
-    return out_path
 
 
 def build_music_bed(bgm_path, out_path, total=DURATION, volume=DEFAULT_BGM_VOLUME,
@@ -1895,41 +2019,92 @@ def build_music_bed(bgm_path, out_path, total=DURATION, volume=DEFAULT_BGM_VOLUM
     return out_path
 
 
-def burn_and_mux(video_path, audio_path, layers, out_path, total=DURATION):
-    """영상 + BGM + 네 컷 자막을 한 번에 굽는다(컷마다 알파 페이드 인/아웃).
+def slide_filter(duration, index=1, zoom=ZOOM, dip=DIP):
+    """컷 하나의 필터: 1.08배 여유 확대 -> 미세 줌 -> 한지로 알파 페이드."""
+    frames = max(int(round(duration * FPS)), 2)
+    return (
+        "[%d:v]scale=1167:2075,"
+        "zoompan=z='1.000+%.3f*on/%d':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+        ":d=1:s=%dx%d:fps=%d,setsar=1,format=rgba,"
+        "fade=t=in:st=0:d=%.2f:alpha=1,fade=t=out:st=%.3f:d=%.2f:alpha=1"
+        % (index, zoom, frames, WIDTH, HEIGHT, FPS, dip, max(duration - dip, 0.0), dip)
+    )
 
-    자막 PNG는 한 장씩만 디코드해 loop 필터로 늘린다. `-loop 1` 입력은 1080x1920
-    RGBA를 네 벌 동시에 돌려 메모리가 터졌으므로(2026-12-08 실측) 쓰지 않는다.
-    """
-    inputs = ["-i", video_path]
-    filters = []
-    for index, layer in enumerate(layers):
-        inputs += ["-i", layer["path"]]
-        filters.append(
-            "[%d:v]format=rgba,loop=loop=-1:size=1:start=0,fps=%d,settb=AVTB,"
-            "setpts=N/(%d*TB),"
-            "fade=t=in:st=%.2f:d=%.2f:alpha=1,"
-            "fade=t=out:st=%.2f:d=%.2f:alpha=1[t%d]"
-            % (index + 1, FPS, FPS, layer["fade_in_at"], layer["fade_in"],
-               layer["fade_out_at"], layer["fade_out"], index))
-    previous = "[0:v]"
-    for index, layer in enumerate(layers):
-        label = "[v%d]" % index
-        filters.append("%s[t%d]overlay=0:0:enable='between(t,%.2f,%.2f)':format=auto%s"
-                       % (previous, index, layer["start"], layer["end"], label))
-        previous = label
-    filters.append(previous + "format=yuv420p[v]")
-    audio_index = len(layers) + 1
+
+def clip_graph(duration):
+    """컷 하나: 0번 입력(한지) 위에 1번 입력(컷 PNG)을 알파 페이드로 얹는다."""
+    return ("[0:v]format=rgb24[bg];" + slide_filter(duration, 1) + "[z];"
+            "[bg][z]overlay=0:0:format=auto,format=yuv420p[v]")
+
+
+def render_slide_clip(slide_path, paper_path, out_path, duration):
+    """컷 하나를 mp4 로 만든다(메모리를 아끼려고 한 컷씩 따로 인코딩한다)."""
     subprocess.run(
-        ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"] + inputs
-        + ["-i", audio_path,
-           "-filter_complex", ";".join(filters), "-map", "[v]", "-map", "%d:a" % audio_index,
-           "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-           "-pix_fmt", "yuv420p", "-r", str(FPS), "-threads", "2",
-           "-c:a", "aac", "-b:a", "192k", "-shortest", "-t", "%.3f" % total,
-           "-movflags", "+faststart", out_path],
+        ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+         "-loop", "1", "-framerate", str(FPS), "-t", "%.3f" % duration, "-i", paper_path,
+         "-loop", "1", "-framerate", str(FPS), "-t", "%.3f" % duration, "-i", slide_path,
+         "-filter_complex", clip_graph(duration), "-map", "[v]",
+         "-c:v", "libx264", "-profile:v", "high", "-preset", "medium", "-crf", "18",
+         "-pix_fmt", "yuv420p", "-r", str(FPS), "-threads", "1",
+         "-t", "%.3f" % duration, out_path],
         check=True,
     )
+    return out_path
+
+
+def concat_clips(clip_paths, out_path):
+    """컷 클립을 다시 인코딩하지 않고 이어 붙인다(모두 같은 설정으로 만든 것)."""
+    list_path = os.path.join(os.path.dirname(out_path) or ".", "clips.txt")
+    with open(list_path, "w", encoding="utf-8") as handle:
+        for path in clip_paths:
+            handle.write("file '%s'\n" % os.path.abspath(path).replace("'", "'\\''"))
+    subprocess.run(
+        ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+         "-f", "concat", "-safe", "0", "-i", list_path,
+         "-c", "copy", "-movflags", "+faststart", out_path],
+        check=True,
+    )
+    return out_path
+
+
+def mux_audio(video_path, audio_path, out_path, total=None):
+    """영상은 그대로 두고 BGM만 입힌다."""
+    command = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+               "-i", video_path, "-i", audio_path,
+               "-map", "0:v", "-map", "1:a", "-c:v", "copy",
+               "-c:a", "aac", "-b:a", "192k", "-shortest",
+               "-movflags", "+faststart", out_path]
+    if total:
+        command += ["-t", "%.3f" % total]
+    subprocess.run(command, check=True)
+    return out_path
+
+
+def render_video(slide_paths, paper_path, out_path, seconds=None, total=None,
+                 bgm=None, bgm_volume=DEFAULT_BGM_VOLUME, bed_path=None, workdir=None):
+    """다섯 컷 PNG와 BGM으로 한 편의 세로 영상을 만든다.
+
+    컷마다 따로 인코딩해 이어 붙인다. 다섯 컷을 한 필터 그래프에 동시에 올리면
+    1080x1920 버퍼가 겹쳐 메모리가 모자란다(2026-12-09 로컬 실측).
+    """
+    seconds = tuple(seconds or slide_seconds(total))
+    total = float(total if total is not None else sum(seconds))
+    workdir = workdir or os.path.dirname(out_path) or "."
+    clips = []
+    for index, (path, duration) in enumerate(zip(slide_paths, seconds)):
+        clip = os.path.join(workdir, "clip_%d.mp4" % (index + 1))
+        render_slide_clip(path, paper_path, clip, duration)
+        clips.append(clip)
+        print("[Video] %d/%d 컷 %.1fs" % (index + 1, len(seconds), duration))
+    video = concat_clips(clips, os.path.join(workdir, "video.mp4"))
+    print("[Video] 이어 붙임 %.1f초" % total)
+    bed = build_music_bed(bgm, bed_path or os.path.join(workdir, "bed.m4a"),
+                          total=total, volume=bgm_volume)
+    mux_audio(video, bed, out_path, total=total)
+    try:
+        print("[Video] 완성 %.1f초" % probe_duration(out_path))
+    except Exception as exc:  # noqa: BLE001 - 길이 확인은 실패해도 영상은 남는다
+        print("[Video] 길이 확인 실패: " + _short_error(exc))
     return out_path
 
 
@@ -1952,7 +2127,7 @@ def preview_strip(frames, out_path, columns=None):
     columns = columns or len(frames)
     tile_w, tile_h = WIDTH // 4, HEIGHT // 4
     rows = (len(frames) + columns - 1) // columns
-    strip = Image.new("RGB", (tile_w * columns, tile_h * rows), (10, 12, 16))
+    strip = Image.new("RGB", (tile_w * columns, tile_h * rows), PAPER_TOP)
     for index, path in enumerate(frames):
         image = Image.open(path).convert("RGB").resize((tile_w, tile_h))
         x = (index % columns) * tile_w
@@ -1978,14 +2153,6 @@ def resolve_local_image(url):
         if os.path.isfile(candidate):
             return candidate
     return None
-
-
-def download(url, out_path, timeout=60):
-    response = requests.get(url, headers=UA, timeout=timeout)
-    response.raise_for_status()
-    with open(out_path, "wb") as handle:
-        handle.write(response.content)
-    return out_path
 
 
 # ---------------------------------------------------------------------------
@@ -2676,63 +2843,27 @@ def _try_threads_video(video_path, caption):
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
-def render(script, out_path, workdir, total=None, bgm=None,
-           bgm_volume=DEFAULT_BGM_VOLUME, photos=None, preview=None):
-    """명언 하나를 네 박자 세로 영상으로 만든다(나레이션 없음, BGM만)."""
-    total = total or DURATION
-    build_lines = script.get("build_lines") or []
-    kill_lines = script.get("kill_lines") or []
-    if not (build_lines or kill_lines):
-        raise ValueError("화면 문구가 비어 있습니다")
-
-    tone = dict(script.get("tone") or {})
-    photos = photos if photos is not None else prepare_act_photos(script)
-    script["images"] = [photo for photo in photos if photo]
-    seconds = act_seconds(total, BEAT_SECONDS)
-    durations = clip_durations(seconds)
-    gradient = None
-    try:
-        gradient = make_gradient(os.path.join(workdir, "gradient.png"),
-                                 strength=float(tone.get("vignette", 1.0)))
-    except Exception as exc:
-        print("[Render] 그라데이션 생략: " + _short_error(exc))
-
-    print("[1/4] 사진 %d컷 (%.0fs: %s)" % (
-        len(photos), total, " / ".join("%s %.0fs" % (beat, length)
-                                       for beat, length in zip(BEATS, seconds))))
-    base_zoom = float(tone.get("zoom", 0.07) or 0.07)
-    clips = []
-    for index, duration in enumerate(durations):
-        clip = os.path.join(workdir, "clip_%02d.mp4" % index)
-        photo = photos[index] if index < len(photos) else None
-        local = None
-        if photo:
-            local = resolve_local_image(photo.get("url"))
-            if local is None and photo.get("url"):
-                local = download(photo["url"], os.path.join(workdir, "photo_%02d.jpg" % index))
-        render_backdrop(local, duration, clip, gradient=gradient,
-                        zoom=base_zoom * BEAT_ZOOM[index % len(BEAT_ZOOM)],
-                        grade=tone)
-        clips.append(clip)
-
-    print("[2/4] 크로스페이드 %.1fs" % ACT_GAP if len(clips) > 1 else "[2/4] 배경")
-    base = merge_clips(clips, durations, os.path.join(workdir, "base.mp4"))
-
-    print("[3/4] BGM")
-    audio = build_music_bed(bgm, os.path.join(workdir, "bed.m4a"),
-                            total=total, volume=bgm_volume)
-    if bgm:
-        print("      BGM %.0f%%: %s" % (bgm_volume * 100, bgm))
-
-    print("[4/4] 자막 4박자")
-    layers = render_text_layers(script, workdir, total=total)
-    burn_and_mux(base, audio, layers, out_path, total=total)
-
+def render(story, out_path, workdir, total=None, bgm=None,
+           bgm_volume=DEFAULT_BGM_VOLUME, preview=None, art_paths=None):
+    """5컷 스토리 하나를 한지·수채화 세로 영상으로 만든다(나레이션 없음, BGM만)."""
+    total = float(total or DURATION)
+    seconds = slide_seconds(total)
+    print("[Render] %.1f초 · %s" % (
+        total, " / ".join("%s %.1fs" % (name, length)
+                          for name, length in zip(SLIDE_NAMES, seconds))))
+    paper_path = make_paper(os.path.join(workdir, "paper.png"))
+    slides = render_slides(story, workdir, art_paths=art_paths, paper_path=paper_path)
+    # 그림 출처: 동봉 수채화든 AI 생성이든 유엠스포츠 자체 그림이다.
+    story["images"] = [{"credit": "일러스트: 유엠스포츠 수채화"}]
+    print("[BGM] " + (bgm or "무음") + (" %.0f%%" % (bgm_volume * 100) if bgm else ""))
+    render_video(slides, paper_path, out_path, seconds=seconds, total=total,
+                 bgm=bgm, bgm_volume=bgm_volume, workdir=workdir,
+                 bed_path=os.path.join(workdir, "bed.m4a"))
     if preview:
         frames = []
-        for index, (start, end) in enumerate(act_windows(total, BEAT_SECONDS)):
+        for index, (start, end) in enumerate(slide_windows(total)):
             frame = os.path.join(workdir, "frame_%02d.png" % index)
-            extract_frame(out_path, frame, seconds=start + (end - start) * 0.6)
+            extract_frame(out_path, frame, seconds=start + (end - start) * 0.72)
             frames.append(frame)
         preview_strip(frames, preview)
         print("[Preview] " + preview)
@@ -2741,23 +2872,23 @@ def render(script, out_path, workdir, total=None, bgm=None,
 
 def build_parser():
     parser = argparse.ArgumentParser(
-        description="유명 명언 -> 스포츠 명언 릴스 (네 박자, 나레이션 없음)")
-    parser.add_argument("--script", help="JSON script file (skip the quote pool)")
+        description="유명 명언 -> 스포츠 동기부여 5컷 릴스 (한지·수채화, 나레이션 없음)")
+    parser.add_argument("--script", help="JSON story file (skip the quote pool)")
     parser.add_argument("--quote-id", help="명언 풀에서 쓸 id (예: churchill-never-give-in)")
     parser.add_argument("--mood", choices=sorted(MOODS), help="분위기로 고르기")
     parser.add_argument("--list-quotes", action="store_true",
                         help="명언 풀 전체를 JSON으로 출력하고 끝낸다")
     parser.add_argument("--out", help="output mp4 path")
     parser.add_argument("--frame", help="output representative PNG path")
-    parser.add_argument("--preview-strip", help="네 컷 대표 프레임을 붙인 미리보기 PNG 경로")
+    parser.add_argument("--preview-strip", help="다섯 컷 대표 프레임을 붙인 미리보기 PNG 경로")
     parser.add_argument("--work-dir", help="scratch directory (kept for inspection)")
-    parser.add_argument("--bgm", help="music bed (기본: 명언의 mood 트랙)")
+    parser.add_argument("--bgm", help="music bed (기본: 스토리의 mood 트랙)")
     parser.add_argument("--bgm-volume", type=float, default=DEFAULT_BGM_VOLUME,
                         help="BGM level (0.6-1.2)")
     parser.add_argument("--no-bgm", action="store_true", help="render without BGM")
     parser.add_argument("--seconds", type=float, default=DURATION,
-                        help="video length in seconds (default 20)")
-    parser.add_argument("--dry-run", action="store_true", help="print the quote and stop")
+                        help="video length in seconds (default 24)")
+    parser.add_argument("--dry-run", action="store_true", help="print the story and stop")
     parser.add_argument("--upload", action="store_true")
     parser.add_argument("--privacy", default="public",
                         choices=["private", "unlisted", "public"])
@@ -2777,21 +2908,60 @@ def build_parser():
     return parser
 
 
-def _chosen_script(args):
-    """--script / --quote-id / --mood / 자동 선택 순서로 오늘의 명언을 정한다."""
+def _chosen_story(args):
+    """--script / --quote-id / --mood / 자동 선택 순서로 오늘의 5컷 스토리를 정한다.
+
+    생성 모델이 없으면 큐레이션 스토리가 있는 명언만 후보로 쓴다. 생성에 실패했거나
+    스토리가 없는 명언이면 큐레이션 풀에서 다시 고른다(그날 올릴 영상은 반드시 나온다).
+    """
     if args.script:
         return load_script(args.script)
+    allow_ai = bool(os.environ.get("GEMINI_API_KEY"))
+    pool = QUOTES if allow_ai else quotes_with_story()
+    recent = recent_quote_ids(args.quote_state)
+    authors = recent_authors(args.quote_state)
     if args.quote_id:
-        return quote_script(find_quote(args.quote_id))
-    if args.mood:
-        return quote_script(quote_for_mood(
-            args.mood,
-            recent=recent_quote_ids(args.quote_state),
-            recent_authors=recent_authors(args.quote_state)))
-    return quote_script(quote_for(
-        recent=recent_quote_ids(args.quote_state),
-        recent_authors=recent_authors(args.quote_state),
-        recent_moods=recent_moods(args.quote_state)))
+        quote = find_quote(args.quote_id)
+    elif args.mood:
+        quote = quote_for_mood(args.mood, recent=recent, recent_authors=authors, pool=pool)
+    else:
+        quote = quote_for(recent=recent, recent_authors=authors,
+                          recent_moods=recent_moods(args.quote_state), pool=pool)
+    story = story_for_quote(quote, allow_ai=allow_ai)
+    if story:
+        return story
+    fallback = quote_for(recent=recent, recent_authors=authors,
+                         recent_moods=recent_moods(args.quote_state),
+                         pool=quotes_with_story())
+    story = curated_story(fallback)
+    if not story:
+        raise SystemExit("큐레이션된 5컷 스토리가 없습니다. --script 로 스토리를 지정하세요.")
+    print("[Story] %s 는 스토리가 없어 %s 로 대체합니다" % (quote["id"], fallback["id"]))
+    return story
+
+
+def story_meta(story, total):
+    """meta.json / --dry-run 에 싣는 스토리 요약."""
+    return {
+        "quote_id": story.get("id", ""),
+        "quote": story.get("cover", {}).get("quote", []),
+        "ko": story.get("ko", ""),
+        "author": story.get("author", ""),
+        "role": story.get("role", ""),
+        "original": story.get("original", ""),
+        "context": story.get("context", ""),
+        "mood": story.get("mood", ""),
+        "bgm": story.get("bgm", ""),
+        "keywords": story.get("keywords", []),
+        "tags": story.get("tags", []),
+        "story_source": story.get("source", ""),
+        "cover": story.get("cover", {}),
+        "principles": story.get("principles", []),
+        "seconds": total,
+        "slides": list(SLIDE_NAMES),
+        "slide_seconds": list(slide_seconds(total)),
+        "slide_windows": slide_windows(total),
+    }
 
 
 def main(argv=None):
@@ -2802,89 +2972,66 @@ def main(argv=None):
         print(json.dumps([{
             "id": quote["id"], "author": quote["author"], "mood": mood_of(quote),
             "title": quote.get("title", ""), "kill": quote.get("kill", ""),
-            "queries": list(quote.get("queries") or []),
+            "story": quote["id"] in STORY_POOL,
         } for quote in QUOTES], ensure_ascii=False, indent=2))
         return 0
 
-    script = _chosen_script(args)
+    story = _chosen_story(args)
     total = float(args.seconds or DURATION)
-    title = youtube_title(script)
-    print("[Quote] %s — %s (%s)" % (script.get("title") or "",
-                                    script.get("author") or "",
-                                    script.get("mood_label") or ""))
+    title = youtube_title(story)
+    print("[Quote] %s — %s (%s)" % (story.get("title") or "", story.get("author") or "",
+                                    story.get("mood_label") or ""))
+    print("[Story] %s · 표지 '%s' · 원칙 %d개" % (
+        "Gemini" if story.get("source") == "gemini" else "큐레이션",
+        story.get("cover", {}).get("close", ""),
+        len(story.get("principles") or [])))
 
     if not args.dry_run and args.upload and not args.force \
             and already_published_today(args.quote_state):
         print("[Skip] Already published today (" + datetime.date.today().isoformat() + ")")
         return 0
 
-    bgm = None if args.no_bgm else resolve_local_image(args.bgm or script.get("bgm") or "")
+    bgm = None if args.no_bgm else resolve_local_image(args.bgm or story.get("bgm") or "")
     if not args.no_bgm and not bgm:
-        print("[BGM] not found - rendering a silent bed: " + str(args.bgm or script.get("bgm")))
+        print("[BGM] not found - rendering a silent bed: " + str(args.bgm or story.get("bgm")))
 
     if args.dry_run:
-        print(json.dumps({"title": title, "quote": script.get("quote_lines", []),
-                          "quote_id": script.get("id", ""),
-                          "screen": script.get("screen", ""),
-                          "build": script.get("build", ""),
-                          "kill": script.get("kill", ""),
-                          "author": script.get("author", ""),
-                          "role": script.get("role", ""),
-                          "original": script.get("original", ""),
-                          "context": script.get("context", ""),
-                          "mood": script.get("mood", ""),
-                          "bgm": script.get("bgm", ""),
-                          "keywords": script.get("keywords", []),
-                          "tags": script.get("tags", []),
-                          "queries": script.get("queries", []),
-                          "seconds": total,
-                          "beats": list(BEATS),
-                          "beat_windows": act_windows(total, BEAT_SECONDS),
-                          "caption": build_caption(script)},
-                         ensure_ascii=False, indent=2))
+        payload = {"title": title, "screen": _normalize_space(
+            " ".join(story.get("cover", {}).get("quote", [])))}
+        payload.update(story_meta(story, total))
+        payload["caption"] = build_caption(story)
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0
 
     out_path = args.out or os.path.join("downloads", "short.mp4")
     os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
     workdir = args.work_dir or tempfile.mkdtemp(prefix="short_")
     os.makedirs(workdir, exist_ok=True)
-    render(script, out_path, workdir, total=total, bgm=bgm,
+    render(story, out_path, workdir, total=total, bgm=bgm,
            bgm_volume=args.bgm_volume, preview=args.preview_strip)
     if args.frame:
-        kill_start, kill_end = act_windows(total, BEAT_SECONDS)[2]
-        extract_frame(out_path, args.frame,
-                      seconds=kill_start + (kill_end - kill_start) * 0.6)
+        start, end = slide_windows(total)[-1]
+        extract_frame(out_path, args.frame, seconds=start + (end - start) * 0.72)
         print("[Frame] " + args.frame)
-    # render가 실제로 쓴 사진의 credit을 채운 뒤 캡션을 만든다.
-    caption = build_caption(script)
+    # render가 실제로 쓴 일러스트 credit을 채운 뒤 캡션을 만든다.
+    caption = build_caption(story)
     meta_path = os.path.splitext(out_path)[0] + ".json"
+    meta = {"title": title, "caption": caption, "screen": _normalize_space(
+        " ".join(story.get("cover", {}).get("quote", [])))}
+    meta.update(story_meta(story, total))
+    meta["images"] = story.get("images", [])
     with open(meta_path, "w", encoding="utf-8") as handle:
-        json.dump({"title": title, "caption": caption,
-                   "quote_id": script.get("id", ""),
-                   "quote": script.get("quote_lines", []),
-                   "screen": script.get("screen", ""),
-                   "author": script.get("author", ""),
-                   "role": script.get("role", ""),
-                   "original": script.get("original", ""),
-                   "context": script.get("context", ""),
-                   "mood": script.get("mood", ""),
-                   "bgm": script.get("bgm", ""),
-                   "keywords": script.get("keywords", []),
-                   "tags": script.get("tags", []), "queries": script.get("queries", []),
-                   "seconds": total, "beats": list(BEATS),
-                   "beat_seconds": act_seconds(total, BEAT_SECONDS),
-                   "beat_windows": act_windows(total, BEAT_SECONDS),
-                   "images": script.get("images", [])}, handle, ensure_ascii=False, indent=2)
+        json.dump(meta, handle, ensure_ascii=False, indent=2)
     print("[Done] " + out_path)
     print("[Meta] " + meta_path)
 
     if args.upload:
         url, data = upload_video(out_path, title, caption,
-                                 script.get("tags", []), privacy=args.privacy)
+                                 story.get("tags", []), privacy=args.privacy)
         print("[Upload] " + url + " (" + data["status"]["privacyStatus"] + ")")
         # 업로드에 성공한 뒤에만 기록한다(다음 날 다른 명언을 고르도록).
-        saved = record_quote(script, args.quote_state, url=url)
-        print("[State] " + script.get("id", "") + " -> " + saved)
+        saved = record_quote(story, args.quote_state, url=url)
+        print("[State] " + story.get("id", "") + " -> " + saved)
         # 같은 영상을 인스타 릴스·페이스북 릴스·스레드로도 올린다. 각 플랫폼 업로드는
         # 서로 격리해서, 한 곳이 실패해도 유튜브 결과와 나머지 플랫폼을 막지 않는다.
         # 이 실행을 실패로 끝내지 않고, 워크플로가 로그의 실패 줄을 보고 빨간 실행으로
@@ -2897,7 +3044,5 @@ def main(argv=None):
     return 0
 
 
-if __name__ == "__main__":
-    sys.exit(main())
 if __name__ == "__main__":
     sys.exit(main())
