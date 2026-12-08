@@ -217,6 +217,72 @@ class PromptTests(unittest.TestCase):
         self.assertIn("이미지는 따로 1장", prompt)
         self.assertIn("이미지에 대해 설명하거나 요청하지 않습니다", prompt)
 
+    def test_table_names_must_be_searchable_exercise_names(self):
+        topic = [t for t in main.TOPICS if t["slug"] == "neck-stiff"][0]
+        prompt = main.build_article_prompt(topic)
+        self.assertIn("공인 운동 명칭", prompt)
+        self.assertIn("유튜브·구글에 그대로 검색", prompt)
+        self.assertIn("사이드 레그 레이즈", prompt)
+        self.assertIn("데드행", prompt)
+        self.assertIn("옆으로 누워 다리 들기", prompt)
+        self.assertIn("팔꿈치 벌려 어깨 뒤로 모으기", prompt)
+        self.assertIn("서술형 풀이 금지", prompt)
+
+    def test_table_targets_use_exact_muscle_names(self):
+        topic = [t for t in main.TOPICS if t["slug"] == "neck-stiff"][0]
+        prompt = main.build_article_prompt(topic)
+        for name in ("중둔근", "요방형근", "하부 승모근", "광배근", "대퇴사두근"):
+            self.assertIn(name, prompt)
+        self.assertIn("골반 바깥쪽 근육", prompt)
+        self.assertIn("두루뭉술", prompt)
+
+    def test_descriptive_fix_is_a_hint_not_a_table_name(self):
+        topic = [t for t in main.TOPICS if t["slug"] == "neck-stiff"][0]
+        prompt = main.build_article_prompt(topic)
+        self.assertIn("그대로 옮기지 말고", prompt)
+        self.assertIn(topic["fix"][0], prompt)
+
+    def test_nutrition_topic_skips_exercise_name_rules(self):
+        topic = [t for t in main.TOPICS if t["slug"] == "protein-per-meal"][0]
+        prompt = main.build_article_prompt(topic)
+        self.assertNotIn("공인 운동 명칭", prompt)
+
+
+VAGUE_TARGET_AREAS = {
+    "전신", "등", "가슴", "어깨", "종아리", "발목", "앞허벅지", "뒤허벅지",
+    "이두", "삼두", "손·전완", "무릎·발목", "엉덩이", "어깨 옆", "어깨 앞·옆",
+    "어깨 뒤·등", "등·손", "등·엉덩이", "엉덩이·허리", "발목·종아리",
+    "종아리·아킬레스", "종아리·발목", "어깨·등", "엉덩이·앞허벅지",
+    "앞허벅지·엉덩이", "가슴·삼두", "뒤허벅지·엉덩이", "골반 바깥쪽 근육",
+    "등 중간 근육",
+}
+
+
+class PrescriptionNamingTests(unittest.TestCase):
+    def test_exercise_rows_keep_four_short_columns(self):
+        for topic in main.TOPICS:
+            for row in topic.get("exercises") or []:
+                cells = row.split("|")
+                self.assertEqual(len(cells), 4, topic["title"] + " :: " + row)
+                for cell in cells:
+                    self.assertLessEqual(len(cell), 30, row)
+
+    def test_target_column_uses_anatomical_names(self):
+        for topic in main.TOPICS:
+            for row in topic.get("exercises") or []:
+                target = row.split("|")[2]
+                self.assertNotIn(target, VAGUE_TARGET_AREAS,
+                                 topic["title"] + " :: " + row)
+
+    def test_exercise_column_is_not_a_described_movement(self):
+        banned = ("옆으로 누워", "서서 체중", "팔꿈치 벌려", "앉아서",
+                  "미끄러뜨리", "들어 올리기", "연습")
+        for topic in main.TOPICS:
+            for row in topic.get("exercises") or []:
+                name = row.split("|")[0]
+                for phrase in banned:
+                    self.assertNotIn(phrase, name, topic["title"] + " :: " + row)
+
 
 class ParseTests(unittest.TestCase):
     def test_parse_title_and_body(self):
