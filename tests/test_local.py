@@ -205,6 +205,12 @@ class PromptTests(unittest.TestCase):
         self.assertIn("두 번 설명하지 않습니다", prompt)
         self.assertIn("요약은 본문을 다시 옮겨 적지 않습니다", prompt)
 
+    def test_prompt_bans_ad_copy_and_restating_numbers(self):
+        prompt = main.build_article_prompt(main.TOPICS[0])
+        self.assertIn("광고 문구 금지", prompt)
+        self.assertIn("이미 쓴 수치와 원리는 다시 쓰지 말고", prompt)
+        self.assertIn("인용하는 척도 하지 않습니다", prompt)
+
     def test_prompt_asks_for_one_image_not_a_description(self):
         prompt = main.build_article_prompt(main.TOPICS[0])
         self.assertIn("이미지는 따로 1장", prompt)
