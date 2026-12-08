@@ -1937,7 +1937,8 @@ def slide_specs(story):
         if close:
             items.append({"kind": "close", "lines": [close]})
         if index == len(principles) - 1:
-            items.append({"kind": "cheer", "lines": ["당신의 도전을 응원합니다."]})
+            cheer = str(story.get("cheer") or "").strip() or "당신의 도전을 응원합니다. 유엠스포츠"
+            items.append({"kind": "cheer", "lines": [cheer]})
         specs.append({"name": SLIDE_NAMES[index + 1], "items": items})
     return specs
 
