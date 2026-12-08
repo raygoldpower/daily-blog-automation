@@ -210,6 +210,7 @@ class PromptTests(unittest.TestCase):
         self.assertIn("광고 문구 금지", prompt)
         self.assertIn("이미 쓴 수치와 원리는 다시 쓰지 말고", prompt)
         self.assertIn("인용하는 척도 하지 않습니다", prompt)
+        self.assertIn("확인되지 않은 통설을 단정하지 않습니다", prompt)
 
     def test_prompt_asks_for_one_image_not_a_description(self):
         prompt = main.build_article_prompt(main.TOPICS[0])
