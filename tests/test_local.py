@@ -283,6 +283,22 @@ class PrescriptionNamingTests(unittest.TestCase):
                 for phrase in banned:
                     self.assertNotIn(phrase, name, topic["title"] + " :: " + row)
 
+    def test_pain_topic_hints_lead_with_the_exercise_name(self):
+        # 서술형 힌트는 표의 운동 열로 그대로 가지 않도록 이름을 앞세운다.
+        expected = {
+            "neck-stiff": ("흉추 신전", "친 턱"),
+            "hip-side-lying": ("사이드 레그 레이즈",),
+            "knee-inner-running": ("클램셸",),
+            "shoulder-tension": ("밴드 풀 어파트",),
+            "calf-cramp": ("카프 스트레칭",),
+            "one-sided-back": ("웨이트 시프트",),
+        }
+        for slug, names in expected.items():
+            topic = [t for t in main.TOPICS if t["slug"] == slug][0]
+            joined = " ".join(topic["fix"])
+            for name in names:
+                self.assertIn(name, joined, slug)
+
 
 class ParseTests(unittest.TestCase):
     def test_parse_title_and_body(self):
