@@ -1196,9 +1196,13 @@ def _gemini_image_bytes(prompt, model, timeout=120):
     raise last or RuntimeError(model + " 응답 없음")
 
 
+# 한 번 모든 모델이 거절하면 이 실행에서는 더 시도하지 않는다(컷마다 15번씩 재시도 방지).
+_ART_STATE = {"failed": False}
+
+
 def generate_art(prompt, out_path, timeout=120):
     """수채화 한 장. 꺼져 있거나 실패하면 None(저장소 동봉 그림으로 대체)."""
-    if not ai_art_enabled():
+    if not ai_art_enabled() or _ART_STATE["failed"]:
         return None
     text = _normalize_space(prompt)
     if not text:
@@ -1222,6 +1226,8 @@ def generate_art(prompt, out_path, timeout=120):
                 handle.write(data)
             print("[Art] Gemini 수채화: " + model)
             return out_path
+    _ART_STATE["failed"] = True
+    print("[Art] Gemini 수채화 실패 — 이번 영상은 동봉 그림으로 만듭니다")
     return None
 
 

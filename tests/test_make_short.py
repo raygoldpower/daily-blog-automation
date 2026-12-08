@@ -709,6 +709,21 @@ class ArtTests(unittest.TestCase):
                                   side_effect=AssertionError("must not call")):
             self.assertIsNone(make_short.generate_art("dawn run", "x.png"))
 
+    def test_one_failed_generation_stops_further_attempts(self):
+        failed = mock.MagicMock(status_code=500)
+        failed.json.return_value = {}
+        failed.text = "boom"
+        with mock.patch.dict(os.environ, self._env(SHORTS_AI_ART="1",
+                                                   GEMINI_API_KEY="k"), clear=True), \
+                mock.patch.object(make_short, "_ART_STATE", {"failed": False}), \
+                mock.patch.object(make_short.requests, "post", return_value=failed) as post:
+            with mock.patch.object(make_short.time, "sleep"):
+                self.assertIsNone(make_short.generate_art("dawn run", "/tmp/x.png"))
+                first = post.call_count
+                self.assertIsNone(make_short.generate_art("dawn run", "/tmp/y.png"))
+                self.assertEqual(post.call_count, first)
+                self.assertGreater(first, 0)
+
     def test_prepare_art_falls_back_when_generation_is_unavailable(self):
         story = make_short.curated_story(make_short.find_quote("kobe-work"))
         with tempfile.TemporaryDirectory() as workdir, \
