@@ -115,11 +115,12 @@ TYPE = {
     "quote": {"size": 46, "tracking": 1.0, "color": INK_SOFT, "stroke": 0},
     "attr": {"size": 27, "tracking": 4.0, "color": INK_ATTR, "stroke": 0},
     "close": {"size": 46, "tracking": 1.0, "color": INK, "stroke": 0, "highlight": True},
+    "cheer": {"size": 34, "tracking": 1.5, "color": INK_ATTR, "stroke": 0},
     "head": {"size": 54, "tracking": 1.0, "color": INK, "stroke": 1},
     "body": {"size": 46, "tracking": 1.0, "color": INK_SOFT, "stroke": 0},
 }
 # 컷마다 오는 글자 블록 사이의 여백(px)
-GAP_AFTER = {"hook": 74, "quote": 16, "attr": 86, "head": 76, "body": 80}
+GAP_AFTER = {"hook": 74, "quote": 16, "attr": 86, "head": 76, "body": 80, "close": 44}
 MIN_FONT_SIZE = 24       # 넘칠 때 줄여 내려가는 하한
 # 한 컷에 올릴 수 있는 (최대 줄 수, 줄당 최대 글자) — 생성 문장 검증에도 같은 값을 쓴다.
 TEXT_LIMITS = {
@@ -1935,6 +1936,8 @@ def slide_specs(story):
         close = str(principle.get("close") or "").strip()
         if close:
             items.append({"kind": "close", "lines": [close]})
+        if index == len(principles) - 1:
+            items.append({"kind": "cheer", "lines": ["당신의 도전을 응원합니다."]})
         specs.append({"name": SLIDE_NAMES[index + 1], "items": items})
     return specs
 
