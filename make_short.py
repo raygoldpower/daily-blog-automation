@@ -2451,8 +2451,10 @@ def create_threads_container(user_id, token, video_url, text, timeout=60):
 
 
 def threads_container_status(container_id, token, timeout=60):
+    # 필드는 문서에 있는 status 만 요청한다(모르는 필드를 넣으면 #100 으로 거절된다).
+    # 실패한 경우 응답에 error_message 가 함께 오면 그것을 읽는다.
     return graph_get(THREADS_GRAPH_BASE + "/%s" % container_id,
-                     {"fields": "status,error_message", "access_token": token},
+                     {"fields": "status", "access_token": token},
                      timeout=timeout)
 
 

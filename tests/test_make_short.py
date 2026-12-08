@@ -1163,6 +1163,12 @@ class ThreadsUploadTests(unittest.TestCase):
         self.assertEqual(calls["n"], 2)
         self.assertEqual(sleeps, [7])
 
+    def test_status_request_asks_only_for_the_documented_field(self):
+        response = self._response(payload={"status": "FINISHED"})
+        with mock.patch.object(make_short.requests, "get", return_value=response) as get:
+            make_short.threads_container_status("c-1", "t")
+        self.assertEqual(get.call_args.kwargs["params"]["fields"], "status")
+
     def test_error_status_raises(self):
         response = self._response(payload={"status": "ERROR", "error_message": "boom"})
         with mock.patch.object(make_short.requests, "get", return_value=response):
