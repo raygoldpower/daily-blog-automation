@@ -1,8 +1,21 @@
 name: insaplayer Blog Automation
 on:
   schedule:
-    - cron: '30 2 * * *'
+    # 매시간 돈다(UTC 30분). 실제 발행은 main2.py 게이트가 정한다:
+    # 11:30 KST 이후이면서 오늘 아직 발행하지 않았을 때만 발행하고, 그 외에는 [Skip] 으로 끝난다.
+    - cron: '30 * * * *'
   workflow_dispatch:
+    inputs:
+      force:
+        description: "오늘 이미 발행했거나 목표 시각(11:30 KST) 전이어도 강제로 발행 (true/false)"
+        required: false
+        default: "false"
+        type: string
+
+concurrency:
+  group: blog2-publish
+  cancel-in-progress: false
+
 jobs:
   post-blog2:
     runs-on: ubuntu-latest
@@ -19,6 +32,7 @@ jobs:
         run: pip install requests cryptography
       - name: 블로그2 자동 발행
         env:
+          FORCE: ${{ github.event.inputs.force || 'false' }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           UNSPLASH_ACCESS_KEY: ${{ secrets.UNSPLASH_ACCESS_KEY }}

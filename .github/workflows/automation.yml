@@ -1,8 +1,22 @@
 name: Daily Blog Automation
 on:
   schedule:
-    - cron: '0 23 * * *'
+    # 매시간 돈다(UTC 정각). 실제 발행은 main.py 게이트가 정한다:
+    # 08:00 KST 이후이면서 오늘 아직 발행하지 않았을 때만 발행하고, 그 외에는 [Skip] 으로 끝난다.
+    # (GitHub Actions 의 cron 은 수십 분 늦게 시작할 수 있어 한 번만 도는 cron 으로는 시각을 지키기 어렵다.)
+    - cron: '0 * * * *'
   workflow_dispatch:
+    inputs:
+      force:
+        description: "오늘 이미 발행했거나 목표 시각(08:00 KST) 전이어도 강제로 발행 (true/false)"
+        required: false
+        default: "false"
+        type: string
+
+concurrency:
+  group: blog1-publish
+  cancel-in-progress: false
+
 jobs:
   post-blog:
     runs-on: ubuntu-latest
@@ -24,6 +38,7 @@ jobs:
           head -10 main.py
       - name: 블로그 자동 발행
         env:
+          FORCE: ${{ github.event.inputs.force || 'false' }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
