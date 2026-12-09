@@ -125,6 +125,53 @@ TRANSIENT_STATUS = (429, 500, 502, 503, 504)
 STOCK_QUERY_STOPWORDS = frozenset(
     "a an the of at in on with and or to for from by off over under into "
     "photo image stock picture shot".split())
+# 검색어에서 뜻이 얕은 꾸밈말. 이것만 맞았다고 사진을 채택하지 않는다
+# ('martial arts training'에 'Art Training' 그림이 걸리는 것을 막는다).
+GENERIC_QUERY_WORDS = frozenset(
+    "training practice match competition player team session workout exercise "
+    "fitness sport sports game games athlete athletic championship league "
+    "tournament event competition host".split())
+# 사진이 실제 운동 장면인지 판정할 때 쓰는 낱말(어간). alt·태그에 이 가운데 하나도 없으면
+# 도시·건물·풍경 사진으로 보고 버린다. 'gym window dawn'이 모스크바 시가지 사진을
+# 데려오던 구멍을 막는 마지막 관문이다.
+SPORT_WORDS = (
+    "gym", "barbell", "dumbbell", "kettlebell", "athlet", "runner", "running",
+    "sprint", "marathon", "jog", "swimmer", "swimming", "swim", "boxer", "boxing",
+    "weightlift", "weight", "squat", "deadlift", "workout", "training", "fitness",
+    "exercise", "cyclist", "cycling", "bicycle", "bike", "rower", "rowing",
+    "climber", "climbing", "gymnast", "gymnastics", "soccer", "football", "tennis",
+    "basketball", "baseball", "volleyball", "rugby", "hockey", "archery", "archer",
+    "martial", "karate", "judo", "taekwondo", "wrestling", "wrestler", "fencing",
+    "yoga", "pilates", "treadmill", "stadium", "arena", "referee", "medal", "podium",
+    "trophy", "league", "tournament", "match", "halftime", "relay", "hurdle",
+    "javelin", "discus", "dojo", "dribble", "dunk", "hoop", "goalie", "sports",
+    "sport", "punch", "kickbox", "sparring", "heavy bag", "jump rope", "pitch",
+    "locker room", "kayak", "canoe", "paddle", "surfer", "skiing", "skier",
+    "skating", "ice rink", "caddie", "golf", "marathoner", "sprinter", "team huddle",
+    "throw", "layup", "weight room", "free throw", "physique", "pull-up",
+    "push-up", "squat rack", "barbell rack", "arrow", "bullseye", "target practice",
+    "lifting", "powerlift", "bench press", "bodybuild", "dumbbells",
+)
+# 스포츠 낱말이 하나도 없을 때, 이 낱말이 보이면 풍경·도시 사진으로 확정해 버린다.
+SCENERY_WORDS = (
+    "city", "cityscape", "skyline", "building", "skyscraper", "street", "downtown",
+    "architecture", "landscape", "scenery", "sky", "window view", "view from",
+    "rooftop", "bridge", "tower", "church", "cathedral", "mountain range", "forest",
+    "beach", "ocean view", "river view", "sunset over", "aerial view", "panorama",
+)
+# 운동 장면이 아닌 취재·의전 사진. 운동 동작 낱말이 함께 있지 않으면 버린다.
+NON_ACTION_PHRASES = (
+    "press conference", "press room", "press briefing", "interview", "award ceremony",
+    "podium ceremony", "prize giving", "team photo", "group photo", "portrait of",
+    "headshot", "selfie", "conference",
+)
+ACTION_WORDS = (
+    "training", "running", "lifting", "playing", "jumping", "swimming", "cycling",
+    "boxing", "workout", "squat", "sprint", "rowing", "climbing", "sparring",
+    "dribble", "dunk", "punch", "racing", "competing", "competition", "match",
+    "practice", "warmup", "warm-up", "runner", "swimmer", "boxer", "cyclist",
+    "sprinter", "rower", "climber", "goalie", "weightlifter", "player",
+)
 
 
 # ---------------------------------------------------------------------------
@@ -165,19 +212,45 @@ DEFAULT_MOOD = "warm_piano"
 MOOD_QUERIES = {
     "warm_piano": ("running track sunrise", "runner stretching dawn",
                     "marathon runner training", "runner crossing finish",
-                    "track golden hour"),
+                    "runner golden hour"),
     "epic_orchestra": ("stadium tunnel empty", "team huddle pitch",
                       "athlete sprint training", "sprint finish line",
                       "stadium floodlights night"),
     "quiet_grit": ("gym weights dark", "athlete training sweat",
                    "runner rain training", "barbell lockout",
-                   "gym window dawn"),
+                   "barbell rack lift"),
 }
+# 옛 데이터(검색어 네 개 = intro·build·kill·linger)를 다섯 박자에 맞출 때 story 자리에
+# 끼워 넣는 장면. 네 개짜리 예전 스크립트도 kill컷이 한 칸 밀리지 않게 한다.
+STORY_QUERY_BY_MOOD = {
+    "warm_piano": "runner stretching dawn",
+    "epic_orchestra": "athlete stadium walk",
+    "quiet_grit": "runner lone road",
+}
+
+
+def align_beat_queries(queries, mood=None, story_query=None, fallback=None):
+    """검색어를 다섯 박자(intro·build·story·kill·linger)에 정확히 맞춘다.
+
+    네 개짜리 예전 데이터는 story 자리에 한 장을 끼워 넣어 kill·linger가
+    한 칸씩 밀리는 일을 없앤다.
+    """
+    plan = [str(query or "").strip() for query in (queries or [])
+            if str(query or "").strip()]
+    mood_queries = MOOD_QUERIES.get(mood) or fallback or MOOD_QUERIES[DEFAULT_MOOD]
+    if len(plan) == 4:
+        story = (story_query or STORY_QUERY_BY_MOOD.get(mood)
+                 or mood_queries[2])
+        plan = plan[:2] + [story] + plan[2:]
+    while len(plan) < len(BEATS):
+        plan.append(mood_queries[len(plan) % len(mood_queries)])
+    return plan[:len(BEATS)]
 # 컷마다 Ken Burns 줌 강도 배율 — 킬 포인트 컷을 가장 세게 민다.
 BEAT_ZOOM = (0.7, 1.0, 1.05, 1.3, 0.6)
 # 명언 검색어가 비었을 때 마지막으로 쓰는 스포츠 장면.
 ACT_FALLBACK_QUERIES = ("stadium dawn empty", "athlete training",
-                        "runner track", "athlete competition", "stadium night")
+                        "runner track", "athlete competition",
+                        "athlete finish line")
 
 
 def mood_of(quote):
@@ -205,7 +278,8 @@ def mood_bgm(quote):
 #   kill     화면 kill 컷에 올리는 킬 포인트: build 뒤에 바로 이어지는 구간
 #   context  이 말이 나온 자리(설명란 한 줄)
 #   themes   결(설명·검색용)
-#   queries  스포츠 장면 사진 검색어 네 개 — intro · build · kill · linger 순서
+#   queries  스포츠 장면 사진 검색어 다섯 개 — intro · build · story · kill · linger 순서
+#            (story는 그 편의 STORY_BEATS가 말하는 운동과 같은 종목으로 고른다)
 #   title    유튜브 제목용 핵심 구절
 #   keywords 설명란 핵심 키워드
 QUOTES = [
@@ -224,8 +298,9 @@ QUOTES = [
         "kill": "결코 굴하지 마라.",
         "context": "1941년 10월 29일 해로우 스쿨 연설. '결코 굴하지 마라'로 남은 문장.",
         "themes": ["perseverance", "courage", "resilience"],
-        "queries": ("stadium tunnel players", "athlete stair sprint",
-                    "boxing training ring", "stadium floodlights night"),
+        "queries": ("stadium tunnel players", "soccer player sprint",
+                    "soccer players locker room", "soccer player tackle",
+                    "stadium floodlights night"),
         "title": "결코 굴하지 마라",
         "keywords": ["버팀", "용기", "포기"],
     },
@@ -243,7 +318,8 @@ QUOTES = [
         "context": "세네카가 루킬리우스에게 보낸 편지 104번.",
         "themes": ["courage", "action", "fear"],
         "queries": ("running track dawn", "athlete lacing shoes",
-                    "sprinter starting blocks", "empty track dusk"),
+                    "runner tying shoes", "sprinter starting blocks",
+                    "running track dusk"),
         "title": "시작하지 않아서 어려워진다",
         "keywords": ["시작", "용기", "도전"],
     },
@@ -260,7 +336,8 @@ QUOTES = [
         "context": "세네카 『삶의 짧음에 대하여』 첫머리.",
         "themes": ["time", "focus", "habit"],
         "queries": ("swimming pool lane", "swimmer training laps",
-                    "swimmer racing dive", "pool water surface"),
+                    "swimmer freestyle stroke", "swimmer racing dive",
+                    "swimmer flip turn"),
         "title": "삶이 짧은 게 아니라 흘려보낸다",
         "keywords": ["시간", "오늘", "집중"],
     },
@@ -271,14 +348,15 @@ QUOTES = [
         "mood": "quiet_grit",
         "original": "You have power over your mind — not outside events. Realize "
                     "this, and you will find strength.",
-        "ko": "당신은 마음은 다스릴 수 있다. 바깥의 일은 그렇지 않다. 이것을 알면 "
+        "ko": "당신은 마음을 다스릴 수 있다. 바깥의 일은 그렇지 않다. 이것을 알면 "
               "힘이 생긴다.",
-        "build": "당신은 마음은 다스릴 수 있다. 바깥의 일은 그렇지 않다.",
+        "build": "당신은 마음을 다스릴 수 있다. 바깥의 일은 그렇지 않다.",
         "kill": "이것을 알면 힘이 생긴다.",
         "context": "마르쿠스 아우렐리우스 『명상록』.",
         "themes": ["focus", "resilience", "mind"],
-        "queries": ("weight room dark", "barbell chalk lift",
-                    "deadlift lockout", "gym window dawn"),
+        "queries": ("gym weights dark", "powerlifting chalk",
+                    "barbell squat set", "barbell deadlift",
+                    "barbell rack lift"),
         "title": "마음은 다스릴 수 있다",
         "keywords": ["마음", "멘탈", "집중"],
     },
@@ -295,7 +373,8 @@ QUOTES = [
         "context": "에픽테토스 『엥키리디온』 5장의 가르침.",
         "themes": ["mind", "resilience", "focus"],
         "queries": ("climbing wall gym", "climber training grip",
-                    "climber summit reach", "climbing gym quiet"),
+                    "climber grip strength", "climber summit reach",
+                    "climbing wall holds"),
         "title": "사람을 흔드는 것은 생각이다",
         "keywords": ["반응", "마음", "태도"],
     },
@@ -312,7 +391,8 @@ QUOTES = [
         "context": "헬렌 켈러의 수필 『낙천주의』(1903).",
         "themes": ["resilience", "hope", "courage"],
         "queries": ("running track sunrise", "runner stretching dawn",
-                    "runner crossing finish", "track golden hour"),
+                    "runner knee taping", "runner crossing finish",
+                    "runner warmup track"),
         "title": "고통을 이겨내는 사람들",
         "keywords": ["위로", "회복", "사람"],
     },
@@ -327,8 +407,9 @@ QUOTES = [
         "kill": "해는 뜬다.",
         "context": "빅토르 위고 『레 미제라블』에 나오는 문장.",
         "themes": ["hope", "resilience", "time"],
-        "queries": ("mountain trail dawn", "trail runner climbing",
-                    "runner crest ridge", "trail ridge sunrise"),
+        "queries": ("trail runner mountain", "trail runner climbing hill",
+                    "trail runner ridge", "runner mountain summit",
+                    "trail runner sunrise"),
         "title": "가장 어두운 밤도 끝난다",
         "keywords": ["희망", "새벽", "재기"],
     },
@@ -344,7 +425,8 @@ QUOTES = [
         "context": "니체 『우상의 황혼』 잠언 8번.",
         "themes": ["endurance", "resilience", "growth"],
         "queries": ("boxing gym heavy bag", "boxer training sweat",
-                    "boxer sparring ring", "boxing gym dark"),
+                    "boxer sparring ring", "boxer punching bag",
+                    "boxing gym dark"),
         "title": "나를 더 강하게 만든다",
         "keywords": ["인내", "강함", "회복"],
     },
@@ -360,7 +442,8 @@ QUOTES = [
         "context": "베케트의 산문 『Worstward Ho』(1983).",
         "themes": ["failure", "perseverance", "effort"],
         "queries": ("gymnastics gym chalk", "gymnast practice fall",
-                    "gymnast landing mat", "gym empty evening"),
+                    "gymnast landing mat", "gymnast chalk hands",
+                    "gymnast training beam"),
         "title": "더 잘 실패해라",
         "keywords": ["실패", "재도전", "성장"],
     },
@@ -370,13 +453,14 @@ QUOTES = [
         "role": "미국 시인 · 작가",
         "mood": "warm_piano",
         "original": "You may encounter many defeats, but you must not be defeated.",
-        "ko": "패배는 여러 번 만나도, 패배자가 되지는 마라.",
-        "build": "패배는 여러 번 만나도,",
+        "ko": "패배를 여러 번 겪어도, 패배자가 되지는 마라.",
+        "build": "패배를 여러 번 겪어도,",
         "kill": "패배자가 되지는 마라.",
         "context": "마야 안젤로가 인터뷰에서 남긴 말.",
         "themes": ["failure", "resilience", "courage"],
         "queries": ("running track rain", "runner hill repeats",
-                    "runner finish line", "track rain dusk"),
+                    "runner race start", "runner finish line",
+                    "runner rain training"),
         "title": "패배자가 되지는 마라",
         "keywords": ["패배", "재기", "버팀"],
     },
@@ -393,8 +477,9 @@ QUOTES = [
         "kill": "도전과 논쟁의 한가운데서 드러난다.",
         "context": "마틴 루서 킹 『사랑의 힘』(1963)의 한 구절.",
         "themes": ["courage", "purpose", "pressure"],
-        "queries": ("stadium crowd dusk", "team huddle pitch",
-                    "soccer tackle match", "stadium lights night"),
+        "queries": ("soccer player warmup", "team huddle pitch",
+                    "soccer player defense", "soccer tackle match",
+                    "stadium lights night"),
         "title": "가치는 도전 한가운데서",
         "keywords": ["가치", "도전", "용기"],
     },
@@ -411,7 +496,8 @@ QUOTES = [
         "context": "에디슨이 1903년 인터뷰에서 한 말.",
         "themes": ["effort", "discipline", "perseverance"],
         "queries": ("gym weights floor", "athlete sweat towel",
-                    "heavy barbell squat", "gym mirror steam"),
+                    "barbell squat rack", "heavy barbell squat",
+                    "barbell deadlift gym"),
         "title": "99퍼센트의 땀",
         "keywords": ["땀", "노력", "훈련"],
     },
@@ -428,7 +514,8 @@ QUOTES = [
         "context": "아인슈타인이 1930년 아들 에두아르에게 보낸 편지.",
         "themes": ["action", "perseverance", "habit"],
         "queries": ("cycling road sunrise", "cyclist climbing hill",
-                    "cyclist sprint finish", "road bike sunset"),
+                    "cyclist pedaling road", "cyclist sprint finish",
+                    "cyclist group ride"),
         "title": "움직여야 균형을 잡는다",
         "keywords": ["계속", "균형", "전진"],
     },
@@ -446,7 +533,8 @@ QUOTES = [
         "context": "괴테 『빌헬름 마이스터의 편력시대』.",
         "themes": ["action", "discipline", "effort"],
         "queries": ("swimming pool blocks", "swimmer underwater turn",
-                    "swimmer touch wall", "pool lane lines"),
+                    "swimmer freestyle lane", "swimmer touch wall",
+                    "swimmer lane pool"),
         "title": "알아도 해야 한다",
         "keywords": ["실행", "행동", "결심"],
     },
@@ -463,7 +551,8 @@ QUOTES = [
         "context": "간디가 1920년 『영 인디아』에 쓴 글 '칼의 교리'.",
         "themes": ["courage", "resilience", "mind"],
         "queries": ("rowing river dawn", "rower training erg",
-                    "rowing race sprint", "river rowing dusk"),
+                    "rower oars water", "rowing race sprint",
+                    "rowing team boat"),
         "title": "의지에서 나오는 힘",
         "keywords": ["의지", "힘", "버팀"],
     },
@@ -473,13 +562,14 @@ QUOTES = [
         "role": "농구 감독 · NCAA 10회 우승",
         "mood": "warm_piano",
         "original": "Do not let what you cannot do interfere with what you can do.",
-        "ko": "할 수 없는 것이, 할 수 있는 일을 가로막게 하지 마라.",
-        "build": "할 수 없는 것이,",
+        "ko": "할 수 없는 것이 할 수 있는 일을 가로막게 하지 마라.",
+        "build": "할 수 없는 것이",
         "kill": "할 수 있는 일을 가로막게 하지 마라.",
         "context": "존 우든 감독이 선수들에게 남긴 말.",
         "themes": ["focus", "growth", "effort"],
-        "queries": ("basketball gym morning", "player free throws",
-                    "player layup drill", "empty court night"),
+        "queries": ("basketball gym morning", "basketball free throws",
+                    "basketball free throw practice", "basketball layup drill",
+                    "basketball hoop net"),
         "title": "할 수 있는 일에 집중하라",
         "keywords": ["집중", "최선", "성장"],
     },
@@ -495,7 +585,8 @@ QUOTES = [
         "context": "정주영 현대그룹 창업자의 말로 널리 알려진 문장.",
         "themes": ["perseverance", "courage", "action"],
         "queries": ("marathon start line", "runner early miles",
-                    "runner final stretch", "finish line crowd"),
+                    "runner long run road", "runner final stretch",
+                    "runner finish tape"),
         "title": "시련은 있어도 실패는 없다",
         "keywords": ["시련", "실패", "도전"],
     },
@@ -511,7 +602,8 @@ QUOTES = [
         "context": "이순신 장군의 『난중일기』에 남은 말.",
         "themes": ["courage", "risk", "purpose"],
         "queries": ("archery range dawn", "archer drawing bow",
-                    "arrow hitting target", "archery range quiet"),
+                    "archer steady aim", "arrow hitting target",
+                    "archer releasing arrow"),
         "title": "죽고자 하면 살고",
         "keywords": ["결의", "용기", "각오"],
     },
@@ -532,8 +624,9 @@ QUOTES = [
         "kill": "그래서 내가 성공한 것이다.",
         "context": "나이키 'Failure' 광고에서 자신의 실패 기록을 직접 읊은 문장.",
         "themes": ["failure", "perseverance", "effort"],
-        "queries": ("basketball arena", "basketball training",
-                    "basketball game dunk", "basketball court night"),
+        "queries": ("basketball player dribbling", "basketball training",
+                    "basketball buzzer shot", "basketball game dunk",
+                    "basketball player shooting"),
         "title": "계속 실패했기에 성공했다",
         "keywords": ["실패", "끈기", "도전"],
     },
@@ -544,14 +637,15 @@ QUOTES = [
         "mood": "epic_orchestra",
         "original": "I can accept failure, everyone fails at something. "
                     "But I can't accept not trying.",
-        "ko": "나는 실패는 받아들일 수 있다. 누구나 무언가에 실패한다. "
+        "ko": "나는 실패를 받아들일 수 있다. 누구나 무언가에 실패한다. "
               "하지만 시도하지 않는 것은 받아들일 수 없다.",
         "build": "누구나 무언가에 실패한다.",
         "kill": "하지만 시도하지 않는 것은 받아들일 수 없다.",
         "context": "조던이 여러 인터뷰에서 되풀이한 말.",
         "themes": ["failure", "courage", "action"],
-        "queries": ("basketball arena", "basketball training",
-                    "basketball game dunk", "basketball court night"),
+        "queries": ("basketball player defense", "basketball training",
+                    "basketball court practice", "basketball player jump shot",
+                    "basketball player dribbling"),
         "title": "시도하지 않는 것만은 못 받아들인다",
         "keywords": ["시도", "실패", "도전"],
     },
@@ -562,14 +656,15 @@ QUOTES = [
         "mood": "epic_orchestra",
         "original": "Some people want it to happen, some wish it would happen, "
                     "others make it happen.",
-        "ko": "어떤 사람은 일이 일어나길 바란다. 어떤 사람은 일어나길 빌고, "
+        "ko": "어떤 사람은 일이 일어나길 바란다. 어떤 사람은 일어나길 빌기만 하고, "
               "어떤 사람은 일어나게 만든다.",
-        "build": "어떤 사람은 일어나길 빌고,",
+        "build": "어떤 사람은 일어나길 빌기만 하고,",
         "kill": "어떤 사람은 일어나게 만든다.",
         "context": "조던이 자신의 훈련 태도를 설명하며 남긴 말.",
         "themes": ["action", "discipline", "effort"],
-        "queries": ("basketball arena", "basketball training",
-                    "basketball game dunk", "basketball court night"),
+        "queries": ("basketball player tunnel", "basketball training",
+                    "basketball player shooting practice", "basketball game dunk",
+                    "basketball player dribbling"),
         "title": "일어나게 만드는 사람",
         "keywords": ["행동", "실행", "태도"],
     },
@@ -585,8 +680,9 @@ QUOTES = [
         "kill": "나를 더 높이 올려줄 기회일 뿐이다.",
         "context": "코비가 압박을 대하는 태도를 설명하며 한 말.",
         "themes": ["courage", "pressure", "resilience"],
-        "queries": ("basketball arena", "basketball training",
-                    "basketball game dunk", "basketball court night"),
+        "queries": ("basketball player tunnel", "basketball training",
+                    "basketball free throw line", "basketball game dunk",
+                    "basketball player shooting"),
         "title": "압박은 나를 올려줄 기회일 뿐",
         "keywords": ["압박", "멘탈", "반등"],
     },
@@ -601,8 +697,9 @@ QUOTES = [
         "kill": "변명은 없다.",
         "context": "코비가 '맘바 멘탈리티'를 설명할 때 자주 쓴 문장.",
         "themes": ["effort", "discipline", "perseverance"],
-        "queries": ("basketball arena", "basketball training",
-                    "basketball game dunk", "basketball court night"),
+        "queries": ("basketball gym dawn", "basketball training",
+                    "basketball empty gym", "basketball game dunk",
+                    "basketball player shooting"),
         "title": "위대한 일은 노력과 끈기에서",
         "keywords": ["노력", "끈기", "훈련"],
     },
@@ -613,14 +710,15 @@ QUOTES = [
         "mood": "quiet_grit",
         "original": "I hated every minute of training, but I said, 'Don't quit. "
                     "Suffer now and live the rest of your life as a champion.'",
-        "ko": "훈련의 매 순간이 싫었다. 하지만 나는 말했다. 그만두지 마. 지금 고통을 "
+        "ko": "훈련의 모든 순간이 싫었다. 하지만 나는 말했다. 그만두지 마. 지금 고통을 "
               "견디고, 남은 인생을 챔피언으로 살아.",
         "build": "그만두지 마.",
         "kill": "지금 고통을 견디고, 남은 인생을 챔피언으로 살아.",
         "context": "알리가 훈련을 견디며 스스로에게 한 말.",
         "themes": ["endurance", "effort", "perseverance"],
         "queries": ("boxing gym", "boxer training",
-                    "boxing match ring", "boxing ring night"),
+                    "boxer roadwork running", "boxing match ring",
+                    "boxer punching bag"),
         "title": "지금 견디고, 챔피언으로 살아라",
         "keywords": ["인내", "훈련", "챔피언"],
     },
@@ -637,7 +735,8 @@ QUOTES = [
         "context": "알리가 어려움의 정체를 짚으며 남긴 말.",
         "themes": ["focus", "patience", "habit"],
         "queries": ("boxing gym", "boxer training",
-                    "boxing match ring", "boxing ring night"),
+                    "boxer wrapping hands", "boxing match ring",
+                    "boxer punching bag"),
         "title": "신발 속 작은 돌멩이",
         "keywords": ["집중", "습관", "디테일"],
     },
@@ -653,8 +752,9 @@ QUOTES = [
         "kill": "넘어진 뒤 어떻게 다시 일어서는지로 결정된다.",
         "context": "2012년 US오픈 우승 직후 인터뷰에서 한 말.",
         "themes": ["resilience", "failure", "perseverance"],
-        "queries": ("tennis court", "tennis training",
-                    "tennis serve", "tennis court night"),
+        "queries": ("tennis player rally", "tennis training",
+                    "tennis player baseline", "tennis serve",
+                    "tennis player backhand"),
         "title": "넘어진 뒤에 결정된다",
         "keywords": ["재기", "회복", "끈기"],
     },
@@ -671,7 +771,8 @@ QUOTES = [
         "context": "배니스터가 4분의 벽을 깬 뒤 한 말.",
         "themes": ["endurance", "effort", "resilience"],
         "queries": ("running track dusk", "runner mid race",
-                    "runner final sprint", "running track night"),
+                    "runner track final lap", "runner final sprint",
+                    "runner track finish"),
         "title": "힘겨워진 뒤에 한 걸음 더",
         "keywords": ["인내", "러닝", "한계"],
     },
@@ -688,7 +789,8 @@ QUOTES = [
         "context": "자토펙이 마라톤의 의미를 설명하며 한 말.",
         "themes": ["endurance", "journey", "running"],
         "queries": ("marathon road dawn", "runner early miles",
-                    "runner final stretch", "finish line crowd"),
+                    "runner snow training", "runner final stretch",
+                    "marathon finish line runner"),
         "title": "다른 삶을 겪고 싶다면 마라톤",
         "keywords": ["마라톤", "러닝", "지구력"],
     },
@@ -706,8 +808,9 @@ QUOTES = [
         "kill": "노력과 끈기, 배움, 희생, 그리고 그 일에 대한 사랑이다.",
         "context": "펠레가 성공의 조건을 정리해 남긴 말.",
         "themes": ["effort", "love", "perseverance"],
-        "queries": ("soccer stadium", "soccer training",
-                    "soccer match goal", "soccer stadium night"),
+        "queries": ("soccer player dribbling", "soccer training",
+                    "soccer player juggling ball", "soccer match goal",
+                    "soccer player celebration"),
         "title": "성공은 우연이 아니다",
         "keywords": ["노력", "사랑", "꾸준함"],
     },
@@ -726,7 +829,8 @@ QUOTES = [
         "context": "오언스가 꿈과 노력에 대해 남긴 말.",
         "themes": ["discipline", "dream", "effort"],
         "queries": ("athletics track", "sprinter start",
-                    "sprint race finish", "stadium night"),
+                    "sprinter sandbag training", "sprint race finish",
+                    "sprinter finish tape"),
         "title": "꿈을 현실로 만드는 네 가지",
         "keywords": ["결심", "절제", "꾸준함"],
     },
@@ -737,13 +841,14 @@ QUOTES = [
         "mood": "epic_orchestra",
         "original": "You can't put a limit on anything. The more you dream, the "
                     "farther you get.",
-        "ko": "무엇에도 한계를 정할 수 없다. 더 크게 꿈꿀수록 더 멀리 간다.",
-        "build": "무엇에도 한계를 정할 수 없다.",
+        "ko": "어떤 것에도 한계를 정할 수 없다. 더 크게 꿈꿀수록 더 멀리 간다.",
+        "build": "어떤 것에도 한계를 정할 수 없다.",
         "kill": "더 크게 꿈꿀수록 더 멀리 간다.",
         "context": "펠프스가 올림픽을 앞두고 한 말.",
         "themes": ["dream", "limits", "courage"],
-        "queries": ("swimming pool", "swimmer training",
-                    "swimming race dive", "swimming pool night"),
+        "queries": ("swimmer butterfly stroke", "swimmer training",
+                    "swimmer pool training", "swimming race dive",
+                    "swimmer lane pool"),
         "title": "더 크게 꿈꿀수록 더 멀리",
         "keywords": ["꿈", "한계", "도전"],
     },
@@ -754,13 +859,14 @@ QUOTES = [
         "mood": "quiet_grit",
         "original": "",
         "ko": "프로가 되려면 재능 이상의 노력이 필요하다. 호날두는 지금도 자신의 "
-              "재능 이상의 노력을 한다.",
+              "재능을 넘어서는 노력을 한다.",
         "build": "프로가 되려면 재능 이상의 노력이 필요하다.",
-        "kill": "호날두는 지금도 자신의 재능 이상의 노력을 한다.",
+        "kill": "호날두는 지금도 자신의 재능을 넘어서는 노력을 한다.",
         "context": "가디언 단독 인터뷰(2019)에서 호날두를 보며 한 말.",
         "themes": ["effort", "discipline", "growth"],
-        "queries": ("soccer stadium", "soccer training",
-                    "soccer match goal", "soccer stadium night"),
+        "queries": ("soccer player dribbling", "soccer training",
+                    "soccer player shooting practice", "soccer match goal",
+                    "soccer player celebration"),
         "title": "재능 이상의 것이 필요하다",
         "keywords": ["노력", "재능", "프로"],
     },
@@ -778,7 +884,8 @@ QUOTES = [
         "context": "이소룡이 반복의 힘을 설명하며 남긴 말.",
         "themes": ["discipline", "repetition", "effort"],
         "queries": ("martial arts dojo", "martial arts training",
-                    "martial arts kick", "dojo window"),
+                    "martial arts stance training", "martial arts kick",
+                    "martial arts punch bag"),
         "title": "한 동작을 1만 번",
         "keywords": ["반복", "기본기", "깊이"],
     },
@@ -1165,25 +1272,45 @@ def pick_photos(queries, count=4, timeout=25):
 
 
 def image_matches_query(image, query):
-    """사진의 제목·궤테고리가 검색어와 실제로 맞물리는지 본다.
+    """사진의 제목·태그가 검색어와 실제로 맞물리는지 본다.
 
     키 없는 경로(Openverse·Commons)는 검색어와 무관한 사진(가령 '기찻길', '무지개')을
     섞어 돌려주기 때문에, 검색어의 핵심 단어가 하나도 안 나오면 버린다.
+    'gym'·'run'·'bar'처럼 짧지만 핵심인 세 글자 낱말도 검사에 넣는다.
     """
     words = [word for word in re.split(r"\W+", str(query or "").lower())
-             if len(word) >= 4 and word not in STOCK_QUERY_STOPWORDS]
+             if len(word) >= 3 and word not in STOCK_QUERY_STOPWORDS]
     if not words:
         return True
     haystack = (str(image.get("alt") or "") + " " + str(image.get("tags") or "")).lower()
-    return any(word in haystack for word in words)
+    # 'training' 같은 꾸밈말만 스친 사진은 버리고, 검색어의 핵심 낱말을 본다.
+    distinctive = [word for word in words if word not in GENERIC_QUERY_WORDS]
+    return any(word in haystack for word in (distinctive or words))
+
+
+def image_is_sports(image):
+    """사진이 실제 운동·경기 장면인지 본다.
+
+    alt·태그에 스포츠 낱말이 하나도 없으면 도시·건물·풍경 사진으로 보고 버린다.
+    ('gym window dawn' → 모스크바 시가지처럼 검색어 단어만 스쳐 통과하던 사진 차단)
+    """
+    haystack = (str(image.get("alt") or "") + " " + str(image.get("tags") or "")).lower()
+    if not haystack.strip():
+        return False
+    if any(phrase in haystack for phrase in NON_ACTION_PHRASES):
+        return any(word in haystack for word in ACTION_WORDS)
+    # 스포츠 낱말이 있어도 도시·건물·풍경이 주인 사진(경기장 스카이라인 등)은 버린다.
+    if any(word in haystack for word in SCENERY_WORDS) \
+            and not any(word in haystack for word in ACTION_WORDS):
+        return False
+    return any(word in haystack for word in SPORT_WORDS)
 
 
 def prepare_act_photos(script, timeout=25, queries=None):
-    """기·승·전·결 네 컷에 쓸 사진을 컷 순서대로 고른다(못 찾은 컷은 None)."""
+    """다섯 박자(intro·build·story·kill·linger)에 쓸 사진을 박자 순서대로 고른다."""
     plan = list(queries or script.get("queries") or script.get("act_queries") or [])
-    plan = [str(query or "").strip() for query in plan][:len(BEATS)]
-    while len(plan) < len(BEATS):
-        plan.append(ACT_FALLBACK_QUERIES[len(plan)])
+    plan = align_beat_queries(plan, mood=script.get("mood"),
+                              fallback=ACT_FALLBACK_QUERIES)
     photos, used = [], set()
     for index, query in enumerate(plan):
         image, fallback = None, None
@@ -1192,12 +1319,15 @@ def prepare_act_photos(script, timeout=25, queries=None):
             images = search_stock_photos(candidate, 4, timeout=timeout)
             fresh = [item for item in images
                      if item.get("url") and item["url"] not in used]
-            related = [item for item in fresh if image_matches_query(item, candidate)]
+            related = [item for item in fresh
+                       if image_matches_query(item, candidate) and image_is_sports(item)]
             if related:
                 image = related[0]
                 break
-            if fallback is None and fresh:
-                fallback = fresh[0]
+            if fallback is None:
+                sporty = [item for item in fresh if image_is_sports(item)]
+                if sporty:
+                    fallback = sporty[0]
         image = image or fallback
         if image:
             used.add(image["url"])
@@ -1206,6 +1336,9 @@ def prepare_act_photos(script, timeout=25, queries=None):
     print("[Photo] %d/%d컷 사진: %s" % (
         found, len(BEATS),
         ", ".join((photo or {}).get("credit", "-") for photo in photos)))
+    for beat, photo in zip(BEATS, photos):
+        if not photo:
+            print("[Photo] %s 컷: 운동 장면 사진을 찾지 못해 배경만 씁니다" % beat)
     return photos
 
 
@@ -1375,39 +1508,38 @@ def quote_screen(quote):
 STORY_BEATS = {
     "churchill-never-give-in": ("전반에 두 골을 내준 뒤에도", "라커룸에서 유니폼을 고쳐 입는다.", "휘슬이 울릴 때까지 경기는 안 끝난다."),
     "seneca-difficult": ("새벽 5시 러닝화 끈을 묶기 전이", "가장 무겁고 귀찮은 순간이다.", "한 발 내딛으면 절반은 이미 넘었다."),
-    "seneca-time": ("훈련 시간이 부족한 날은 없다.", "스마트폰을 보던 20분만 비워도", "스트레칭 한 세트는 거뜬히 끝난다."),
-    "aurelius-mind": ("비바람과 상대의 컨디션은 내 몫이 아니다.", "내가 정할 수 있는 건 단 하나,", "오늘 정한 5km를 채우는 것뿐이다."),
-    "epictetus-view": ("똑같은 100m 오르막 앞에서", "누구는 다리가 무겁다며 멈추고,", "누구는 심폐가 크는 구간이라 웃는다."),
-    "helen-keller-overcoming": ("무릎 테이핑을 감고 다시 트랙에 선다.", "기록이 안 나오는 날에도 포기 대신", "내일의 페이스를 한 칸씩 쌓는다."),
-    "hugo-night": ("슬럼프가 석 달을 넘길 때도 있다.", "그래도 매일 같은 시각 코트에 나가면", "감각은 어느 날 갑자기 돌아온다."),
-    "nietzsche-stronger": ("마지막 1세트가 다리를 떨리게 할 때", "근육은 비로소 다음 단계로 자란다.", "버틴 만큼 다음 경기에서 덜 흔들린다."),
-    "beckett-fail-better": ("서브가 네트에 열 번 걸렸다면", "열한 번째엔 손목 각도를 1도 바꾼다.", "실패를 복기하는 선수가 결국 이긴다."),
-    "maya-defeats": ("예선 탈락 기록표를 주머니에 넣는다.", "오늘 진 건 이 한 경기뿐이다.", "내일 훈련 시간은 10분 더 늘린다."),
-    "mlk-measure": ("점수 차가 벌어진 4쿼터 마지막 2분.", "벤치를 보지 않고 공을 쫓는 태도가", "그 선수의 진짜 실력을 드러낸다."),
-    "edison-perspiration": ("타고난 탄력보다 무서운 게 있다.", "남들이 샤워하러 간 뒤 텅 빈 체육관에서", "자유투 100개를 더 던지는 루틴이다."),
-    "einstein-moving": ("몸이 무겁다고 하루를 통째로 쉬면", "다음 날 다시 움직이기가 두 배 힘들다.", "가볍게 15분만 걸어도 리듬은 살아난다."),
-    "goethe-apply": ("자세 영상 백 편을 저장만 해 두면", "몸은 1밀리미터도 바뀌지 않는다.", "오늘 퇴근 후 스쿼트 20개부터 한다."),
-    "gandhi-will": ("체격과 힘에서 밀리던 선수도", "마지막 라운드까지 가드를 내리지 않으면", "상대의 집중력을 먼저 무너뜨린다."),
-    "wooden-do": ("비가 와서 야외 트랙을 못 뛰는 날,", "실내 매트 위 코어 20분으로 바꾼다.", "안 되는 핑계 대신 할 수 있는 걸 고른다."),
+    "seneca-time": ("훈련 시간이 없어서 못 하는 날은 없다.", "샤워실 가기 전 20분만 비워도", "한 영법 네 바퀴는 거뜬히 끝난다."),
+    "aurelius-mind": ("비바람과 상대의 컨디션은 내 몫이 아니다.", "내가 정할 수 있는 건 단 하나,", "오늘 정한 5세트를 끝내는 것뿐이다."),
+    "epictetus-view": ("똑같은 루트 앞에서", "누구는 팔이 터진다며 멈추고,", "누구는 악력이 크는 구간이라 웃는다."),
+    "helen-keller-overcoming": ("무릎에 테이프를 감고 다시 트랙에 선다.", "기록이 안 나오는 날에도 포기 대신", "내일의 페이스를 한 칸씩 쌓는다."),
+    "hugo-night": ("슬럼프가 석 달을 넘길 때도 있다.", "그래도 매일 같은 시각 산길에 나가면", "감각은 어느 날 갑자기 돌아온다."),
+    "nietzsche-stronger": ("마지막 라운드가 다리를 떨리게 할 때", "버틴 만큼 근육은 다음 단계로 자란다.", "그렇게 버틴 선수가 링에서 덜 흔들린다."),
+    "beckett-fail-better": ("기술 하나를 처음 배울 때", "열 번 넘어지고 열한 번째에 다시 선다.", "넘어진 횟수가 그 동작을 완성한다."),
+    "maya-defeats": ("예선에서 탈락한 기록을 주머니에 넣는다.", "오늘 진 건 이 한 경기뿐이다.", "내일 훈련 시간은 10분 더 늘린다."),
+    "mlk-measure": ("점수 차가 벌어진 후반 추가시간.", "벤치를 보지 않고 공을 쫓는 태도가", "그 선수의 진짜 실력을 드러낸다."),
+    "edison-perspiration": ("타고난 탄력보다 무서운 게 있다.", "샤워하러 간 뒤 텅 빈 헬스장에서", "스쿼트 다섯 세트를 더 하는 루틴이다."),
+    "einstein-moving": ("몸이 무겁다고 하루를 통째로 쉬면", "다음 날 페달을 다시 밟기가 두 배 힘들다.", "가볍게 15분만 돌아도 리듬은 살아난다."),
+    "goethe-apply": ("자세 영상 백 편을 저장만 해 두면", "몸은 1밀리미터도 바뀌지 않는다.", "오늘 물에 들어가 네 바퀴부터 돈다."),
+    "gandhi-will": ("체격에서 밀리던 조정 선수도", "마지막 500m까지 노를 늦추지 않으면", "상대의 리듬을 먼저 무너뜨린다."),
+    "wooden-do": ("비가 와서 야외 코트를 못 쓰는 날,", "실내에서 자유투 100개로 바꾼다.", "안 되는 핑계 대신 할 수 있는 걸 고른다."),
     "jeong-ju-young": ("첫 하프 마라톤에서 15km에 멈췄다.", "실패가 아니라 내 한계 지점을 찾은 날.", "다음 달엔 17km 지점부터 다시 뛴다."),
-    "yi-sun-sin": ("체력이 바닥난 연장전 마지막 순간.", "한 발만 더 디디겠다는 각오가", "상대보다 0.1초 빠른 발을 만든다."),
+    "yi-sun-sin": ("체력이 바닥난 마지막 한 발.", "한 발만 더 당기겠다는 각오가", "상대보다 0.1초 빠른 화살을 만든다."),
     "jordan-failure": ("경기 종료 버저와 함께 26번을 놓쳤다.", "하지만 그는 그 패배를 다 적어 두고", "다음 날 새벽 6시에 슈팅을 다시 쐈다."),
     "jordan-accept": ("기록이 깎이는 걸 두려워해", "도전을 미루는 순간 성장은 멈춘다.", "일단 코트에 올라가 부딪혀야 안다."),
-    "jordan-make-it-happen": ("일주일에 세 번 뛰겠다고 말만 하는 사람,", "이미 운동화를 신고 현관을 나서는 사람.", "한 달 뒤 체력은 전혀 다른 곳에 있다."),
+    "jordan-make-it-happen": ("일주일에 세 번 슛을 쏘겠다고 말만 하는 사람,", "이미 공을 들고 코트에 나서는 사람.", "한 달 뒤 슛감은 전혀 다른 곳에 있다."),
     "kobe-pressure": ("원정 경기 야유가 쏟아지는 자유투 라인.", "코비는 숨을 고르며 미소 지었다.", "압박이 클수록 집중력은 더 날카로워진다."),
     "kobe-work": ("동료들이 일어나기 전 새벽 4시,", "이미 땀에 젖은 셔츠를 갈아입었다.", "변명 없는 4시간이 우승 반지를 만들었다."),
     "ali-suffer": ("링 위에서 12라운드를 버티는 힘은", "아무도 안 보는 새벽 로드워크에서 나온다.", "오늘의 땀이 내일의 챔피언을 만든다."),
-    "ali-pebble": ("장거리 레이스를 망치는 건 큰 부상보다", "평소 대수롭지 않게 넘긴 발의 물집 하나,", "미뤄 둔 작은 컨디션 관리다."),
+    "ali-pebble": ("발목을 무너뜨리는 건 큰 부상보다", "평소 대수롭지 않게 넘긴 붕대 한 겹,", "미뤄 둔 작은 관리다."),
     "serena-recover": ("연패 끝에 라켓을 내려놓고 싶던 밤.", "세레나는 다시 코트 라인을 밟았고", "결국 스물세 번의 메이저 정상에 섰다."),
     "bannister-pain": ("인간의 한계라던 1마일 4분 벽.", "배니스터는 숨이 턱까지 차오른 마지막 바퀴에서", "오히려 보폭을 한 뼘 더 넓혔다."),
     "zatopek-marathon": ("폭설 속에서도 군화를 신고 달린 자토펙.", "남들이 쉬는 날씨를 훈련장으로 삼았고", "한 대회 장거리 3관왕을 이뤄 냈다."),
     "pele-success": ("브라질 흙먼지 골목에서 양말 공을 차며", "매일 밤 벽을 향해 패스를 반복했다.", "화려한 기술의 바탕은 지독한 기본기였다."),
-    "owens-dreams": ("베를린 트랙에 서기 전 오언스는", "매일 방과 후 모래주머니를 차고 뛰었다.", "꿈을 현실로 바꾼 건 매일의 땀이었다."),
+    "owens-dreams": ("베를린 트랙에 서기 전 오언스는", "매일 방과 후 모래주머니를 차고 뛰었다.", "꿈을 현실로 바꾼 건 매일의 땀이다."),
     "phelps-limit": ("펠프스는 5년간 하루도 물 밖으로 안 나왔다.", "생일에도, 크리스마스에도 수영장을 지키며", "수영의 한계를 23개의 금메달로 바꿨다."),
     "son-talent": ("아버지와 매일 왼발 오른발 슈팅 1,000개.", "재능 위에도 반복을 얹은 손흥민은", "양발 어디서든 골망을 흔드는 선수가 됐다."),
     "bruce-lee-kick": ("기술 백 개를 훑는 건 겉멋일 뿐이다.", "가장 기본이 되는 스텝 하나를 만 번 밟을 때", "몸이 생각보다 먼저 반응한다."),
 }
-
 
 def quote_script(quote):
     """명언 항목 → 렌더링용 스크립트 dict."""
@@ -1422,9 +1554,8 @@ def quote_script(quote):
         story_lines = wrap_balanced(_normalize_space(quote["story"]), MAX_LINE_CHARS, 3)
     cheer_lines = list(quote.get("cheer_lines") or ["당신의 도전을 응원합니다.", "유엠스포츠"])
     screen = quote_screen(quote)
-    queries = list(quote.get("queries") or MOOD_QUERIES[mood])
-    while len(queries) < len(BEATS):
-        queries.append(MOOD_QUERIES[mood][len(queries) % len(MOOD_QUERIES[mood])])
+    queries = align_beat_queries(quote.get("queries") or MOOD_QUERIES[mood],
+                                 mood=mood, story_query=STORY_QUERY_BY_MOOD[mood])
     return {
         "id": quote.get("id", ""),
         "quote": quote.get("ko", ""),

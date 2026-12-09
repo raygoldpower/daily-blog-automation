@@ -109,24 +109,51 @@ class QuotePoolTests(unittest.TestCase):
         used = {make_short.mood_of(quote) for quote in make_short.QUOTES}
         self.assertEqual(used, set(make_short.MOODS))
 
-    def test_every_quote_names_four_sports_scenes(self):
+    def test_every_quote_names_five_sports_scenes_in_beat_order(self):
+        """검색어는 다섯 박자(intro·build·story·kill·linger) 순서로 하나씩 있어야 한다."""
         for quote in make_short.QUOTES:
             queries = quote.get("queries") or []
-            self.assertEqual(len(queries), 4, quote["id"])
+            self.assertEqual(len(queries), len(make_short.BEATS), quote["id"])
+            self.assertEqual(len(set(queries)), len(queries), quote["id"])
             for query in queries:
                 self.assertTrue(str(query).strip(), quote["id"])
-            # 철학·인물 명언도 화면은 스포츠 장면으로 푼다.
-            sports_words = ("track", "run", "gym", "boxing", "boxer", "stadium",
-                            "court", "swim", "pool", "row", "cycl", "climb",
-                            "soccer", "tennis", "archery", "martial", "athlet",
-                            "marathon", "sprint", "basketball", "weight", "barbell",
-                            "finish", "trail", "team", "race", "sail", "deadlift",
-                            "erg", "layup", "throw", "lane", "chalk", "lockout",
-                            "hill", "road", "range", "target", "bow", "dive",
-                            "turn", "blocks", "pitch", "huddle", "tackle", "crest", "dojo", "ring")
-            for query in queries:
-                self.assertTrue(any(word in query.lower() for word in sports_words),
+                # 검색어 자체가 스포츠 장면이어야 한다(도시·건물·풍경 검색어 금지).
+                self.assertTrue(make_short.image_is_sports({"alt": query}),
                                 "%s: 스포츠 장면이 아닙니다 '%s'" % (quote["id"], query))
+            # story 컷에는 여운(linger) 사진이 밀려 들어오면 안 된다.
+            self.assertNotEqual(
+                queries[make_short.BEATS.index("story")],
+                queries[make_short.BEATS.index("kill")], quote["id"])
+
+    def test_every_quote_has_a_three_line_story(self):
+        for quote in make_short.QUOTES:
+            story = make_short.STORY_BEATS.get(quote["id"])
+            self.assertTrue(story, quote["id"])
+            self.assertEqual(len(story), 3, quote["id"])
+            for line in story:
+                self.assertTrue(str(line).strip(), quote["id"])
+
+    def test_default_query_tables_are_sports_scenes(self):
+        groups = [make_short.MOOD_QUERIES, make_short.STORY_QUERY_BY_MOOD]
+        for group in groups:
+            for query in (group.values() if isinstance(group, dict) else [group]):
+                queries = query if isinstance(query, (tuple, list)) else [query]
+                for item in queries:
+                    self.assertTrue(make_short.image_is_sports({"alt": item}), item)
+        for query in make_short.ACT_FALLBACK_QUERIES:
+            self.assertTrue(make_short.image_is_sports({"alt": query}), query)
+
+    def test_korean_screen_text_has_no_duplicated_particles(self):
+        """'당신은 마음은', '나는 실패는'처럼 조사가 겹친 화면 문구를 막는다."""
+        topics = {"당신은", "나는", "너는", "우리는", "저는", "그는", "그녀는", "사람은"}
+        for quote in make_short.QUOTES:
+            text = make_short.quote_screen(quote)
+            for sentence in make_short.split_sentences(text):
+                words = sentence.split()
+                for first, second in zip(words, words[1:]):
+                    if first in topics:
+                        self.assertFalse(second.endswith(("은", "는")),
+                                         "%s: '%s'" % (quote["id"], sentence))
 
     def test_no_generic_closing_line_is_left_in_the_pool(self):
         """결말 교훈 문구('오늘의 한 걸음이...')를 다시 넣지 않는다."""
@@ -244,8 +271,31 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(script["bgm"], "assets/bgm_epic_orchestra.mp3")
         self.assertEqual(script["tone"]["zoom"], make_short.MOODS["epic_orchestra"]["zoom"])
         self.assertEqual(len(script["queries"]), len(make_short.BEATS))
+        self.assertEqual(script["queries"], list(quote["queries"]))
         self.assertEqual(script["quote_lines"],
                          script["build_lines"] + script["kill_lines"])
+
+    def test_four_query_legacy_data_keeps_kill_and_linger_in_their_beats(self):
+        """예전 네 개( intro·build·kill·linger )짜리 데이터는 story 자리에 한 장을 끼운다."""
+        quote = {"id": "legacy", "mood": "quiet_grit",
+                 "build": "가", "kill": "나",
+                 "queries": ("intro scene", "build scene",
+                             "kill scene", "linger scene")}
+        script = make_short.quote_script(quote)
+        self.assertEqual(script["queries"], ["intro scene", "build scene",
+                                             make_short.STORY_QUERY_BY_MOOD["quiet_grit"],
+                                             "kill scene", "linger scene"])
+
+    def test_every_quote_script_keeps_its_five_queries_in_order(self):
+        """모든 편에서 박자 순서가 그대로 유지되는지(킬·링거 밀림 없음) 확인한다."""
+        for quote in make_short.QUOTES:
+            script = make_short.quote_script(quote)
+            self.assertEqual(script["queries"], list(quote["queries"]), quote["id"])
+
+    def test_quote_without_queries_takes_five_mood_scenes(self):
+        quote = {"id": "no-queries", "mood": "warm_piano", "build": "가", "kill": "나"}
+        script = make_short.quote_script(quote)
+        self.assertEqual(script["queries"], list(make_short.MOOD_QUERIES["warm_piano"]))
 
     def test_unknown_quote_id_stops_with_a_clear_message(self):
         with self.assertRaises(SystemExit):
@@ -537,6 +587,20 @@ class PhotoSelectionTests(unittest.TestCase):
             photos = make_short.prepare_act_photos({"queries": ["x"] * 5})
         self.assertEqual(photos, [None, None, None, None, None])
 
+    def test_prepare_act_photos_puts_a_story_photo_in_the_story_beat_for_legacy_four(self):
+        """네 개짜리 예전 검색어도 story 컷에 운동 사진이 들어가고 kill이 밀리지 않는다."""
+        def fake_search(query, count=4, timeout=15):
+            return [self._photo("https://img/" + query.replace(" ", "-") + ".jpg",
+                                alt=query + " training")]
+
+        with mock.patch.object(make_short, "search_stock_photos", side_effect=fake_search):
+            photos = make_short.prepare_act_photos({
+                "mood": "warm_piano",
+                "queries": ["intro runner", "build runner", "kill runner", "linger runner"]})
+        self.assertIn("runner-stretching-dawn", photos[2]["url"])
+        self.assertIn("kill-runner", photos[3]["url"])
+        self.assertIn("linger-runner", photos[4]["url"])
+
     def test_stock_query_chain_shortens_long_queries(self):
         self.assertEqual(make_short.stock_query_chain("person holding lower back"),
                          ["person holding lower back", "lower back"])
@@ -582,6 +646,65 @@ class PhotoSelectionTests(unittest.TestCase):
         self.assertTrue(make_short.image_matches_query(
             self._photo("https://x/b.jpg", alt="Runner at the finish line"),
             "runner finish line"))
+
+    def test_image_matches_query_keeps_short_sports_words(self):
+        """'gym'·'run'·'row' 같은 세 글자 핵심 단어를 버리지 않는다."""
+        self.assertTrue(make_short.image_matches_query(
+            self._photo("https://x/gym.jpg", alt="Dark gym at dawn"), "gym weights dark"))
+        self.assertTrue(make_short.image_matches_query(
+            self._photo("https://x/run.jpg", alt="Run on the track"), "run track"))
+        self.assertFalse(make_short.image_matches_query(
+            self._photo("https://x/river.jpg", alt="Sunset over the river"), "run track"))
+
+    def test_image_matches_query_needs_a_real_word_not_only_training(self):
+        """'training' 같은 꾸밈말만 걸린 그림(예: 미술 작품)은 버린다."""
+        self.assertFalse(make_short.image_matches_query(
+            self._photo("https://x/art.jpg", alt="Triptych: Allegory Art Training"),
+            "martial arts training"))
+        self.assertTrue(make_short.image_matches_query(
+            self._photo("https://x/boxer.jpg", alt="Boxer training in a gym"), "boxing gym"))
+
+    def test_image_is_sports_rejects_city_and_scenery_photos(self):
+        self.assertFalse(make_short.image_is_sports(self._photo(
+            "https://x/moscow.jpg",
+            alt="Captivating view of Moscow's cityscape from a window")))
+        self.assertFalse(make_short.image_is_sports(
+            self._photo("https://x/skyline.jpg", alt="City skyline at dusk")))
+        self.assertFalse(make_short.image_is_sports(self._photo("https://x/blank.jpg", alt="")))
+        self.assertFalse(make_short.image_is_sports(self._photo(
+            "https://x/stadium-city.jpg",
+            alt="Baseball stadium and city skyline at dusk")))
+        self.assertFalse(make_short.image_is_sports(self._photo(
+            "https://x/press.jpg",
+            alt="Marco Arop at a press conference during the Diamond League")))
+        self.assertTrue(make_short.image_is_sports(self._photo(
+            "https://x/gym.jpg", alt="Weightlifter chalking hands in a gym")))
+        self.assertTrue(make_short.image_is_sports(self._photo(
+            "https://x/street-run.jpg", alt="Marathon runner on a city street")))
+
+    def test_prepare_act_photos_never_keeps_a_city_photo(self):
+        """무관한 도시 사진을 fallback으로라도 쓰지 않는다(빈 컷이 낫다)."""
+        city = self._photo("https://img/city.jpg",
+                           alt="Moscow cityscape from a window")
+
+        def fake_search(query, count=4, timeout=15):
+            return [city]
+
+        with mock.patch.object(make_short, "search_stock_photos", side_effect=fake_search):
+            photos = make_short.prepare_act_photos({"queries": ["gym window dawn"] * 5})
+        self.assertEqual(photos, [None] * 5)
+
+    def test_prepare_act_photos_picks_the_sports_photo_after_a_city_photo(self):
+        city = self._photo("https://img/city.jpg", alt="City skyline at dusk")
+        boxer = self._photo("https://img/boxer.jpg", alt="Boxer training in a gym")
+
+        def fake_search(query, count=4, timeout=15):
+            return [city, boxer]
+
+        with mock.patch.object(make_short, "search_stock_photos", side_effect=fake_search):
+            photos = make_short.prepare_act_photos({"queries": ["boxing gym"]})
+        self.assertIn("boxer", photos[0]["url"])
+        self.assertIsNone(photos[1])
 
 
 # ---------------------------------------------------------------------------
