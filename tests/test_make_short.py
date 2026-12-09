@@ -25,7 +25,9 @@ SCRIPT = {
     "quote": "크든 작든, 어떤 일에도 결코 굴하지 마라. 결코, 결코, 결코.",
     "screen": "크든 작든, 어떤 일에도 결코 굴하지 마라. 결코, 결코, 결코.",
     "build": "크든 작든, 어떤 일에도 결코 굴하지 마라. 결코, 결코, 결코.",
-    "story": ["전반에 두 골을 내주고도", "경기는 아직 끝나지 않았다."],
+    "story": ["전반에 두 골을 내주고도", "경기는 아직 끝나지 않았다.",
+              "선수들은 유니폼을 고쳐 입고", "하프라인을 다시 밟았다.",
+              "후반 45분을 버틴 팀에게", "기회는 한 번 왔다."],
     "kill": ["무너진 뒤에", "다시 서는 팀이 이긴다"],
     "author": "윈스턴 처칠",
     "author_en": "Winston Churchill",
@@ -37,7 +39,8 @@ SCRIPT = {
     "keywords": ["버팀", "용기", "포기"],
     "tags": ["버팀", "용기", "운동명언", "유엠스포츠"],
     "queries": ["stadium tunnel empty", "athlete stair sprint",
-                "boxing ring exchange", "stadium floodlights night"],
+                "boxer ring exchange", "athlete gym bar",
+                "stadium floodlights night", "athlete finish line"],
 }
 
 
@@ -83,8 +86,8 @@ class QuotePoolTests(unittest.TestCase):
                                 "%s 에 %s 가 비었습니다" % (quote.get("id"), field))
             self.assertTrue(quote.get("themes"), quote["id"])
 
-    def test_build_cut_shows_the_whole_quote_in_one_piece(self):
-        """2컷은 명언 전문이다. 번역문을 반으로 잘라 4컷에 나눠 싣지 않는다."""
+    def test_intro_cut_shows_the_whole_quote_in_one_piece(self):
+        """1컷은 인물 이름과 함께 명언 전문을 보여 준다. 반으로 잘라 본론 컷에 나누지 않는다."""
         for quote in make_short.QUOTES:
             screen = make_short.quote_screen(quote)
             self.assertIn(flat(screen), flat(quote["ko"]),
@@ -98,19 +101,21 @@ class QuotePoolTests(unittest.TestCase):
     def test_each_cut_fills_its_own_lines(self):
         for quote in make_short.QUOTES:
             script = make_short.quote_script(quote)
-            build, story, kill = (script["build_lines"], script["story_lines"],
-                                  script["kill_lines"])
+            build, bodies, kill = (script["build_lines"], script["body_lines"],
+                                   script["kill_lines"])
             self.assertTrue(build, quote["id"])
-            self.assertTrue(story, quote["id"])
             self.assertTrue(kill, quote["id"])
             self.assertLessEqual(len(build), make_short.MAX_BUILD_LINES, quote["id"])
-            self.assertLessEqual(len(story), make_short.MAX_STORY_LINES, quote["id"])
+            self.assertEqual(len(bodies), len(make_short.BODY_BEATS), quote["id"])
+            for group in bodies:
+                self.assertTrue(group, quote["id"])
+                self.assertLessEqual(len(group), make_short.BODY_LINES_PER_CUT, quote["id"])
+                for line in group:
+                    self.assertLessEqual(len(line), make_short.STORY_LINE_CHARS,
+                                         "%s: '%s'" % (quote["id"], line))
             self.assertLessEqual(len(kill), make_short.MAX_KILL_LINES, quote["id"])
             for line in build:
                 self.assertLessEqual(len(line), make_short.MAX_LINE_CHARS,
-                                     "%s: '%s'" % (quote["id"], line))
-            for line in story:
-                self.assertLessEqual(len(line), make_short.STORY_LINE_CHARS,
                                      "%s: '%s'" % (quote["id"], line))
             for line in kill:
                 self.assertLessEqual(len(line), make_short.KILL_LINE_CHARS,
@@ -120,8 +125,8 @@ class QuotePoolTests(unittest.TestCase):
         used = {make_short.mood_of(quote) for quote in make_short.QUOTES}
         self.assertEqual(used, set(make_short.MOODS))
 
-    def test_every_quote_names_five_sports_scenes_in_beat_order(self):
-        """검색어는 다섯 박자(intro·build·story·kill·linger) 순서로 하나씩 있어야 한다."""
+    def test_every_quote_names_six_sports_scenes_in_beat_order(self):
+        """검색어는 여섯 컷(intro·body_1·body_2·body_3·kill·linger) 순서로 하나씩 있어야 한다."""
         for quote in make_short.QUOTES:
             queries = quote.get("queries") or []
             self.assertEqual(len(queries), len(make_short.BEATS), quote["id"])
@@ -131,21 +136,22 @@ class QuotePoolTests(unittest.TestCase):
                 # 검색어 자체가 스포츠 장면이어야 한다(도시·건물·풍경 검색어 금지).
                 self.assertTrue(make_short.image_is_sports({"alt": query}),
                                 "%s: 스포츠 장면이 아닙니다 '%s'" % (quote["id"], query))
-            # story 컷에는 여운(linger) 사진이 밀려 들어오면 안 된다.
+            # 마지막 본론 컷에는 여운(linger) 사진이 밀려 들어오면 안 된다.
             self.assertNotEqual(
-                queries[make_short.BEATS.index("story")],
-                queries[make_short.BEATS.index("kill")], quote["id"])
+                queries[make_short.BEATS.index("body_3")],
+                queries[make_short.BEATS.index("linger")], quote["id"])
 
-    def test_every_quote_has_its_own_three_or_four_line_story(self):
+    def test_every_quote_has_its_own_six_line_body_story(self):
+        """본론 세 컷에 두 줄씩 — 한 편의 이야기로 이어지는 여섯 줄."""
         for quote in make_short.QUOTES:
             story = quote.get("story")
             self.assertTrue(story, quote["id"])
-            self.assertIn(len(story), (3, 4), quote["id"])
+            self.assertEqual(len(story), make_short.MAX_STORY_LINES, quote["id"])
             for line in story:
                 self.assertTrue(str(line).strip(), quote["id"])
 
     def test_story_and_kill_are_new_words_not_the_other_half_of_the_quote(self):
-        """3·4컷은 명언의 나머지 반쪽이 아니라 명언 뜻을 받아 새로 쓴 문장이다."""
+        """본론·kill 컷은 명언의 나머지 반쪽이 아니라 명언 뜻을 받아 새로 쓴 문장이다."""
         for quote in make_short.QUOTES:
             script = make_short.quote_script(quote)
             quote_text = flat(quote["ko"])
@@ -158,7 +164,7 @@ class QuotePoolTests(unittest.TestCase):
         banned = ("테이핑", "테이프", "스쿼트", "네 바퀴", "5세트", "다섯 세트")
         for quote in make_short.QUOTES:
             script = make_short.quote_script(quote)
-            text = " ".join(script["story_lines"])
+            text = " ".join(line for group in script["body_lines"] for line in group)
             for word in banned:
                 self.assertNotIn(word, text, "%s: '%s'" % (quote["id"], word))
 
@@ -305,25 +311,41 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(script["screen"], flat(quote["ko"]))
         self.assertEqual(script["kill"], flat(" ".join(quote["kill"])))
         self.assertEqual(script["story_lines"], list(quote["story"]))
+        self.assertEqual(script["body_lines"],
+                         [list(quote["story"][0:2]), list(quote["story"][2:4]),
+                          list(quote["story"][4:6])])
+
+    def test_five_query_legacy_data_keeps_kill_and_linger_in_their_beats(self):
+        """예전 다섯 개(intro·build·story·kill·linger)짜리 데이터는 body_3 자리에 한 장을 끼운다."""
+        quote = {"id": "legacy-five", "mood": "quiet_grit",
+                 "ko": "가", "kill": ("나",),
+                 "queries": ("intro scene", "build scene", "story scene",
+                             "kill scene", "linger scene")}
+        script = make_short.quote_script(quote)
+        self.assertEqual(script["queries"][:3], ["intro scene", "build scene", "story scene"])
+        self.assertEqual(script["queries"][4:], ["kill scene", "linger scene"])
+        self.assertTrue(script["queries"][3], "body_3 장면이 비었습니다")
+        self.assertEqual(len(set(script["queries"])), 6)
 
     def test_four_query_legacy_data_keeps_kill_and_linger_in_their_beats(self):
-        """예전 네 개( intro·build·kill·linger )짜리 데이터는 story 자리에 한 장을 끼운다."""
+        """예전 네 개( intro·build·kill·linger )짜리 데이터는 본론 두 자리에 한 장씩 끼운다."""
         quote = {"id": "legacy", "mood": "quiet_grit",
                  "ko": "가", "kill": ("나",),
                  "queries": ("intro scene", "build scene",
                              "kill scene", "linger scene")}
         script = make_short.quote_script(quote)
-        self.assertEqual(script["queries"], ["intro scene", "build scene",
-                                             make_short.STORY_QUERY_BY_MOOD["quiet_grit"],
-                                             "kill scene", "linger scene"])
+        self.assertEqual(script["queries"][:2], ["intro scene", "build scene"])
+        self.assertEqual(script["queries"][4:], ["kill scene", "linger scene"])
+        self.assertTrue(script["queries"][2] and script["queries"][3])
+        self.assertEqual(len(set(script["queries"])), 6)
 
-    def test_every_quote_script_keeps_its_five_queries_in_order(self):
-        """모든 편에서 박자 순서가 그대로 유지되는지(킬·링거 밀림 없음) 확인한다."""
+    def test_every_quote_script_keeps_its_six_queries_in_order(self):
+        """모든 편에서 컷 순서가 그대로 유지되는지(킬·링거 밀림 없음) 확인한다."""
         for quote in make_short.QUOTES:
             script = make_short.quote_script(quote)
             self.assertEqual(script["queries"], list(quote["queries"]), quote["id"])
 
-    def test_quote_without_queries_takes_five_mood_scenes(self):
+    def test_quote_without_queries_takes_six_mood_scenes(self):
         quote = {"id": "no-queries", "mood": "warm_piano", "ko": "가", "kill": "나"}
         script = make_short.quote_script(quote)
         self.assertEqual(script["queries"], list(make_short.MOOD_QUERIES["warm_piano"]))
@@ -355,6 +377,8 @@ class ScriptTests(unittest.TestCase):
         self.assertTrue(script["story_lines"])
         self.assertTrue(script["kill_lines"])
         self.assertLessEqual(len(script["story_lines"]), make_short.MAX_STORY_LINES)
+        self.assertEqual(len(script["body_lines"]), len(make_short.BODY_BEATS))
+        self.assertTrue(all(script["body_lines"]), script["body_lines"])
 
     def test_load_script_requires_a_quote(self):
         with tempfile.TemporaryDirectory() as workdir:
@@ -440,33 +464,35 @@ class TypographyTests(unittest.TestCase):
                 {"watermark": "@umsportskorea"}, os.path.join(workdir, "w.png"))
             self.assertTrue(os.path.isfile(path))
 
-    def test_act_layers_cover_the_four_beats_in_order(self):
+    def test_act_layers_cover_the_six_cuts_in_order(self):
         script = make_short.quote_script(make_short.find_quote("churchill-never-give-in"))
         layers = make_short.act_layers(script)
         self.assertEqual([layer["name"] for layer in layers],
-                         ["intro", "build", "story", "kill", "linger"])
+                         ["intro", "body_1", "body_2", "body_3", "kill", "linger"])
         self.assertEqual([(layer["start"], layer["end"]) for layer in layers],
-                         [(0.0, 4.5), (4.5, 10.5), (10.5, 17.0), (17.0, 23.5), (23.5, 30.0)])
+                         [(0.0, 5.5), (5.5, 10.5), (10.5, 15.5),
+                          (15.5, 20.5), (20.5, 26.0), (26.0, 31.0)])
         for layer in layers:
             self.assertLess(layer["fade_in_at"], layer["end"])
             self.assertLessEqual(layer["fade_out_at"], layer["end"])
 
-    def test_kill_layer_holds_the_quote_and_linger_has_no_words(self):
+    def test_intro_layer_holds_the_name_role_and_the_whole_quote(self):
         script = make_short.quote_script(make_short.find_quote("churchill-never-give-in"))
         layers = {layer["name"]: layer for layer in make_short.act_layers(script)}
         self.assertEqual(layers["intro"]["eyebrow"], "UM SPORTS")
         self.assertEqual(layers["intro"]["lines"], ["윈스턴 처칠"])
         self.assertIn("총리", layers["intro"]["sub"])
-        self.assertEqual(layers["build"]["lines"], script["build_lines"])
-        self.assertEqual(layers["story"]["lines"], script["story_lines"])
+        self.assertEqual(layers["intro"]["quote_lines"], script["build_lines"])
+        for name, group in zip(make_short.BODY_BEATS, script["body_lines"]):
+            self.assertEqual(layers[name]["lines"], group)
         self.assertEqual(layers["kill"]["lines"], script["kill_lines"])
-        self.assertGreater(layers["kill"]["max_size"], layers["build"]["max_size"])
+        self.assertGreater(layers["kill"]["max_size"], layers["body_1"]["max_size"])
         self.assertEqual(layers["linger"]["lines"], ["당신의 도전을 응원합니다."])
         self.assertEqual(layers["linger"]["eyebrow"], "UM SPORTS")
         self.assertEqual(layers["linger"]["watermark"], make_short.BRAND_HANDLE)
         for layer in layers.values():
             self.assertEqual(layer["watermark"], make_short.BRAND_HANDLE)
-            for line in layer.get("lines") or []:
+            for line in (layer.get("lines") or []) + (layer.get("quote_lines") or []):
                 self.assertNotIn("유엠스포츠", line)
 
     def test_cheer_lines_drop_the_korean_wordmark_that_repeats_um_sports(self):
@@ -484,10 +510,10 @@ class TypographyTests(unittest.TestCase):
         self.assertEqual(layers["linger"]["lines"], ["당신의 도전을 응원합니다."])
 
     def test_every_beat_sits_on_the_vertical_centre(self):
-        """다섯 컷 자막 모두 화면 세로 중앙(50%)에 올라가야 쇼츠 하단 UI를 비긴다."""
+        """여섯 컷 자막 모두 화면 세로 중앙(50%)에 올라가야 쇼츠 하단 UI를 비긴다."""
         script = make_short.quote_script(make_short.find_quote("aurelius-mind"))
         layers = make_short.act_layers(script)
-        self.assertEqual(len(layers), 5)
+        self.assertEqual(len(layers), len(make_short.BEATS))
         for layer in layers:
             self.assertAlmostEqual(layer["center"], 0.50, places=3)
 
@@ -515,7 +541,7 @@ class TypographyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as workdir:
             layers = make_short.render_text_layers(script, workdir)
             paths = [layer["path"] for layer in layers]
-            self.assertEqual(len(paths), 5)
+            self.assertEqual(len(paths), len(make_short.BEATS))
             for path in paths:
                 self.assertTrue(os.path.isfile(path))
                 self.assertTrue(os.path.basename(path).startswith("text_"))
@@ -526,36 +552,38 @@ class TypographyTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 class FrameMathTests(unittest.TestCase):
     def test_beat_seconds_add_up_to_the_whole_video(self):
-        self.assertEqual(sum(make_short.act_seconds(30)), 30)
-        self.assertEqual(make_short.act_seconds(30), (4.5, 6.0, 6.5, 6.5, 6.5))
+        self.assertEqual(sum(make_short.act_seconds(31)), 31)
+        self.assertEqual(make_short.act_seconds(31), (5.5, 5.0, 5.0, 5.0, 5.5, 5.0))
         self.assertEqual(sum(make_short.act_seconds(22)), 22)
         self.assertEqual(sum(make_short.act_seconds(15)), 15)
 
-    def test_kill_point_is_the_longest_beat(self):
-        seconds = make_short.act_seconds(30)
-        self.assertEqual(max(seconds), seconds[3])
+    def test_the_opening_and_kill_cuts_get_the_most_time(self):
+        seconds = make_short.act_seconds(31)
+        self.assertEqual(seconds[0], max(seconds))
+        self.assertEqual(seconds[make_short.BEATS.index("kill")], max(seconds))
+        for name in make_short.BODY_BEATS:
+            self.assertLess(seconds[make_short.BEATS.index(name)], max(seconds))
 
     def test_act_windows_are_contiguous(self):
-        windows = make_short.act_windows(30)
-        self.assertEqual(windows, [(0.0, 4.5), (4.5, 10.5), (10.5, 17.0), (17.0, 23.5), (23.5, 30.0)])
+        windows = make_short.act_windows(31)
+        self.assertEqual(windows, [(0.0, 5.5), (5.5, 10.5), (10.5, 15.5),
+                                   (15.5, 20.5), (20.5, 26.0), (26.0, 31.0)])
         for (_, end), (start, _) in zip(windows, windows[1:]):
             self.assertEqual(end, start)
 
     def test_clip_durations_plus_crossfades_cover_the_video(self):
-        seconds = make_short.act_seconds(30)
+        seconds = make_short.act_seconds(31)
         durations = make_short.clip_durations(seconds)
         total = sum(durations) - make_short.ACT_GAP * (len(durations) - 1)
-        self.assertAlmostEqual(total, 30.0, places=3)
-        self.assertEqual(durations, [5.0, 6.5, 7.0, 7.0, 6.5])
+        self.assertAlmostEqual(total, 31.0, places=3)
+        self.assertEqual(durations, [6.0, 5.5, 5.5, 5.5, 6.0, 5.0])
 
     def test_clip_offsets_account_for_the_overlap(self):
-        durations = make_short.clip_durations(make_short.act_seconds(30))
+        durations = make_short.clip_durations(make_short.act_seconds(31))
         offsets = make_short.clip_offsets(durations)
         self.assertEqual(offsets[0], 0.0)
-        self.assertAlmostEqual(offsets[1], 4.5, places=3)
-        self.assertAlmostEqual(offsets[2], 10.5, places=3)
-        self.assertAlmostEqual(offsets[3], 17.0, places=3)
-        self.assertAlmostEqual(offsets[4], 23.5, places=3)
+        for expected, value in zip((5.5, 10.5, 15.5, 20.5, 26.0), offsets[1:]):
+            self.assertAlmostEqual(value, expected, places=3)
 
 
 # ---------------------------------------------------------------------------
@@ -636,10 +664,11 @@ class PhotoSelectionTests(unittest.TestCase):
                                 alt=query)]
 
         queries = ["stadium tunnel empty", "athlete stair sprint",
-                   "runner track", "boxing ring exchange", "stadium floodlights night"]
+                   "runner track", "athlete gym bar",
+                   "boxing ring exchange", "stadium floodlights night"]
         with mock.patch.object(make_short, "search_stock_photos", side_effect=fake_search):
             photos = make_short.prepare_act_photos({"queries": queries})
-        self.assertEqual(len(photos), 5)
+        self.assertEqual(len(photos), 6)
         for photo, query in zip(photos, queries):
             self.assertIn(query.replace(" ", "-"), photo["url"])
 
@@ -669,11 +698,11 @@ class PhotoSelectionTests(unittest.TestCase):
 
     def test_prepare_act_photos_leaves_a_beat_empty_when_nothing_matches(self):
         with mock.patch.object(make_short, "search_stock_photos", return_value=[]):
-            photos = make_short.prepare_act_photos({"queries": ["x"] * 5})
-        self.assertEqual(photos, [None, None, None, None, None])
+            photos = make_short.prepare_act_photos({"queries": ["x"] * len(make_short.BEATS)})
+        self.assertEqual(photos, [None] * len(make_short.BEATS))
 
-    def test_prepare_act_photos_puts_a_story_photo_in_the_story_beat_for_legacy_four(self):
-        """네 개짜리 예전 검색어도 story 컷에 운동 사진이 들어가고 kill이 밀리지 않는다."""
+    def test_prepare_act_photos_puts_body_photos_in_their_cuts_for_legacy_four(self):
+        """네 개짜리 예전 검색어도 본론 두 컷에 운동 사진이 들어가고 kill이 밀리지 않는다."""
         def fake_search(query, count=4, timeout=15):
             return [self._photo("https://img/" + query.replace(" ", "-") + ".jpg",
                                 alt=query + " training")]
@@ -683,8 +712,8 @@ class PhotoSelectionTests(unittest.TestCase):
                 "mood": "warm_piano",
                 "queries": ["intro runner", "build runner", "kill runner", "linger runner"]})
         self.assertIn("runner-stretching-dawn", photos[2]["url"])
-        self.assertIn("kill-runner", photos[3]["url"])
-        self.assertIn("linger-runner", photos[4]["url"])
+        self.assertIn("kill-runner", photos[4]["url"])
+        self.assertIn("linger-runner", photos[5]["url"])
 
     def test_stock_query_chain_shortens_long_queries(self):
         self.assertEqual(make_short.stock_query_chain("person holding lower back"),
@@ -776,8 +805,8 @@ class PhotoSelectionTests(unittest.TestCase):
             return [city]
 
         with mock.patch.object(make_short, "search_stock_photos", side_effect=fake_search):
-            photos = make_short.prepare_act_photos({"queries": ["gym window dawn"] * 5})
-        self.assertEqual(photos, [None] * 5)
+            photos = make_short.prepare_act_photos({"queries": ["gym window dawn"] * len(make_short.BEATS)})
+        self.assertEqual(photos, [None] * len(make_short.BEATS))
 
     def test_prepare_act_photos_picks_the_sports_photo_after_a_city_photo(self):
         city = self._photo("https://img/city.jpg", alt="City skyline at dusk")
@@ -922,8 +951,9 @@ class MainTests(unittest.TestCase):
             self.assertEqual(meta["quote_id"], "hugo-night")
             self.assertEqual(meta["mood"], "warm_piano")
             self.assertEqual(meta["beats"], list(make_short.BEATS))
-            self.assertEqual(meta["beat_windows"], [[0.0, 4.5], [4.5, 10.5],
-                                                    [10.5, 17.0], [17.0, 23.5], [23.5, 30.0]])
+            self.assertEqual(meta["beat_windows"], [[0.0, 5.5], [5.5, 10.5], [10.5, 15.5],
+                                                    [15.5, 20.5], [20.5, 26.0],
+                                                    [26.0, 31.0]])
             self.assertIn("사진: Pexels / Jane", meta["caption"])
             self.assertEqual(make_short.recent_quote_ids(state), ["hugo-night"])
 
@@ -998,7 +1028,7 @@ class CommandTests(unittest.TestCase):
                 "fade_in_at": start + 0.2, "fade_in": 0.4,
                 "fade_out_at": end - 0.6, "fade_out": 0.45}
 
-    def test_music_bed_keeps_the_dynamics_and_stops_at_twenty_seconds(self):
+    def test_music_bed_keeps_the_dynamics_and_stops_at_thirty_one_seconds(self):
         with tempfile.TemporaryDirectory() as workdir:
             bgm = os.path.join(workdir, "bgm.mp3")
             with open(bgm, "wb") as handle:
@@ -1009,8 +1039,8 @@ class CommandTests(unittest.TestCase):
         graph = command[command.index("-filter_complex") + 1]
         self.assertIn("afade=t=in:st=0:d=0.40", graph)
         self.assertIn("silenceremove=start_periods=1", graph)
-        self.assertIn("afade=t=out:st=28.40:d=1.60", graph)
-        self.assertIn("atrim=0:30.000", graph)
+        self.assertIn("afade=t=out:st=29.40:d=1.60", graph)
+        self.assertIn("atrim=0:31.000", graph)
         self.assertIn("alimiter", graph)
         self.assertNotIn("loudnorm", graph)
         self.assertIn("-stream_loop", command)
@@ -1024,18 +1054,19 @@ class CommandTests(unittest.TestCase):
 
     def test_burn_overlays_each_beat_only_during_its_window(self):
         with tempfile.TemporaryDirectory() as workdir:
-            layers = [self._layer(workdir, name, start, end) for name, start, end in
-                      (("intro", 0, 4.5), ("build", 4.5, 10.5), ("story", 10.5, 17.0),
-                       ("kill", 17.0, 23.5), ("linger", 23.5, 30))]
+            windows = ((0, 5.5), (5.5, 10.5), (10.5, 15.5),
+                       (15.5, 20.5), (20.5, 26.0), (26.0, 31.0))
+            layers = [self._layer(workdir, name, start, end) for name, (start, end) in
+                      zip(make_short.BEATS, windows)]
             run = self._run(make_short.burn_and_mux, "base.mp4", "bed.m4a", layers,
                             os.path.join(workdir, "out.mp4"))
         command = run.call_args.args[0]
         graph = command[command.index("-filter_complex") + 1]
-        self.assertEqual(graph.count("overlay=0:0"), 5)
-        for start, end in ((0, 4.5), (4.5, 10.5), (10.5, 17.0), (17.0, 23.5), (23.5, 30)):
+        self.assertEqual(graph.count("overlay=0:0"), 6)
+        for start, end in windows:
             self.assertIn("enable='between(t,%.2f,%.2f)'" % (start, end), graph)
         self.assertIn("loop=loop=-1:size=1:start=0", graph)
-        self.assertEqual(command[command.index("-t") + 1], "30.000")
+        self.assertEqual(command[command.index("-t") + 1], "31.000")
 
     def test_backdrop_applies_the_mood_grade_and_zoom(self):
         tone = make_short.MOODS["quiet_grit"]
