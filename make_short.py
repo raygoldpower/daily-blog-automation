@@ -2764,12 +2764,33 @@ def facebook_page_id(token, page_id="", timeout=60):
     return str(resolved)
 
 
-# 2026-12-06 에 만든 UM Sports 페이지 id. IG_UMSPORTS_ACCESS_TOKEN 이 앱의 시스템 사용자
-# 토큰이라 GET /me 가 페이지가 아니라 'umsports_auto' 라는 시스템 사용자를 돌려준다.
-# 그 id 로 video_reels 를 부르면 (100) Unsupported post request 가 나므로,
-# /me 의 답만 믿지 않고 실제 페이지 id 를 먼저 쓴다.
-FB_UMSPORTS_KNOWN_PAGE_ID = "61596876766579"
+# 2026-12-09 확인: 토큰이 관리하는 UM Sports 페이지는 1543750795480525 이고, 예전에
+# 적힌 61596876766579 는 이 토큰으로 조회되지 않는다(다른 페이지이거나 삭제됨).
+# IG_UMSPORTS_ACCESS_TOKEN 은 앱의 시스템 사용자 토큰이라 GET /me 가 페이지가 아니라
+# 'umsports_auto' 라는 시스템 사용자를 돌려준다. 그 id 로 video_reels 를 부르면
+# (100) Unsupported post request 가 나고, 시스템 사용자 토큰 그대로 페이지를 부르면
+# (200) 권한 없음이 나서, 페이지별 액세스 토큰(/ {page-id}?fields=access_token)을
+# 먼저 쓴다. 2026-12-09 실제 토큰으로 확인함.
+FB_UMSPORTS_KNOWN_PAGE_ID = "1543750795480525"
+FB_UMSPORTS_LEGACY_PAGE_ID = "61596876766579"
 FB_PAGE_NAME_WORDS = ("um sports", "umsports", "um_sports", "유엠스포츠")
+
+
+def facebook_page_access_token(page_id, token, timeout=60):
+    """페이지 자체 액세스 토큰. 받지 못하면 빈 문자열.
+
+    시스템 사용자 토큰으로 페이지 API 를 직접 부르면 (200) 권한 오류가 나므로,
+    페이지 토큰을 받아 그 토큰으로 video_reels 를 부른다(2026-12-09 확인).
+    """
+    try:
+        payload = graph_get(GRAPH_BASE + "/%s" % page_id,
+                            {"fields": "access_token", "access_token": token},
+                            timeout=timeout)
+    except RuntimeError as exc:
+        print("[Facebook Reels] %s 의 페이지 토큰을 받지 못했습니다: %s"
+              % (page_id, str(exc)[:160]))
+        return ""
+    return str(payload.get("access_token") or "").strip()
 
 
 def _facebook_page_name_matches(name):
@@ -2777,14 +2798,27 @@ def _facebook_page_name_matches(name):
     return bool(text) and any(word in text for word in FB_PAGE_NAME_WORDS)
 
 
+def _facebook_page_rank(name):
+    """페이지 이름이 얼마나 UM Sports 에 가까운가(작을수록 먼저).
+
+    'UM Sports' · '유엠스포츠' 를 'umsports_auto' 같은 이름보다 앞세운다.
+    """
+    text = str(name or "").strip().lower()
+    if text in ("um sports", "유엠스포츠", "um sports page"):
+        return 0
+    if "um sports" in text or "유엠스포츠" in text:
+        return 1
+    return 2
+
+
 def facebook_page_candidates(token, page_id="", timeout=60):
     """릴스를 올릴 (페이지 id, 토큰, 이름) 후보를 시도 순서대로 만든다.
 
     1) 설정된 페이지 id(시크릿 FB_UMSPORTS_PAGE_ID 또는 인자)
-    2) 위에서 확인한 UM Sports 페이지 id
-    3) GET /me/accounts 에서 이름이 UM Sports 인 페이지(페이지 토큰 포함)
+    2) GET /me/accounts 에서 이름이 UM Sports 인 페이지
+    3) 위에서 확인한 UM Sports 페이지 id(목록을 못 읽었을 때)
     4) GET /me 가 실제 페이지를 돌려줄 때 그 페이지(마지막 수단)
-    같은 id 라도 토큰이 다르면 따로 시도한다(시스템 사용자 토큰 → 페이지 토큰).
+    페이지마다 페이지 액세스 토큰을 먼저 쓰고, 없으면 넘겨받은 토큰을 쓴다.
     """
     candidates = []
 
@@ -2798,22 +2832,33 @@ def facebook_page_candidates(token, page_id="", timeout=60):
             return
         candidates.append((pid, use_token, str(name or "")))
 
+    def add_page(pid, ptoken=None, name=""):
+        """페이지 토큰을 먼저, 그다음 넘겨받은 토큰으로 같은 페이지를 한 번 더."""
+        pid = str(pid or "").strip()
+        if not pid:
+            return
+        page_token = str(ptoken or "").strip() or facebook_page_access_token(pid, token, timeout=timeout)
+        if page_token:
+            add(pid, page_token, name)
+        add(pid, token, name)
+
     if page_id:
-        add(page_id)
-    add(FB_UMSPORTS_KNOWN_PAGE_ID, token, "UM Sports")
+        add_page(page_id)
     try:
         payload = graph_get(GRAPH_BASE + "/me/accounts",
-                            {"fields": "id,name,access_token", "limit": 100,
+                            {"fields": "id,name,access_token,tasks", "limit": 100,
                              "access_token": token}, timeout=timeout)
         pages = payload.get("data") or []
         matched = [page for page in pages if _facebook_page_name_matches(page.get("name"))]
+        matched.sort(key=lambda page: _facebook_page_rank((page or {}).get("name")))
         for page in matched:
-            add(page.get("id"), page.get("access_token"), page.get("name"))
+            add_page(page.get("id"), page.get("access_token"), page.get("name"))
         if not matched and pages:
             names = ", ".join(str((page or {}).get("name") or "") for page in pages[:10])
             print("[Facebook Reels] UM Sports 페이지를 목록에서 찾지 못했습니다: " + names[:300])
     except RuntimeError as exc:
         print("[Facebook Reels] 페이지 목록을 읽지 못했습니다: " + str(exc)[:200])
+    add_page(FB_UMSPORTS_KNOWN_PAGE_ID, None, "UM Sports")
     try:
         payload = graph_get(GRAPH_BASE + "/me", {"fields": "id,name", "access_token": token},
                             timeout=timeout)

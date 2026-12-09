@@ -1348,14 +1348,16 @@ class FacebookReelsUploadTests(unittest.TestCase):
                 return {"data": [{"id": "122105402355568589", "name": "umsports_auto"},
                                   {"id": "61596876766579", "name": "UM Sports",
                                    "access_token": "page-token"}]}
+            if url.endswith("/61596876766579"):
+                return {"access_token": "page-token"}
             return {"id": "122105402355568589", "name": "umsports_auto"}
 
         with mock.patch.object(make_short, "graph_get", side_effect=fake_get):
             candidates = make_short.facebook_page_candidates("system-token")
         self.assertEqual(candidates[0][0], "61596876766579")
-        self.assertEqual(candidates[0][1], "system-token")
-        # 같은 페이지라도 페이지 토큰으로 한 번 더 시도한다.
-        self.assertIn(("61596876766579", "page-token"), [item[:2] for item in candidates])
+        # 페이지 액세스 토큰을 먼저 쓰고, 같은 페이지를 시스템 사용자 토큰으로도 한 번 더 둔다.
+        self.assertEqual(candidates[0][1], "page-token")
+        self.assertIn(("61596876766579", "system-token"), [item[:2] for item in candidates])
 
     def test_upload_falls_back_to_the_next_page_when_one_is_rejected(self):
         started = []
@@ -1431,7 +1433,7 @@ class FacebookReelsUploadTests(unittest.TestCase):
         self.assertEqual(sent["headers"]["Authorization"], "OAuth page-token")
         self.assertEqual(sent["headers"]["Content-Type"], "application/octet-stream")
         self.assertEqual(sent["headers"]["file_size"], str(len(b"fake-mp4-bytes")))
-        self.assertIn("/61596876766579/video_reels", posts[0][0])
+        self.assertIn("/1543750795480525/video_reels", posts[0][0])
         self.assertEqual(posts[0][1]["upload_phase"], "start")
         self.assertEqual(posts[-1][1]["upload_phase"], "finish")
         self.assertEqual(posts[-1][1]["video_id"], "v-1")
