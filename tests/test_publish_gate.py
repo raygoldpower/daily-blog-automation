@@ -305,12 +305,62 @@ class BlogGateTests(unittest.TestCase):
         self.assertIn("확인하지 못했습니다", output)
 
 
+class SlotTests(unittest.TestCase):
+    def test_slot_of_picks_the_latest_opened_slot(self):
+        slots = (("morning", "08:30"), ("evening", "20:00"))
+        self.assertIsNone(publish_gate.slot_of(slots, now=kst(2026, 12, 9, 8, 29)))
+        self.assertEqual(publish_gate.slot_of(slots, now=kst(2026, 12, 9, 8, 30))[0], "morning")
+        self.assertEqual(publish_gate.slot_of(slots, now=kst(2026, 12, 9, 19, 59))[0], "morning")
+        self.assertEqual(publish_gate.slot_of(slots, now=kst(2026, 12, 9, 20, 0))[0], "evening")
+        self.assertEqual(publish_gate.slot_of(slots, now=kst(2026, 12, 9, 23, 40))[0], "evening")
+
+    def test_slot_of_reads_utc_in_kst(self):
+        slots = (("morning", "08:30"), ("evening", "20:00"))
+        # 11:05 UTC = 20:05 KST
+        self.assertEqual(publish_gate.slot_of(slots, now=datetime(2026, 12, 9, 11, 5, tzinfo=UTC))[0],
+                         "evening")
+
+    def test_publish_slot_falls_back_to_the_first_slot_before_opening(self):
+        with mock.patch.object(make_short, "PUBLISH_SLOTS", SLOTS), \
+                mock.patch.object(publish_gate, "now_kst", return_value=kst(2026, 12, 9, 7, 0)):
+            self.assertEqual(make_short.publish_slot()[0], "morning")
+
+    def test_publish_slot_follows_the_clock(self):
+        with mock.patch.object(make_short, "PUBLISH_SLOTS", SLOTS):
+            with mock.patch.object(publish_gate, "now_kst", return_value=kst(2026, 12, 9, 12, 0)):
+                self.assertEqual(make_short.publish_slot()[0], "morning")
+            with mock.patch.object(publish_gate, "now_kst", return_value=kst(2026, 12, 9, 20, 5)):
+                self.assertEqual(make_short.publish_slot()[0], "evening")
+            self.assertEqual(make_short.publish_slot(prefer="morning")[0], "morning")
+
+    def test_state_file_keeps_the_slot_of_each_upload(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            state = os.path.join(workdir, "recent_quotes.txt")
+            day = kst(2026, 12, 9, 8, 30).date()
+            make_short.record_quote(make_short.find_quote("hugo-night"), state,
+                                    day=day, url="https://youtu.be/morning", slot="morning")
+            self.assertTrue(make_short.published_in_slot(state, "morning", day=day))
+            self.assertFalse(make_short.published_in_slot(state, "evening", day=day))
+            make_short.record_quote(make_short.find_quote("churchill-never-give-in"), state,
+                                    day=day, url="https://youtu.be/evening", slot="evening")
+            self.assertTrue(make_short.published_in_slot(state, "evening", day=day))
+            rows = make_short.read_recent_quotes(state)
+            self.assertEqual([row["slot"] for row in rows], ["evening", "morning"])
+            # 다음 날은 같은 슬롯도 다시 발행한다.
+            self.assertFalse(make_short.published_in_slot(state, "evening",
+                                                          day=kst(2026, 12, 9, 0, 0).date()
+                                                          + timedelta(days=1)))
+
+
 # ---------------------------------------------------------------------------
-# 쇼츠 (08:30 KST)
+# 쇼츠 (오전 08:30 · 저녁 20:00 KST — 슬롯마다 하루 한 번)
 # ---------------------------------------------------------------------------
+SLOTS = (("morning", "오전", "08:30"), ("evening", "저녁", "20:00"))
+
+
 class ShortsGateTests(unittest.TestCase):
     def setUp(self):
-        patcher = mock.patch.object(make_short, "PUBLISH_TARGET", "08:30")
+        patcher = mock.patch.object(make_short, "PUBLISH_SLOTS", SLOTS)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -322,7 +372,7 @@ class ShortsGateTests(unittest.TestCase):
             code = make_short.main(argv)
         return code, buffer.getvalue()
 
-    def test_scheduled_upload_before_eight_thirty_is_skipped(self):
+    def test_scheduled_upload_before_the_first_slot_is_skipped(self):
         with tempfile.TemporaryDirectory() as workdir:
             out = os.path.join(workdir, "short.mp4")
             state = os.path.join(workdir, "recent_quotes.txt")
@@ -334,16 +384,15 @@ class ShortsGateTests(unittest.TestCase):
                                          now=kst(2026, 12, 9, 8, 29))
             self.assertEqual(code, 0)
             self.assertIn("[Skip] 쇼츠 |", output)
-            self.assertIn("08:30 KST 전", output)
+            self.assertIn("오전 목표 시각 08:30 KST 전", output)
             self.assertFalse(os.path.exists(out))
 
-    def test_scheduled_upload_after_eight_thirty_renders(self):
+    def test_morning_slot_renders_at_eight_thirty(self):
         with tempfile.TemporaryDirectory() as workdir:
             out = os.path.join(workdir, "short.mp4")
             state = os.path.join(workdir, "recent_quotes.txt")
             with mock.patch.object(make_short, "render", side_effect=fake_render), \
-                    mock.patch.object(make_short, "upload_video", side_effect=fake_upload), \
-                    mock.patch.object(make_short, "record_quote"):
+                    mock.patch.object(make_short, "upload_video", side_effect=fake_upload):
                 code, output = self._run(["--upload", "--quote-id", "hugo-night",
                                           "--out", out, "--no-bgm",
                                           "--quote-state", state],
@@ -351,14 +400,15 @@ class ShortsGateTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertNotIn("[Skip]", output)
             self.assertTrue(os.path.exists(out))
+            self.assertEqual(make_short.read_recent_quotes(state)[0]["slot"], "morning")
 
-    def test_scheduled_upload_skips_when_already_published(self):
+    def test_the_same_slot_is_skipped_after_publishing(self):
         with tempfile.TemporaryDirectory() as workdir:
             out = os.path.join(workdir, "short.mp4")
             state = os.path.join(workdir, "recent_quotes.txt")
             make_short.record_quote(make_short.find_quote("hugo-night"), state,
                                     day=publish_gate.now_kst(kst(2026, 12, 9, 9, 0)).date(),
-                                    url="https://youtu.be/today")
+                                    url="https://youtu.be/today", slot="morning")
             with mock.patch.object(make_short, "render",
                                    side_effect=AssertionError("must not render")):
                 code, output = self._run(["--upload", "--out", out, "--no-bgm",
@@ -366,15 +416,53 @@ class ShortsGateTests(unittest.TestCase):
                                          now=kst(2026, 12, 9, 9, 0))
             self.assertEqual(code, 0)
             self.assertIn("[Skip]", output)
-            self.assertIn("이미 발행했습니다", output)
+            self.assertIn("오전 편은 이미 발행했습니다", output)
 
-    def test_manual_upload_before_eight_thirty_runs(self):
+    def test_evening_slot_runs_after_the_morning_one(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            out = os.path.join(workdir, "short.mp4")
+            state = os.path.join(workdir, "recent_quotes.txt")
+            make_short.record_quote(make_short.find_quote("hugo-night"), state,
+                                    day=publish_gate.now_kst(kst(2026, 12, 9, 9, 0)).date(),
+                                    url="https://youtu.be/morning", slot="morning")
+            with mock.patch.object(make_short, "render", side_effect=fake_render), \
+                    mock.patch.object(make_short, "upload_video", side_effect=fake_upload):
+                code, output = self._run(["--upload", "--quote-id", "churchill-never-give-in",
+                                          "--out", out, "--no-bgm",
+                                          "--quote-state", state],
+                                         now=kst(2026, 12, 9, 20, 0))
+            self.assertEqual(code, 0)
+            self.assertNotIn("[Skip]", output)
+            self.assertIn("저녁", output)
+            self.assertEqual(make_short.read_recent_quotes(state)[0]["slot"], "evening")
+
+    def test_missing_the_morning_publishes_the_evening_once(self):
+        """오전을 놓치고 저녁이 되면 그날은 저녁 한 편만 나간다(두 편을 몰아 올리지 않는다)."""
         with tempfile.TemporaryDirectory() as workdir:
             out = os.path.join(workdir, "short.mp4")
             state = os.path.join(workdir, "recent_quotes.txt")
             with mock.patch.object(make_short, "render", side_effect=fake_render), \
-                    mock.patch.object(make_short, "upload_video", side_effect=fake_upload), \
-                    mock.patch.object(make_short, "record_quote"):
+                    mock.patch.object(make_short, "upload_video", side_effect=fake_upload):
+                code, output = self._run(["--upload", "--quote-id", "hugo-night",
+                                          "--out", out, "--no-bgm",
+                                          "--quote-state", state],
+                                         now=kst(2026, 12, 9, 21, 0))
+                self.assertEqual(code, 0)
+                self.assertNotIn("[Skip]", output)
+                # 한 시간 뒤 다시 도는 예약 실행은 같은 저녁 슬롯을 또 올리지 않는다.
+                code, output = self._run(["--upload", "--out", out, "--no-bgm",
+                                          "--quote-state", state],
+                                         now=kst(2026, 12, 9, 22, 0))
+            self.assertEqual(code, 0)
+            self.assertIn("저녁 편은 이미 발행했습니다", output)
+            self.assertEqual(len(make_short.read_recent_quotes(state)), 1)
+
+    def test_manual_upload_before_the_first_slot_runs(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            out = os.path.join(workdir, "short.mp4")
+            state = os.path.join(workdir, "recent_quotes.txt")
+            with mock.patch.object(make_short, "render", side_effect=fake_render), \
+                    mock.patch.object(make_short, "upload_video", side_effect=fake_upload):
                 code, output = self._run(["--upload", "--quote-id", "hugo-night",
                                           "--out", out, "--no-bgm",
                                           "--quote-state", state],
@@ -382,7 +470,21 @@ class ShortsGateTests(unittest.TestCase):
                                          env={"GITHUB_EVENT_NAME": "workflow_dispatch"})
             self.assertEqual(code, 0)
             self.assertTrue(os.path.exists(out))
-            self.assertIn("수동 실행", output)
+            self.assertIn("수동 실행(오전)", output)
+
+    def test_manual_run_can_pick_the_evening_slot(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            out = os.path.join(workdir, "short.mp4")
+            state = os.path.join(workdir, "recent_quotes.txt")
+            with mock.patch.object(make_short, "render", side_effect=fake_render), \
+                    mock.patch.object(make_short, "upload_video", side_effect=fake_upload):
+                code, _ = self._run(["--upload", "--slot", "evening",
+                                     "--quote-id", "hugo-night", "--out", out,
+                                     "--no-bgm", "--quote-state", state],
+                                    now=kst(2026, 12, 9, 10, 0),
+                                    env={"GITHUB_EVENT_NAME": "workflow_dispatch"})
+            self.assertEqual(code, 0)
+            self.assertEqual(make_short.read_recent_quotes(state)[0]["slot"], "evening")
 
     def test_local_render_without_upload_is_not_gated(self):
         with tempfile.TemporaryDirectory() as workdir:
@@ -495,7 +597,8 @@ class EntryPointTests(unittest.TestCase):
             result = self._run(["make_short.py", "--upload", "--quote-id", "hugo-night",
                                 "--no-bgm", "--out", out,
                                 "--quote-state", os.path.join(workdir, "state.txt")],
-                               {"SHORTS_TARGET": "23:59", "GITHUB_EVENT_NAME": "schedule"})
+                               {"SHORTS_TARGET": "23:59", "SHORTS_TARGET_EVENING": "23:59",
+                                "GITHUB_EVENT_NAME": "schedule"})
             self.assertEqual(result.returncode, 0, result.stderr[-2000:])
             self.assertIn("[Skip] 쇼츠 |", result.stdout)
             self.assertFalse(os.path.exists(out))

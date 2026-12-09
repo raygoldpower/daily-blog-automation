@@ -65,8 +65,10 @@ def run_capture(argv, env=None):
 
     기본은 수동 실행(workflow_dispatch)으로 본다. 예약 실행 게이트를 시험할 때는
     env={"GITHUB_EVENT_NAME": "schedule"} 처럼 넘긴다.
+    ANTHROPIC_API_KEY 는 기본으로 지워, 테스트가 이 PC의 키로 실제 API를 부르지 않게 한다.
+    클로드 경로를 시험할 때는 env={"ANTHROPIC_API_KEY": "test-key"} 로 넘긴다.
     """
-    merged = {"GITHUB_EVENT_NAME": "workflow_dispatch"}
+    merged = {"GITHUB_EVENT_NAME": "workflow_dispatch", "ANTHROPIC_API_KEY": ""}
     merged.update(env or {})
     buffer = io.StringIO()
     with mock.patch.dict(os.environ, merged), redirect_stdout(buffer):
@@ -894,6 +896,303 @@ class QuoteStateTests(unittest.TestCase):
             self.assertEqual(len(make_short.recent_moods(state)), 2)
 
 
+# ---------------------------------------------------------------------------
+# 클로드 API 로 그 자리에서 쓰는 대본 (호출은 전부 mock — 실제 네트워크 없음)
+# ---------------------------------------------------------------------------
+CLAUDE_SCRIPT = {
+    "author": "헤르만 헤세",
+    "author_en": "Hermann Hesse",
+    "context": "독일 작가 · 『데미안』",
+    "original": "Und jedem Anfang wohnt ein Zauber inne.",
+    "ko": "모든 시작에는 마법이 깃들어 있다.",
+    "story": ["관중이 다 빠진 밤의 트랙", "혼자 남아 스파이크를 묶는다.",
+              "기록은 그대로고 다리는 무겁다.", "그래도 오늘 한 바퀴를 더 돈다.",
+              "숨이 터지는 마지막 코너에서", "내일의 내가 조금 달라진다."],
+    "kill": ["시작하는 사람에게만", "길이 열린다."],
+    "title": "모든 시작에는 마법이 있다",
+    "source": "「계단」 (Stufen)",
+    "mood": "quiet_grit",
+    "keywords": ["시작", "다시", "한 걸음"],
+    "queries": ["running track night", "athlete tying spikes",
+                "runner laps track night", "sprinter last corner",
+                "runner finish line night", "stadium empty dawn"],
+}
+
+
+def claude_json(payload=None):
+    return json.dumps(payload if payload is not None else CLAUDE_SCRIPT, ensure_ascii=False)
+
+
+class ClaudeScriptTests(unittest.TestCase):
+    """ANTHROPIC_API_KEY 가 있으면 실행할 때마다 클로드가 새 대본을 쓴다."""
+
+    ENV = {"ANTHROPIC_API_KEY": "test-key"}
+    DAY = make_short.datetime.date(2026, 12, 10)
+
+    def _response(self, text, status=200):
+        response = mock.MagicMock(status_code=status)
+        response.json.return_value = {"content": [{"type": "text", "text": text}]}
+        response.text = text
+        return response
+
+    def _call(self, payload=None, **kwargs):
+        """generate_quote_with_claude 한 번 — (결과, requests.post mock)."""
+        text = payload if isinstance(payload, str) else claude_json(payload)
+        kwargs.setdefault("day", self.DAY)
+        with mock.patch.dict(os.environ, self.ENV), \
+                mock.patch.object(make_short.requests, "post",
+                                  return_value=self._response(text)) as post:
+            quote = make_short.generate_quote_with_claude([], **kwargs)
+        return quote, post
+
+    # --- 프롬프트 ---------------------------------------------------------
+    def test_system_prompt_carries_the_six_cut_json_schema(self):
+        system = make_short.CLAUDE_SYSTEM_PROMPT
+        for key in ("author", "context", "ko", "story", "kill", "title",
+                    "mood", "queries"):
+            self.assertIn('"%s"' % key, system)
+        # 기획 의도(힘·격려·응원)와 말투 금지(일기장·직역투)가 프롬프트에 있다.
+        for word in ("격려", "응원", "일기장", "직역투"):
+            self.assertIn(word, system)
+        # 화면 규격 숫자가 프롬프트와 코드에서 같아야 한다.
+        self.assertIn(str(make_short.STORY_LINE_CHARS), system)
+        self.assertIn(str(make_short.KILL_LINE_CHARS), system)
+
+    def test_user_prompt_lists_the_recent_people_and_the_slot(self):
+        recent = [{"date": "2026-12-09", "author": "프리드리히 니체", "mood": "quiet_grit"},
+                  {"date": "2026-12-09", "author": "윈스턴 처칠", "mood": "epic_orchestra"}]
+        prompt = make_short.claude_user_prompt(recent, day=self.DAY, slot="evening")
+        self.assertIn("2026-12-10(목) 저녁 편", prompt)
+        self.assertIn("프리드리히 니체", prompt)
+        self.assertIn("윈스턴 처칠", prompt)
+        self.assertIn("다시 쓰지 않는다", prompt)
+        empty = make_short.claude_user_prompt([], day=self.DAY)
+        self.assertIn("최근 기록 없음", empty)
+
+    # --- 호출 방식 ---------------------------------------------------------
+    def test_request_uses_the_same_endpoint_model_and_timeout_as_main(self):
+        quote, post = self._call()
+        self.assertIsNotNone(quote)
+        args, kwargs = post.call_args
+        self.assertEqual(args[0], "https://api.anthropic.com/v1/messages")
+        self.assertEqual(kwargs["headers"]["anthropic-version"], "2023-06-01")
+        self.assertEqual(kwargs["headers"]["x-api-key"], "test-key")
+        self.assertEqual(kwargs["json"]["model"], "claude-sonnet-4-6")
+        self.assertEqual(kwargs["timeout"], 300)
+        self.assertEqual(kwargs["json"]["system"], make_short.CLAUDE_SYSTEM_PROMPT)
+        self.assertEqual(kwargs["json"]["messages"][0]["role"], "user")
+
+    def test_a_fenced_json_answer_is_read(self):
+        text = "대본입니다.\n```json\n" + claude_json() + "\n```\n"
+        quote, _ = self._call(text)
+        self.assertEqual(quote["author"], "헤르만 헤세")
+
+    # --- 결과 → 렌더 스크립트 ---------------------------------------------
+    def test_generated_quote_becomes_a_renderable_six_cut_script(self):
+        quote, _ = self._call()
+        self.assertEqual(quote["id"], "ai-20261210-auto")
+        script = make_short.quote_script(quote)
+        self.assertEqual(script["author"], "헤르만 헤세")
+        self.assertEqual(script["role"], "독일 작가 · 『데미안』")
+        self.assertEqual(script["context"], "「계단」 (Stufen)")
+        self.assertEqual(script["mood"], "quiet_grit")
+        self.assertEqual(script["bgm"], "assets/bgm_quiet_grit.mp3")
+        self.assertEqual(flat(" ".join(script["build_lines"])), flat(CLAUDE_SCRIPT["ko"]))
+        self.assertEqual([len(group) for group in script["body_lines"]], [2, 2, 2])
+        self.assertEqual(script["kill_lines"], CLAUDE_SCRIPT["kill"])
+        self.assertEqual(len(script["queries"]), len(make_short.BEATS))
+        self.assertEqual(len(set(script["queries"])), len(make_short.BEATS))
+        self.assertIn("시작", script["tags"])
+        self.assertEqual(make_short.youtube_title(script),
+                         "모든 시작에는 마법이 있다 — 헤르만 헤세")
+
+    def test_the_slot_is_part_of_the_record_id(self):
+        quote, _ = self._call(slot="morning")
+        self.assertEqual(quote["id"], "ai-20261210-morning")
+
+    def test_unknown_mood_falls_back_to_the_default_instead_of_failing(self):
+        quote, _ = self._call(dict(CLAUDE_SCRIPT, mood="jazz"))
+        self.assertEqual(quote["mood"], make_short.DEFAULT_MOOD)
+
+    def test_fewer_than_six_queries_are_filled_with_mood_scenes(self):
+        quote, _ = self._call(dict(CLAUDE_SCRIPT, queries=["running track night"]))
+        self.assertEqual(len(quote["queries"]), len(make_short.BEATS))
+        self.assertEqual(len(set(quote["queries"])), len(make_short.BEATS))
+
+    # --- 규격 검증 · 보정 · 폴백 -------------------------------------------
+    def test_a_too_long_story_line_gets_one_repair_call(self):
+        broken = dict(CLAUDE_SCRIPT, story=["가나다라마바사아자차카타파하가나다라마바사"] +
+                      CLAUDE_SCRIPT["story"][1:])
+        responses = [self._response(claude_json(broken)), self._response(claude_json())]
+        with mock.patch.dict(os.environ, self.ENV), \
+                mock.patch.object(make_short.requests, "post",
+                                  side_effect=responses) as post:
+            quote = make_short.generate_quote_with_claude([], day=self.DAY)
+        self.assertIsNotNone(quote)
+        self.assertEqual(post.call_count, 2)
+        messages = post.call_args_list[1].kwargs["json"]["messages"]
+        self.assertEqual([item["role"] for item in messages],
+                         ["user", "assistant", "user"])
+        self.assertIn("%d자" % make_short.STORY_LINE_CHARS, messages[-1]["content"])
+        self.assertIn("JSON 하나만", messages[-1]["content"])
+
+    def test_a_still_broken_repair_falls_back_to_the_pool(self):
+        broken = dict(CLAUDE_SCRIPT, kill=["너무 길어서 화면에 다 들어가지 않는 마무리 문장입니다"])
+        responses = [self._response(claude_json(broken)), self._response(claude_json(broken))]
+        with mock.patch.dict(os.environ, self.ENV), \
+                mock.patch.object(make_short.requests, "post", side_effect=responses):
+            self.assertIsNone(make_short.generate_quote_with_claude([], day=self.DAY))
+
+    def test_a_repeated_author_counts_as_a_violation(self):
+        recent = [{"date": "2026-12-09", "author": "헤르만 헤세", "mood": "quiet_grit"}]
+        responses = [self._response(claude_json()), self._response(claude_json())]
+        with mock.patch.dict(os.environ, self.ENV), \
+                mock.patch.object(make_short.requests, "post", side_effect=responses) as post:
+            self.assertIsNone(make_short.generate_quote_with_claude(recent, day=self.DAY))
+        self.assertIn("최근에 쓴 인물",
+                      post.call_args_list[1].kwargs["json"]["messages"][-1]["content"])
+
+    def test_a_kill_line_over_fourteen_characters_is_rejected(self):
+        quote, problems = make_short.ai_quote_from_payload(
+            dict(CLAUDE_SCRIPT, kill=["이 줄은 열네 자를 넘기는 너무 긴 줄입니다", "두 번째"]),
+            day=self.DAY)
+        self.assertTrue(quote["kill"])
+        self.assertTrue([problem for problem in problems if "kill" in problem])
+
+    # --- 실패해도 영상은 나간다 -------------------------------------------
+    def test_without_a_key_no_call_is_made(self):
+        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": ""}), \
+                mock.patch.object(make_short.requests, "post") as post:
+            self.assertIsNone(make_short.generate_quote_with_claude([]))
+        post.assert_not_called()
+
+    def test_an_api_error_returns_none(self):
+        with mock.patch.dict(os.environ, self.ENV), \
+                mock.patch.object(make_short.requests, "post",
+                                  return_value=self._response("overloaded", status=529)):
+            self.assertIsNone(make_short.generate_quote_with_claude([], day=self.DAY))
+
+    def test_a_network_error_returns_none(self):
+        with mock.patch.dict(os.environ, self.ENV), \
+                mock.patch.object(make_short.requests, "post",
+                                  side_effect=RuntimeError("connection reset")):
+            self.assertIsNone(make_short.generate_quote_with_claude([], day=self.DAY))
+
+    def test_an_answer_without_json_returns_none(self):
+        with mock.patch.dict(os.environ, self.ENV), \
+                mock.patch.object(make_short.requests, "post",
+                                  return_value=self._response("죄송합니다. 대본을 쓸 수 없습니다.")):
+            self.assertIsNone(make_short.generate_quote_with_claude([], day=self.DAY))
+
+
+class ClaudeMainTests(unittest.TestCase):
+    """main(): 키가 있으면 클로드, 없거나 실패하면 백업 풀, [Skip] 이면 호출 없음."""
+
+    ENV = {"ANTHROPIC_API_KEY": "test-key"}
+
+    def _response(self, text):
+        response = mock.MagicMock(status_code=200)
+        response.json.return_value = {"content": [{"type": "text", "text": text}]}
+        response.text = text
+        return response
+
+    def test_dry_run_uses_the_generated_script(self):
+        with mock.patch.dict(os.environ, self.ENV), \
+                mock.patch.object(make_short.requests, "post",
+                                  return_value=self._response(claude_json())):
+            code, output = run_capture(["--dry-run"], env=self.ENV)
+        self.assertEqual(code, 0)
+        payload = json.loads(output[output.index("{"):])
+        self.assertEqual(payload["author"], "헤르만 헤세")
+        self.assertEqual(payload["mood"], "quiet_grit")
+        self.assertIn("[AI] 작성: 헤르만 헤세", output)
+
+    def test_a_failed_call_falls_back_to_the_pool(self):
+        with mock.patch.object(make_short.requests, "post",
+                               side_effect=RuntimeError("boom")):
+            code, output = run_capture(["--dry-run"], env=self.ENV)
+        self.assertEqual(code, 0)
+        payload = json.loads(output[output.index("{"):])
+        self.assertIn(payload["author"], [quote["author"] for quote in make_short.QUOTES])
+        self.assertIn("[AI] 실패: boom", output)
+        self.assertIn("[AI] 폴백: 백업 명언 풀", output)
+
+    def test_no_ai_skips_the_api(self):
+        with mock.patch.object(make_short.requests, "post",
+                               side_effect=AssertionError("must not call")):
+            code, output = run_capture(["--dry-run", "--no-ai"], env=self.ENV)
+        self.assertEqual(code, 0)
+        payload = json.loads(output[output.index("{"):])
+        self.assertIn(payload["author"], [quote["author"] for quote in make_short.QUOTES])
+
+    def test_an_explicit_quote_id_skips_the_api(self):
+        with mock.patch.object(make_short.requests, "post",
+                               side_effect=AssertionError("must not call")):
+            code, output = run_capture(["--dry-run", "--quote-id", "hugo-night"], env=self.ENV)
+        self.assertEqual(code, 0)
+        payload = json.loads(output[output.index("{"):])
+        self.assertEqual(payload["author"], "빅토르 위고")
+
+    def test_a_skipped_slot_never_calls_the_api(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            state = os.path.join(workdir, "recent_quotes.txt")
+            slot = make_short.publish_slot()[0]
+            make_short.record_quote(make_short.find_quote("hugo-night"), state,
+                                    day=make_short.datetime.date.today(),
+                                    url="https://youtu.be/today", slot=slot)
+            out = os.path.join(workdir, "short.mp4")
+            with mock.patch.object(make_short.requests, "post",
+                                   side_effect=AssertionError("must not call")):
+                code, output = run_capture(["--upload", "--no-bgm", "--out", out,
+                                            "--quote-state", state], env=self.ENV)
+        self.assertEqual(code, 0)
+        self.assertIn("[Skip]", output)
+        self.assertFalse(os.path.exists(out))
+
+    def test_upload_dry_run_only_prints_the_script(self):
+        """워크플로의 dry_run 입력(대본만 미리보기) — 게이트·렌더·업로드를 건너뛴다."""
+        with tempfile.TemporaryDirectory() as workdir:
+            out = os.path.join(workdir, "short.mp4")
+            state = os.path.join(workdir, "recent_quotes.txt")
+            with mock.patch.object(make_short, "render",
+                                   side_effect=AssertionError("must not render")), \
+                    mock.patch.object(make_short, "upload_video",
+                                      side_effect=AssertionError("must not upload")), \
+                    mock.patch.object(make_short.requests, "post",
+                                      return_value=self._response(claude_json())):
+                code, output = run_capture(["--upload", "--dry-run", "--reels", "--threads",
+                                            "--out", out, "--quote-state", state], env=self.ENV)
+            self.assertEqual(code, 0)
+            self.assertIn("[AI] 작성: 헤르만 헤세", output)
+            self.assertNotIn("[Upload]", output)
+            self.assertFalse(os.path.exists(out))
+            self.assertEqual(make_short.read_recent_quotes(state), [])
+
+    def test_the_generated_quote_is_recorded_after_upload(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            out = os.path.join(workdir, "short.mp4")
+            state = os.path.join(workdir, "recent_quotes.txt")
+            with mock.patch.object(make_short, "render", side_effect=fake_render), \
+                    mock.patch.object(make_short, "upload_video",
+                                      return_value=("https://youtu.be/ai",
+                                                    {"status": {"privacyStatus": "public"}})), \
+                    mock.patch.object(make_short.requests, "post",
+                                      return_value=self._response(claude_json())):
+                code, output = run_capture(["--upload", "--no-bgm", "--out", out,
+                                            "--quote-state", state], env=self.ENV)
+            self.assertEqual(code, 0)
+            self.assertIn("[Upload] https://youtu.be/ai", output)
+            rows = make_short.read_recent_quotes(state)
+            self.assertTrue(rows[0]["id"].startswith("ai-"))
+            self.assertEqual(rows[0]["author"], "헤르만 헤세")
+            self.assertEqual(rows[0]["mood"], "quiet_grit")
+            self.assertEqual(rows[0]["slot"], make_short.publish_slot()[0])
+            with open(os.path.splitext(out)[0] + ".json", encoding="utf-8") as handle:
+                meta = json.load(handle)
+            self.assertTrue(meta["quote_id"].startswith("ai-"))
+            self.assertEqual(meta["author"], "헤르만 헤세")
+
+
 class MainTests(unittest.TestCase):
     def test_dry_run_prints_the_quote_and_caption_without_rendering(self):
         with mock.patch.object(make_short, "render",
@@ -976,12 +1275,13 @@ class MainTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(make_short.read_recent_quotes(state), [])
 
-    def test_second_upload_of_the_day_is_skipped_unless_forced(self):
+    def test_second_upload_in_the_same_slot_is_skipped_unless_forced(self):
         with tempfile.TemporaryDirectory() as workdir:
             state = os.path.join(workdir, "recent_quotes.txt")
+            slot = make_short.publish_slot()[0]
             make_short.record_quote(make_short.find_quote("hugo-night"), state,
                                     day=make_short.datetime.date.today(),
-                                    url="https://youtu.be/today")
+                                    url="https://youtu.be/today", slot=slot)
             out = os.path.join(workdir, "short.mp4")
             with mock.patch.object(make_short, "render",
                                    side_effect=AssertionError("must not render")):

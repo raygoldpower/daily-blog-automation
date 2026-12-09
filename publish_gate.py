@@ -13,6 +13,10 @@ GitHub Actions 의 `schedule` 은 정시에 정확히 돌지 않는다. 같은 �
     중복 발행만 막는다.
   - force: 두 게이트를 모두 건너뛴다.
 
+하루 두 번(오전·저녁) 나가는 스크립트는 `slots` 를 넘겨 슬롯마다 한 번씩 발행한다.
+`slot_of()` 가 지금 문을 연 가장 늦은 슬롯을 고르고, 부르는 쪽은 그 슬롯의 목표
+시각과 '그 슬롯에 오늘 이미 올렸는지'를 게이트에 넘긴다.
+
 이 모듈은 네트워크를 쓰지 않는다. '오늘 이미 발행했는지'는 부르는 쪽이
 Blogger 조회나 상태 파일로 확인해 `published_today` 로 넘긴다.
 """
@@ -69,6 +73,16 @@ def is_after_target(now=None, target=DEFAULT_TARGET):
     return now_kst(now) >= target_datetime(now, target)
 
 
+def slot_of(slots, now=None):
+    """[(키, 'HH:MM'), ...] 가운데 지금 문을 연 가장 늦은 슬롯. 아직 없으면 None.
+
+    오전 슬롯을 놓치고 저녁이 되면 저녁 슬롯만 남는다(두 편을 몰아 올리지 않는다).
+    """
+    current = now_kst(now)
+    opened = [slot for slot in slots if current >= target_datetime(current, slot[1])]
+    return opened[-1] if opened else None
+
+
 def is_scheduled_run(environ=None):
     """예약 실행인가. workflow_dispatch 면 False.
 
@@ -86,7 +100,7 @@ def stamp(value=None):
 
 
 def check_gate(target=DEFAULT_TARGET, *, now=None, published_today=False,
-               force=False, scheduled=True, label="", publish_word="발행"):
+               force=False, scheduled=True, label="", publish_word="발행", slot=""):
     """(실행해도 되는가, 로그 한 줄) 을 돌려준다.
 
     검사 순서는 force → 시각 → 오늘 발행 여부다. 시각에서 걸러지는 실행이
@@ -103,6 +117,7 @@ def check_gate(target=DEFAULT_TARGET, *, now=None, published_today=False,
         scheduled: 예약 실행이면 True, 수동 실행이면 False.
         label: 로그에 붙일 이름 (예: '블로그 1').
         publish_word: 로그에 쓸 동작 이름 (예: '발행', '조회').
+        slot: 하루 두 번 나가는 스크립트의 슬롯 이름 (예: '오전', '저녁'). 로그에만 쓴다.
     """
     current = now_kst(now)
     prefix = ""
@@ -113,9 +128,11 @@ def check_gate(target=DEFAULT_TARGET, *, now=None, published_today=False,
         return True, ("[Run] " + prefix + "force=true — 시각·중복 게이트를 건너뜁니다 (현재 "
                       + stamp(current) + ")")
 
+    slot_prefix = (slot + " ") if slot else ""
+
     if scheduled and current < target_datetime(current, target):
-        return False, ("[Skip] " + prefix + "목표 시각 " + target + " KST 전입니다 (현재 "
-                       + stamp(current) + ")")
+        return False, ("[Skip] " + prefix + slot_prefix + "목표 시각 " + target
+                       + " KST 전입니다 (현재 " + stamp(current) + ")")
 
     state = _resolve(published_today)
     if state is None:
@@ -125,16 +142,18 @@ def check_gate(target=DEFAULT_TARGET, *, now=None, published_today=False,
                        + " — 다음 실행에서 다시 확인합니다 (현재 " + stamp(current) + ")")
 
     if state:
-        return False, ("[Skip] " + prefix + "오늘(" + current.date().isoformat() + ") 이미 "
+        return False, ("[Skip] " + prefix + "오늘(" + current.date().isoformat() + ") "
+                       + (slot + " 편은 " if slot else "") + "이미 "
                        + publish_word + "했습니다 — 다음 실행에서 확인합니다. "
                        + "(force=true 이면 다시 " + publish_word + ")")
 
     if scheduled:
-        return True, ("[Run] " + prefix + "목표 시각 " + target + " KST 지났고 오늘 "
-                      + publish_word + " 전입니다 (현재 " + stamp(current) + ")")
+        return True, ("[Run] " + prefix + slot_prefix + "목표 시각 " + target
+                      + " KST 지났고 오늘 " + publish_word + " 전입니다 (현재 "
+                      + stamp(current) + ")")
 
-    return True, ("[Run] " + prefix + "수동 실행 — 시각 게이트를 건너뜁니다 (현재 "
-                  + stamp(current) + ")")
+    return True, ("[Run] " + prefix + "수동 실행" + ("(" + slot + ")" if slot else "")
+                  + " — 시각 게이트를 건너뜁니다 (현재 " + stamp(current) + ")")
 
 
 def _resolve(value):

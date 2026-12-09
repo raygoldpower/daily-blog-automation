@@ -1,9 +1,13 @@
 """유명 명언 → 20초 스포츠 명언 릴스 (1080x1920, 나레이션 없음).
 
 흐름
-    명언 하나를 고른다(저장소에 큐레이션한 '실제로 남겨진' 명언, 창작·왜곡 없음).
-      - 블로그와 무관하게 매일 독립 실행한다. 요일 회전으로 시작해 최근 쓴
-        명언(id)과 인물(author), 분위기(mood)를 피한다.
+    대본을 정한다.
+      - ANTHROPIC_API_KEY 가 있으면 클로드 API 가 실행할 때마다 최근에 쓰지 않은
+        인물·명언을 골라 번역·본론·킬·제목·사진 검색어를 새로 쓴다(--no-ai 로 끈다).
+      - 키가 없거나 호출·규격 검증이 실패하면 저장소에 큐레이션한 '실제로 남겨진'
+        명언 풀(QUOTES, 창작·왜곡 없음)에서 고른다.
+      - 두 경우 모두 블로그와 무관하게 매일 독립 실행하고, 최근 쓴 명언(id)과
+        인물(author), 분위기(mood)를 피한다.
       - 명언은 운동선수 발언에 한정하지 않는다. 철학자·작가·지도자·과학자·스포츠인의
         유명한 말을 고르되, 화면과 연출은 언제나 스포츠(트랙·코트·체육관·재기)다.
       - 명언마다 mood(따뜻한 피아노 / 웅장한 오케스트라 / 고독한 그릿)가 붙고
@@ -27,27 +31,35 @@
     - 억지 기승전결을 만들지 않는다. 킬 포인트 뒤에는 맺음말 없이 여운만 둔다.
 
 Usage
-    python3 make_short.py --out downloads/short.mp4                 # 오늘의 명언
+    python3 make_short.py --out downloads/short.mp4                 # 오늘의 명언(클로드가 새로 씀)
     python3 make_short.py --dry-run                                 # 고른 명언 + 캡션만 출력
-    python3 make_short.py --list-quotes                             # 명언 풀 전체 보기
+    python3 make_short.py --no-ai --out downloads/short.mp4         # 백업 명언 풀에서 고르기
+    python3 make_short.py --list-quotes                             # 백업 명언 풀 전체 보기
     python3 make_short.py --quote-id churchill-never-give-in --out short.mp4
     python3 make_short.py --mood quiet_grit --out short.mp4         # 분위기 지정
     python3 make_short.py --script script.json --out short.mp4      # 문구 직접 지정
     python3 make_short.py --upload --privacy public --out short.mp4
-    python3 make_short.py --upload --force                          # 오늘 이미 올렸어도 다시
+    python3 make_short.py --upload --force                          # 지금 슬롯에 다시 올리기
+    python3 make_short.py --upload --slot evening                   # 수동으로 저녁 슬롯에 올리기
     python3 make_short.py --upload --reels --out short.mp4          # 유튜브 + 인스타 릴스
     python3 make_short.py --upload --reels --fb-reels --threads    # 유튜브 + 인스타·페북 릴스 + 스레드
 
-같은 날 두 번 올리지 않는다: 업로드에 성공하면 assets/recent_quotes.txt에 그날 날짜와
-명언 id·인물·분위기를 남긴다. --upload 실행에서 오늘 날짜 기록이 이미 있으면 영상을
-만들지 않고 `[Skip] 쇼츠 | 오늘(...) 이미 발행했습니다`를 출력한뒤 exit 0으로 끝난다
-(--force 로 무시). 다음 날 실행은 이 기록을 보고 다른 명언·다른 인물을 고른다.
+같은 날 같은 슬롯을 두 번 올리지 않는다: 업로드에 성공하면 assets/recent_quotes.txt에
+그날 날짜·슬롯(오전/저녁)과 명언 id·인물·분위기를 남긴다. --upload 실행에서 오늘 그
+슬롯 기록이 이미 있으면 영상을 만들지 않고 `[Skip] 쇼츠 | 오늘(...) 오전 편은 이미
+발행했습니다`를 출력한 뒤 exit 0으로 끝난다(--force 로 무시). 다음 실행은 이 기록을
+보고 다른 명언·다른 인물을 고른다.
 
-발행 시각: - 워크플로는 매시간 돌고, 목표 시각(SHORTS_TARGET, 기본 08:30 KST)이
-지난 뒤 오늘 처음 도는 실행만 만든다. 시각 전이면 `[Skip] 쇼츠 | 목표 시각 ...
-전입니다`를 출력하고 exit 0(--force 로 무시, 수동 실행은 시각 게이트를 건넌뛈다).
+발행 시각: - 워크플로는 매시간 돌고, 하루 두 슬롯(오전 SHORTS_TARGET 기본 08:30 KST,
+저녁 SHORTS_TARGET_EVENING 기본 20:00 KST) 가운데 지금 문을 연 가장 늦은 슬롯을 그날
+한 번만 만든다. 시각 전이면 `[Skip] 쇼츠 | 오전 목표 시각 ... 전입니다`를 출력하고
+exit 0(--force 로 무시, 수동 실행은 시각 게이트를 건넌다). 오전을 놓치고 저녁이 되면
+그날은 저녁 한 편만 나간다. 게이트를 먼저 건너므로 매시간 도는 실행 가운데 [Skip] 되는
+회차에는 클로드 API 를 부르지 않는다(실제로 만드는 회차에만 대본을 쓴다).
 
 Environment (all optional)
+    ANTHROPIC_API_KEY                                      대본 실시간 작성(Claude API)
+        (없거나 호출이 실패하면 QUOTES 백업 풀로 내려간다. SHORTS_CLAUDE_MODEL 로 모델 지정)
     UNSPLASH_ACCESS_KEY / PEXELS_API_KEY / PIXABAY_API_KEY  stock photos
     YT_CLIENT_ID / YT_CLIENT_SECRET / YT_REFRESH_TOKEN     upload (YouTube)
     IG_UMSPORTS_USER_ID / IG_UMSPORTS_ACCESS_TOKEN        --reels upload
@@ -81,8 +93,12 @@ import requests
 import publish_gate
 
 DEFAULT_QUOTE_STATE = os.environ.get("SHORTS_QUOTE_STATE", "assets/recent_quotes.txt")
-# 워크플로는 매시간 돌고, 이 시각(한국시간) 이후 오늘 처음 도는 실행만 만든다.
-PUBLISH_TARGET = os.environ.get("SHORTS_TARGET", "08:30")
+# 워크플로는 매시간 돌고, 슬롯마다 그 시각(한국시간)이 지난 뒤 그날 처음 도는 실행만 만든다.
+PUBLISH_TARGET = os.environ.get("SHORTS_TARGET") or "08:30"
+PUBLISH_TARGET_EVENING = os.environ.get("SHORTS_TARGET_EVENING") or "20:00"
+# (키, 이름, 'HH:MM') — 하루 두 슬롯. 키는 상태 파일에, 이름은 로그에 쓴다.
+PUBLISH_SLOTS = (("morning", "오전", PUBLISH_TARGET),
+                 ("evening", "저녁", PUBLISH_TARGET_EVENING))
 DEFAULT_BGM_VOLUME = float(os.environ.get("SHORTS_BGM_VOLUME", "1.0"))
 KST = datetime.timezone(datetime.timedelta(hours=9))
 
@@ -373,9 +389,9 @@ QUOTES = [
                     "waste a lot of it.",
         "ko": "삶이 짧은 것이 아니라, 우리가 그것을 많이 흘려보내는 것이다.",
         "story": ("시간이 없다는 날에도", "스무 분이면 물에 들어간다.",
-                  "짧은 세션도 기록을 남기고", "몸은 그걸 기억한다.",
+                  "짧은 세션도 흔적을 남기고", "몸은 그걸 기억한다.",
                   "그 스무 분이 쌓여", "기록이 된다."),
-        "kill": ("시간은 없어서가 아니라,", "흘려보내서 짧다."),
+        "kill": ("짧은 건 시간이 아니라", "흘려보낸 하루다."),
         "context": "세네카 『삶의 짧음에 대하여』 첫머리.",
         "themes": ["time", "focus", "habit"],
         "queries": ("swimming pool lane", "swimmer training laps",
@@ -393,10 +409,10 @@ QUOTES = [
                     "this, and you will find strength.",
         "ko": "당신은 마음을 다스릴 수 있다. 바깥의 일은 그렇지 않다. 이것을 알면 "
               "힘이 생긴다.",
-        "story": ("바람과 컨디션은 내 몫이 아니다.", "바벨이 무거운 건 정해진 일.",
+        "story": ("바람과 컨디션은 내 몫이 아니다.", "바벨의 무게도 정해져 있다.",
                   "그 앞에서 흔들리는 건", "내가 고를 수 있는 몫이다.",
                   "오늘 하기로 한 훈련을", "끝내는 일에만 집중한다."),
-        "kill": ("내 몫에 집중하면", "흔들리지 않는다."),
+        "kill": ("내 안을 세우면", "바깥은 흔들어도 된다."),
         "context": "마르쿠스 아우렐리우스 『명상록』.",
         "themes": ["focus", "resilience", "mind"],
         "queries": ("gym weights dark", "powerlifting chalk",
@@ -416,7 +432,7 @@ QUOTES = [
         "story": ("같은 루트 앞에서도", "표정이 갈린다.",
                   "누군가는 한계라 하고,", "누군가는 다음 목표라 한다.",
                   "벽은 그대로인데", "잡는 손의 힘이 달라진다."),
-        "kill": ("같은 일도 보는 눈에", "따라 달라진다."),
+        "kill": ("사람을 가르는 건", "벽이 아니라 눈이다."),
         "context": "에픽테토스 『엥키리디온』 5장의 가르침.",
         "themes": ["mind", "resilience", "focus"],
         "queries": ("climbing wall gym", "climber training grip",
@@ -434,9 +450,9 @@ QUOTES = [
                     "the overcoming of it.",
         "ko": "세상은 고통으로 가득하지만, 그것을 이겨내는 사람들로도 가득하다.",
         "story": ("경기에 지고, 몸이 안 따라주고,", "그만두고 싶은 날은 온다.",
-                  "그런 날에도 트랙에 나온 사람은", "상처가 없는 사람이 아니다.",
-                  "완벽해서 남는 사람은", "아무도 없다."),
-        "kill": ("무너진 자리에서", "다시 운동화 끈을", "묶는 사람이다."),
+                  "그런 날에도 트랙에 나오는 건", "상처 없는 몸이 아니다.",
+                  "완벽해서 끝까지 남는", "사람은 없다."),
+        "kill": ("무너진 자리에서", "다시 끈을 묶는 사람들."),
         "context": "헬렌 켈러의 수필 『낙천주의』(1903).",
         "themes": ["resilience", "hope", "courage"],
         "queries": ("running track sunrise", "runner stretching dawn",
@@ -452,7 +468,7 @@ QUOTES = [
         "mood": "warm_piano",
         "original": "Even the darkest night will end and the sun will rise.",
         "ko": "가장 어두운 밤도 끝나고, 해는 뜬다.",
-        "story": ("기록이 안 나오는 날이", "석 달도 넘길 때가 있다.",
+        "story": ("기록이 안 나오는 날이", "석 달을 넘긴 적도 있다.",
                   "그래도 매일 산에 오르면", "감각은 조금씩 돌아온다.",
                   "어두운 구간을 지나면", "능선 위로 해가 뜬다."),
         "kill": ("끝나지 않는", "슬럼프는 없다."),
@@ -473,8 +489,8 @@ QUOTES = [
         "ko": "나를 죽이지 못하는 것은 나를 더 강하게 만든다.",
         "story": ("마지막 라운드에 다리가 떨린다.", "링 위에서 혼자 버티는 시간.",
                   "그 라운드를 넘긴 선수는", "다음 경기에서 덜 흔들린다.",
-                  "버틴 만큼 몸이 자라고,", "맷집도 함께 자란다."),
-        "kill": ("버틴 만큼", "강해진다."),
+                  "그 시간은 근육이 되고", "맷집으로 남는다."),
+        "kill": ("견딘 밤들이", "다음을 견디게 한다."),
         "context": "니체 『우상의 황혼』 잠언 8번.",
         "themes": ["endurance", "resilience", "growth"],
         "queries": ("boxing gym heavy bag", "boxer training sweat",
@@ -493,7 +509,7 @@ QUOTES = [
         "story": ("새 동작은 열 번 넘어지고", "열한 번째에 다시 선다.",
                   "넘어질 때마다 착지가", "조금씩 달라진다.",
                   "넘어진 횟수가 그 동작을", "완성한다."),
-        "kill": ("넘어질 때마다", "몸이 배운다."),
+        "kill": ("잘 실패하는 것도", "실력이다."),
         "context": "베케트의 산문 『Worstward Ho』(1983).",
         "themes": ["failure", "perseverance", "effort"],
         "queries": ("gymnastics gym chalk", "gymnast practice fall",
@@ -530,10 +546,10 @@ QUOTES = [
                     "moments of comfort and convenience, but where he stands at "
                     "times of challenge and controversy.",
         "ko": "사람의 가치는 편안할 때가 아니라, 도전과 논쟁의 한가운데서 드러난다.",
-        "story": ("점수 차가 벌어진 후반,", "벤치를 보지 않고 공을 쫓는지",
-                  "그때 그 사람의 태도가", "그대로 드러난다.",
-                  "편할 때의 실력은 반쪽이고,", "힘들 때의 태도가 나머지다."),
-        "kill": ("힘들 때의 태도가", "그 사람의 실력이다."),
+        "story": ("점수 차가 벌어진 후반에도", "벤치를 보지 않고 공을 쫓는다.",
+                  "그 순간의 선택이", "그 사람을 보여 준다.",
+                  "편할 때의 실력은 반쪽,", "힘들 때가 나머지다."),
+        "kill": ("버티는 순간이", "그 사람의 가치다."),
         "context": "마틴 루서 킹 『사랑의 힘』(1963)의 한 구절.",
         "themes": ["courage", "purpose", "pressure"],
         "queries": ("soccer player warmup", "team huddle pitch",
@@ -551,8 +567,8 @@ QUOTES = [
                     "perspiration.",
         "ko": "천재는 1퍼센트의 영감과 99퍼센트의 땀이다.",
         "story": ("타고난 것만 믿으면", "한 번의 슬럼프에 멈춘다.",
-                  "매일 같은 시간에 들고,", "같은 동작을 반복한 사람은 다르다.",
-                  "쌓인 반복은 배신하지 않고", "기록으로 남는다."),
+                  "매일 같은 시간에 나가", "같은 동작을 되풀이한 사람은 다르다.",
+                  "그 시간이 쌓이면", "기록으로 돌아온다."),
         "kill": ("끝까지 남는 건", "재능이 아니라 땀이다."),
         "context": "에디슨이 1903년 인터뷰에서 한 말.",
         "themes": ["effort", "discipline", "perseverance"],
@@ -572,7 +588,7 @@ QUOTES = [
         "ko": "자전거처럼, 계속 움직여야 균형을 잡는다.",
         "story": ("몸이 무거운 날 하루를 쉬면", "다시 타기가 두 배 힘들다.",
                   "짧게라도 페달을 밟으면", "리듬은 살아난다.",
-                  "균형은 서 있는 동안이 아니라", "움직이는 동안 잡힌다."),
+                  "균형은 서 있을 때가 아니라", "움직일 때 잡힌다."),
         "kill": ("멈추는 순간", "균형부터 잃는다."),
         "context": "아인슈타인이 1930년 아들 에두아르에게 보낸 편지.",
         "themes": ["action", "perseverance", "habit"],
@@ -594,7 +610,7 @@ QUOTES = [
         "story": ("자세 영상만 백 개 저장해도", "몸은 한 뼘도 안 바뀐다.",
                   "물에 들어가 팔을 뻗어 봐야", "어디가 막히는지 안다.",
                   "오늘 한 번의 입수가", "백 번의 영상보다 낫다."),
-        "kill": ("아는 것과 하는 것", "사이가 전부다."),
+        "kill": ("아는 것과 하는 것", "그 사이가 전부다."),
         "context": "괴테 『빌헬름 마이스터의 편력시대』.",
         "themes": ["action", "discipline", "effort"],
         "queries": ("swimming pool blocks", "swimmer underwater turn",
@@ -614,7 +630,7 @@ QUOTES = [
         "story": ("체격이 작은 선수도", "마지막까지 노를 놓지 않는다.",
                   "그 한 번의 스퍼트가", "상대 리듬을 먼저 무너뜨린다.",
                   "힘은 팔이 아니라", "포기하지 않겠다는 마음에서 온다."),
-        "kill": ("버티는 마음이", "결국 힘이다."),
+        "kill": ("끝까지 젓는 쪽이", "이긴다."),
         "context": "간디가 1920년 『영 인디아』에 쓴 글 '칼의 교리'.",
         "themes": ["courage", "resilience", "mind"],
         "queries": ("rowing river dawn", "rower training erg",
@@ -650,8 +666,8 @@ QUOTES = [
         "original": "시련은 있어도 실패는 없다.",
         "ko": "시련은 있어도 실패는 없다.",
         "story": ("첫 하프 마라톤에서", "15km 지점에 멈춰 섰다.",
-                  "그날 안 것은 내 한계 지점이었다.", "숨은 아직 남아 있었다.",
-                  "멈춘 자리에서 다시 뛰면", "그 지점은 한계가 아니게 된다."),
+                  "그날 알게 된 건 한계였고,", "숨은 아직 남아 있었다.",
+                  "다시 뛰기 시작하면", "그 선은 지워진다."),
         "kill": ("멈춘 자리도", "다음 출발점이다."),
         "context": "정주영 현대그룹 창업자의 말로 널리 알려진 문장.",
         "themes": ["perseverance", "courage", "action"],
@@ -668,10 +684,10 @@ QUOTES = [
         "mood": "epic_orchestra",
         "original": "죽고자 하면 살고, 살고자 하면 죽는다.",
         "ko": "죽고자 하면 살고, 살고자 하면 죽는다.",
-        "story": ("체력이 바닥난 마지막 한 발,", "손끝이 흔들린다.",
-                  "한 발만 더 당기겠다는 각오가", "더 빠른 화살을 만든다.",
-                  "결국 과녁을 맞히는 건", "기술이 아니라 각오다."),
-        "kill": ("각오가 화살의", "속도를 바꾼다."),
+        "story": ("체력이 바닥난 마지막 시위,", "손끝이 흔들린다.",
+                  "한 번 더 당기겠다는 마음이", "화살을 앞으로 보낸다.",
+                  "과녁을 맞히는 건", "기술이 아니라 각오다."),
+        "kill": ("끝까지 당기는 쪽이", "살아 돌아온다."),
         "context": "이순신 장군의 『난중일기』에 남은 말.",
         "themes": ["courage", "risk", "purpose"],
         "queries": ("archery range dawn", "archer drawing bow",
@@ -694,10 +710,10 @@ QUOTES = [
               "결승슛을 맡은 26번의 순간에도 놓쳤다. 나는 인생에서 계속, 계속, 또 계속 "
               "실패했다. 그래서 내가 성공한 것이다.",
         "display": "나는 인생에서 계속, 계속, 또 계속 실패했다. 그래서 내가 성공한 것이다.",
-        "story": ("결승슛을 놓친 밤에도", "다음 날 새벽 다시 슛을 던졌다.",
-                  "놓친 기록은 지워지지 않지만", "성공도 그만큼 쌓였다.",
-                  "실패를 세는 동안에도", "그는 코트에 있었다."),
-        "kill": ("실패한 만큼", "성공도 가까워진다."),
+        "story": ("결승슛을 놓친 밤에도", "다음 날 새벽 다시 던졌다.",
+                  "지워지지 않는 기록 위에", "성공도 그만큼 쌓였다.",
+                  "숫자를 세는 동안에도", "그는 코트에 있었다."),
+        "kill": ("실패한 밤들이", "지금의 그를 만들었다."),
         "context": "나이키 'Failure' 광고에서 자신의 실패 기록을 직접 읊은 문장.",
         "themes": ["failure", "perseverance", "effort"],
         "queries": ("basketball player dribbling", "basketball training",
@@ -717,7 +733,7 @@ QUOTES = [
               "하지만 시도하지 않는 것은 받아들일 수 없다.",
         "story": ("기록이 깎일까 봐 미루면", "성장도 멈춘다.",
                   "일단 코트에 올라가 부딪혀야", "내가 뭘 못하는지 안다.",
-                  "실패는 다음 동작의", "출발점일 뿐이다."),
+                  "넘어진 자리는", "다음 동작의 출발점이다."),
         "kill": ("실패는 괜찮다,", "안 하는 것만 문제다."),
         "context": "조던이 여러 인터뷰에서 되풀이한 말.",
         "themes": ["failure", "courage", "action"],
@@ -739,7 +755,7 @@ QUOTES = [
         "story": ("말만 하는 사람과", "오늘 이미 공을 들고 나선 사람.",
                   "한 달 뒤 둘은", "완전히 다른 선수가 된다.",
                   "바라는 사람은 기다리고,", "만드는 사람은 오늘 움직인다."),
-        "kill": ("바라는 사람과", "만드는 사람의 차이다."),
+        "kill": ("바람은 말로 끝나고,", "결과는 손에 남는다."),
         "context": "조던이 자신의 훈련 태도를 설명하며 남긴 말.",
         "themes": ["action", "discipline", "effort"],
         "queries": ("basketball player tunnel", "basketball training",
@@ -758,7 +774,7 @@ QUOTES = [
         "ko": "모든 부정적인 것, 압박과 도전은 나를 더 높이 올려줄 기회일 뿐이다.",
         "story": ("야유가 쏟아지는 자유투 라인.", "숨이 차오른다.",
                   "그 자리에서 숨을 고르는 사람은", "압박을 연습으로 쓴다.",
-                  "많이 던져 본 사람만", "그 자리에서 조용해진다."),
+                  "많이 던져 본 사람만", "그 순간 조용해진다."),
         "kill": ("압박이 클수록", "더 높이 오른다."),
         "context": "코비가 압박을 대하는 태도를 설명하며 한 말.",
         "themes": ["courage", "pressure", "resilience"],
@@ -775,10 +791,10 @@ QUOTES = [
         "mood": "quiet_grit",
         "original": "Great things come from hard work and perseverance. No excuses.",
         "ko": "위대한 일은 노력과 끈기에서 나온다. 변명은 없다.",
-        "story": ("동료들이 일어나기 전 새벽,", "이미 땀에 젖은 셔츠를 갈아입었다.",
+        "story": ("동료들이 일어나기 전 새벽,", "셔츠는 이미 땀에 젖어 있었다.",
                   "아무도 보지 않는 시간이", "차이를 만든다.",
-                  "그 시간이 쌓여", "우승이 된다."),
-        "kill": ("변명 없는 하루가", "실력을 만든다."),
+                  "그 새벽이 쌓여", "우승이 된다."),
+        "kill": ("변명하는 순간", "그 하루는 사라진다."),
         "context": "코비가 '맘바 멘탈리티'를 설명할 때 자주 쓴 문장.",
         "themes": ["effort", "discipline", "perseverance"],
         "queries": ("basketball gym dawn", "basketball training",
@@ -799,7 +815,7 @@ QUOTES = [
         "story": ("아무도 보지 않는 새벽 훈련은", "즐겁지도, 짧지도 않다.",
                   "그래서 거기서 그만두는 사람이", "대부분이다.",
                   "견딘 사람만 링에 오래 선다.", "그게 실력의 차이다."),
-        "kill": ("오늘의 고통이", "내일의 챔피언을 만든다."),
+        "kill": ("그만두지 않은 사람이", "결국 챔피언이다."),
         "context": "알리가 훈련을 견디며 스스로에게 한 말.",
         "themes": ["endurance", "effort", "perseverance"],
         "queries": ("boxing gym", "boxer training",
@@ -816,10 +832,10 @@ QUOTES = [
         "original": "It isn't the mountains ahead to climb that wear you out; "
                     "it's the pebble in your shoe.",
         "ko": "너를 지치게 하는 것은 눈앞의 큰 산이 아니라, 신발 속의 작은 돌멩이다.",
-        "story": ("큰 부상보다 무너뜨리는 건", "매일 대충 넘긴 준비,",
-                  "미뤄 둔 작은 관리다.", "붕대 감기를 대충 하면",
-                  "경기에서 그 손이 먼저 풀린다.", "작은 걸 먼저 챙긴다."),
-        "kill": ("작은 걸 대충 하면", "큰 경기에서 무너진다."),
+        "story": ("큰 부상보다 먼저 무너뜨리는 건", "매일 흘려 넘긴 준비다.",
+                  "미뤄 둔 작은 관리,", "대충 감은 붕대가",
+                  "경기장에서 제일 먼저", "그 손목을 놓는다."),
+        "kill": ("큰 산은 그대로여도", "돌은 뺄 수 있다."),
         "context": "알리가 어려움의 정체를 짚으며 남긴 말.",
         "themes": ["focus", "patience", "habit"],
         "queries": ("boxing gym", "boxer training",
@@ -859,7 +875,7 @@ QUOTES = [
         "story": ("숨이 턱까지 차오르는 마지막 바퀴,", "다들 속도를 줄인다.",
                   "그 지점에서 보폭을", "한 뼘 더 넓힌다.",
                   "그 한 뼘을 견딘 몸이", "다음 기록을 만든다."),
-        "kill": ("한 걸음 더", "밀어붙인 사람이 이긴다."),
+        "kill": ("그 한 걸음이", "한계를 옮긴다."),
         "context": "배니스터가 4분의 벽을 깬 뒤 한 말.",
         "themes": ["endurance", "effort", "resilience"],
         "queries": ("running track dusk", "runner mid race",
@@ -878,8 +894,8 @@ QUOTES = [
         "ko": "달리고 싶다면 1마일을 뛰어라. 다른 삶을 겪고 싶다면 마라톤을 뛰어라.",
         "story": ("삼십 킬로를 넘기면", "몸보다 마음이 먼저 꺾인다.",
                   "그 지점을 지나야", "다른 사람이 된다.",
-                  "그 너머는 뛰어 본 사람만", "알 수 있다."),
-        "kill": ("그 벽을 넘은 사람만", "아는 세계가 있다."),
+                  "그 너머는 말로", "배울 수 없다."),
+        "kill": ("그 벽을 넘은 사람만", "다른 삶을 산다."),
         "context": "자토펙이 마라톤의 의미를 설명하며 한 말.",
         "themes": ["endurance", "journey", "running"],
         "queries": ("marathon road dawn", "runner early miles",
@@ -900,8 +916,8 @@ QUOTES = [
               "사랑이다.",
         "story": ("양말 공을 차던 아이는", "매일 벽을 향해 패스를 반복했다.",
                   "화려함의 바탕은", "지독한 기본기였다.",
-                  "재능은 시작일 뿐이고,", "반복이 나머지를 만든다."),
-        "kill": ("기본기 없는 재능은", "오래가지 못한다."),
+                  "재능은 시작일 뿐이고,", "나머지는 연습이다."),
+        "kill": ("기본은 지루하다.", "그 지루함이 전부다."),
         "context": "펠레가 성공의 조건을 정리해 남긴 말.",
         "themes": ["effort", "love", "perseverance"],
         "queries": ("soccer player dribbling", "soccer training",
@@ -921,9 +937,9 @@ QUOTES = [
         "ko": "누구나 꿈이 있다. 하지만 꿈을 현실로 만들려면 엄청난 결심과 헌신, "
               "자기 절제와 노력이 필요하다.",
         "story": ("큰 무대를 앞둔 날에도", "모래주머니를 차고 뛰었다.",
-                  "꿈은 결심한 날이 아니라", "그 다음 날들로 만들어진다.",
+                  "꿈은 결심으로 끝나지 않고", "그 뒤의 하루들로 자란다.",
                   "자기 절제가 쌓인 만큼", "무대가 가까워진다."),
-        "kill": ("꿈은 결심만으로", "현실이 되지 않는다."),
+        "kill": ("꿈은 말한 날이 아니라", "지킨 날에 온다."),
         "context": "오언스가 꿈과 노력에 대해 남긴 말.",
         "themes": ["discipline", "dream", "effort"],
         "queries": ("athletics track", "sprinter start",
@@ -941,9 +957,9 @@ QUOTES = [
                     "farther you get.",
         "ko": "어떤 것에도 한계를 정할 수 없다. 더 크게 꿈꿀수록 더 멀리 간다.",
         "story": ("생일에도 크리스마스에도", "그는 물속에 있었다.",
-                  "한계는 남이 정해 둔 선일 뿐,", "기록은 매일 다시 그었다.",
-                  "더 크게 꿈꾼 만큼", "더 멀리 갔다."),
-        "kill": ("한계를 정하는 순간", "성장도 멈춘다."),
+                  "한계는 남이 그어 둔 선이고,", "기록은 매일 다시 썼다.",
+                  "꿈이 큰 만큼", "레인이 길어졌다."),
+        "kill": ("한계는 정하는 순간", "생긴다."),
         "context": "펠프스가 올림픽을 앞두고 한 말.",
         "themes": ["dream", "limits", "courage"],
         "queries": ("swimmer butterfly stroke", "swimmer training",
@@ -961,9 +977,9 @@ QUOTES = [
         "ko": "프로가 되려면 재능 이상의 노력이 필요하다. 호날두는 지금도 자신의 "
               "재능을 넘어서는 노력을 한다.",
         "story": ("왼발 오른발 슈팅 천 개를", "매일 반복했다.",
-                  "그 시간이 재능 위에", "차곡차곡 쌓였다.",
-                  "지금도 훈련장에 마지막까지", "남는 사람이다."),
-        "kill": ("재능 위에 얹은 반복이", "프로를 만든다."),
+                  "그 시간이 하나하나", "실력 위에 쌓였다.",
+                  "지금도 마지막까지", "훈련장에 남는다."),
+        "kill": ("재능을 넘어선 만큼", "프로로 선다."),
         "context": "가디언 단독 인터뷰(2019)에서 호날두를 보며 한 말.",
         "themes": ["effort", "discipline", "growth"],
         "queries": ("soccer player dribbling", "soccer training",
@@ -2369,7 +2385,7 @@ def download(url, out_path, timeout=60):
 # ---------------------------------------------------------------------------
 # 최근 명언 기록 (같은 명언·같은 인물이 연달아 나오지 않게 한다)
 # ---------------------------------------------------------------------------
-RECENT_HEADER = ("# 최근 사용한 명언 (최신이 위) — 날짜 · id · 인물 · 분위기 · 영상 URL")
+RECENT_HEADER = ("# 최근 사용한 명언 (최신이 위) — 날짜 · id · 인물 · 분위기 · 영상 URL · 슬롯")
 STATE_LINE_LIMIT = 80
 
 
@@ -2399,6 +2415,7 @@ def read_recent_quotes(state_file=None):
                     "author": parts[2] if len(parts) > 2 else "",
                     "mood": parts[3] if len(parts) > 3 else "",
                     "url": parts[4] if len(parts) > 4 else "",
+                    "slot": parts[5] if len(parts) > 5 else "",
                 })
     except OSError:
         pass
@@ -2425,8 +2442,8 @@ def recent_moods(state_file=None, limit=2):
     return moods
 
 
-def record_quote(quote, state_file=None, day=None, url=""):
-    """명언을 쓴 날짜를 기록한다(맨 위에 추가). 업로드에 성공한 뒤에만 부른다."""
+def record_quote(quote, state_file=None, day=None, url="", slot=""):
+    """명언을 쓴 날짜·슬롯을 기록한다(맨 위에 추가). 업로드에 성공한 뒤에만 부른다."""
     day = day or today_kst()
     path = _state_path(state_file)
     rows = read_recent_quotes(state_file)
@@ -2434,14 +2451,16 @@ def record_quote(quote, state_file=None, day=None, url=""):
     rows = [row for row in rows if row["id"] != quote_id]
     rows.insert(0, {"date": day.isoformat(), "id": quote_id,
                     "author": str(quote.get("author") or ""),
-                    "mood": mood_of(quote), "url": str(url or "")})
+                    "mood": mood_of(quote), "url": str(url or ""),
+                    "slot": str(slot or "")})
     rows = rows[:STATE_LINE_LIMIT]
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with open(path, "w", encoding="utf-8") as handle:
         handle.write(RECENT_HEADER + "\n")
         for row in rows:
             handle.write("\t".join([row["date"], row["id"], row["author"],
-                                    row["mood"], row["url"]]).rstrip("\t") + "\n")
+                                    row["mood"], row["url"],
+                                    row.get("slot") or ""]).rstrip("\t") + "\n")
     return path
 
 
@@ -2449,6 +2468,368 @@ def already_published_today(state_file=None, day=None):
     """오늘 날짜로 올린 기록이 있는지."""
     day = (day or today_kst()).isoformat()
     return any(row["date"] == day for row in read_recent_quotes(state_file))
+
+
+def published_in_slot(state_file=None, slot="", day=None):
+    """오늘 그 슬롯(morning/evening)으로 올린 기록이 있는지."""
+    day = (day or today_kst()).isoformat()
+    return any(row["date"] == day and (row.get("slot") or "") == slot
+               for row in read_recent_quotes(state_file))
+
+
+def publish_slot(now=None, prefer=""):
+    """이번 차례의 (키, 이름, 'HH:MM').
+
+    아직 어떤 슬롯도 열리지 않았으면 첫 슬롯을 돌려주고, 시각 게이트가 [Skip] 으로 막는다.
+    prefer 로 슬롯을 직접 고르면(수동 실행) 시각과 상관없이 그 슬롯으로 만든다.
+    """
+    if prefer:
+        for slot in PUBLISH_SLOTS:
+            if slot[0] == prefer:
+                return slot
+        raise SystemExit("알 수 없는 슬롯입니다: " + str(prefer))
+    opened = publish_gate.slot_of([(slot[0], slot[2]) for slot in PUBLISH_SLOTS], now=now)
+    if opened is None:
+        return PUBLISH_SLOTS[0]
+    for slot in PUBLISH_SLOTS:
+        if slot[0] == opened[0]:
+            return slot
+    return PUBLISH_SLOTS[-1]
+
+
+# ---------------------------------------------------------------------------
+# Claude API 로 그 자리에서 새 대본 쓰기
+# ---------------------------------------------------------------------------
+# 실행할 때마다 클로드가 최근에 쓰지 않은 인물·명언을 골라 번역·본론·킬·제목·사진
+# 검색어를 새로 쓴다(같은 33편을 돌려쓰지 않는다). 아래 QUOTES 는 API 키가 없거나
+# 호출·검증이 실패했을 때만 쓰는 백업이다.
+# main.py 의 generate_with_claude 와 같은 엔드포인트·모델·타임아웃을 쓴다.
+CLAUDE_API_URL = "https://api.anthropic.com/v1/messages"
+CLAUDE_API_VERSION = "2023-06-01"
+CLAUDE_MODEL = os.environ.get("SHORTS_CLAUDE_MODEL") or "claude-sonnet-4-6"
+CLAUDE_TIMEOUT = 300
+CLAUDE_MAX_TOKENS = 2000
+CLAUDE_TEMPERATURE = 0.7
+CLAUDE_HISTORY_LINES = 40      # 프롬프트에 넣는 최근 기록 줄 수(중복 회피)
+CLAUDE_KO_CHARS = MAX_LINE_CHARS * MAX_BUILD_LINES      # 1컷 명언 번역 85자
+CLAUDE_SYSTEM_PROMPT = """당신은 유엠스포츠(@umsportskorea)의 세로형 쇼츠(31초, 6컷) 대본 작가다.
+실존 인물이 실제로 남긴 명언 하나를 골라, 스포츠 장면과 이어 6컷 대본을 쓴다.
+
+[이 영상의 목적]
+명언과 대입해서 영상을 보는 이들에게 힘을 주고, 격려하고, 힘이 되어주는 응원의 글귀를 선물한다.
+정보를 전하는 영상이 아니다. 오늘 지친 사람이 이 31초를 보고 다시 한 번 해볼 마음을 먹게 하는 것이 목적이다.
+
+[명언 고르기]
+- 실존 인물이 실제로 남긴 말만 쓴다. 창작하거나 각색해서 새 말을 만들지 않는다.
+- 철학자, 작가, 과학자, 예술가, 지도자, 운동선수, 코치 등 분야를 가리지 않는다. 스포츠인만 고르지 않는다.
+- 뜻이 분명하고 오늘의 시청자에게 바로 와닿는 것. 지나치게 뻔한 것보다 진심이 느껴지는 것을 고른다.
+- 최근 영상에 쓴 인물·명언은 다시 쓰지 않는다. 아래 [최근 사용] 목록을 반드시 확인한다.
+- 인물 이름은 한국어 표기로 쓴다(예: 마르쿠스 아우렐리우스).
+
+[말투]
+- 자연스러운 한국어. 소리 내어 읽었을 때 어색하지 않아야 한다.
+- 일기장 말투 금지: "나는 오늘 ~했다"처럼 자기 하루를 고백하는 문장을 쓰지 않는다.
+- 같은 단어·어미를 기계적으로 반복하지 않는다. 모든 줄이 "~한다"로 끝나면 안 된다.
+- 영어 직역투 금지: "~하는 것은 중요하다", "~하게 만든다" 같은 번역체를 쓰지 않는다.
+- 시청자에게 말을 건다. "당신"은 꼭 필요한 때 한 번만. 가르치려 들지 말고 옆에서 응원한다.
+- 스포츠 장면은 구체적인 동작으로 쓴다(예: "하프라인을 다시 밟았다", "마지막 100m에서 어깨를 열었다").
+  뻔한 응원 문구("최선을 다하자")로 채우지 않는다.
+
+[6컷 구성]
+1컷 intro(5.5초): 인물 소개 + 명언 전문. 화면에는 이름과 번역문만 올라간다.
+2컷 body_1(5초): 명언의 뜻을 여는 두 줄. 어떤 순간인지 장면을 세운다.
+3컷 body_2(5초): 그 뜻이 가장 아픈 지점 — 흔들리고 포기하고 싶은 순간.
+4컷 body_3(5초): 그 지점을 넘는 선택과 반복.
+5컷 kill(5.5초): 앞 이야기를 힘 있게 정리하며 시청자를 응원하는 한 마디.
+6컷 linger(5초): 자막 없음. "당신의 도전을 응원합니다."만 나온다(대본에 쓰지 않는다).
+
+[출력 형식]
+아래 키를 가진 JSON 객체 하나만 출력한다. 설명·인사말·코드블록 표시를 붙이지 않는다.
+
+{
+  "author": "인물 이름 (한국어)",
+  "author_en": "인물 이름 영문 표기 (모르면 빈 문자열)",
+  "context": "인물 직함·시대 한 줄 (예: 로마 철학자 · 스토아)",
+  "original": "명언 원문 (원어, 아는 경우)",
+  "ko": "명언의 한국어 번역 — 1컷용, 공백 포함 85자 이내, 화면에서 최대 5줄",
+  "story": ["2컷 1줄", "2컷 2줄", "3컷 1줄", "3컷 2줄", "4컷 1줄", "4컷 2줄"],
+  "kill": ["5컷 1줄", "5컷 2줄"],
+  "title": "유튜브·릴스 제목 (한국어, 30자 이내)",
+  "source": "출전 한 줄 (예: 『명상록』 5권 16절, 모르면 빈 문자열)",
+  "mood": "warm_piano | epic_orchestra | quiet_grit",
+  "keywords": ["핵심 낱말", "핵심 낱말", "핵심 낱말"],
+  "queries": ["영문 검색어 1", "영문 검색어 2", "영문 검색어 3", "영문 검색어 4", "영문 검색어 5", "영문 검색어 6"]
+}
+
+[길이 규칙 — 화면에 그대로 올라간다. 넘기면 다시 써야 한다]
+- ko: 공백 포함 85자 이내. 17자 안팎에서 끊어 읽어도 자연스러운 문장.
+- story: 정확히 6줄. 각 줄 공백 포함 20자 이내. 두 줄이 한 컷이다.
+- kill: 정확히 2줄. 각 줄 공백 포함 14자 이내. 가장 큰 글씨로 나온다.
+- title: 30자 이내. 인물 이름은 넣지 않는다(영상 제목이 "제목 — 인물"로 붙는다).
+
+[mood 고르기]
+- warm_piano: 위로·격려·다시 일어남 (따뜻한 피아노)
+- epic_orchestra: 한계 돌파·결의·승부 (웅장한 오케스트라)
+- quiet_grit: 고독한 훈련·인내·버팀 (절제된 첼로와 피아노)
+명언의 결에 맞는 하나만 고른다.
+
+[queries — 사진 검색어 6개]
+- 순서: intro · body_1 · body_2 · body_3 · kill · linger.
+- 영문 3~5단어. 실제 스톡 사진(Pexels·Unsplash)에서 검색되는 흔한 표현.
+- 그 컷의 장면과 맞는 구체적 동작·장소: "sprinter starting blocks", "boxer wrapping hands",
+  "swimmer flip turn", "marathon runner rain", "stadium tunnel empty".
+- 여섯 개는 서로 다른 장면. 도시·풍경·건물 사진이 나올 검색어("city skyline" 등)는 쓰지 않는다.
+- 무료 스톡에 흔한 종목(달리기·수영·복싱·역도·농구·축구·사이클·체조·등산) 쪽으로 고른다.
+"""
+
+
+def claude_api_key():
+    return str(os.environ.get("ANTHROPIC_API_KEY") or "").strip()
+
+
+def _recent_entry_line(row):
+    """최근 기록 한 줄 — 프롬프트에 넣을 '날짜 · 인물(id) · 분위기'.
+
+    id 는 백업 풀의 영문 표기라 명언이 무엇이었는지 힌트가 된다(hugo-night 등).
+    """
+    if isinstance(row, dict):
+        name = str(row.get("author") or "")
+        quote_id = str(row.get("id") or "")
+        if name and quote_id and not quote_id.startswith("ai-"):
+            name = "%s (%s)" % (name, quote_id)
+        parts = [str(row.get("date") or ""), name, str(row.get("mood") or "")]
+        title = _normalize_space(row.get("title") or "")
+        if title:
+            parts.append(title)
+    else:
+        parts = [str(row or "")]
+    return " · ".join(part for part in parts if part).strip()
+
+
+def claude_user_prompt(recent_entries=(), day=None, slot=""):
+    """클로드에게 보내는 이번 회차 요청. 최근에 쓴 인물 목록을 함께 넘긴다."""
+    day = day or today_kst()
+    weekday = "월화수목금토일"[day.weekday()]
+    label = dict((key, name) for key, name, _ in PUBLISH_SLOTS).get(slot or "")
+    when = "%s(%s) %s 편" % (day.isoformat(), weekday, label or "자동")
+    lines = []
+    for row in recent_entries or ():
+        line = _recent_entry_line(row)
+        if line:
+            lines.append("- " + line)
+    lines = lines[:CLAUDE_HISTORY_LINES]
+    history = "\n".join(lines) if lines else "- (최근 기록 없음 — 어떤 인물이든 좋다)"
+    return ("오늘은 %s이다.\n\n"
+            "[최근 사용 — 이 인물·명언은 다시 쓰지 않는다]\n%s\n\n"
+            "위 규칙대로 새 명언 하나를 골라 JSON 하나만 출력한다."
+            % (when.strip(), history))
+
+
+def claude_repair_prompt(problems):
+    """규격을 어긴 초안을 한 번만 고쳐 달라고 할 때 보내는 문장."""
+    lines = "\n".join("- " + str(problem) for problem in problems)
+    return ("방금 출력이 아래 규격을 어겼다.\n%s\n\n"
+            "고친 전체 JSON 하나만 다시 출력한다. 다른 말은 쓰지 않는다. "
+            "글자 수를 줄일 때는 문장을 억지로 자르지 말고 뜻이 살아 있게 다시 쓴다."
+            % lines)
+
+
+def _claude_text(system, messages, timeout=CLAUDE_TIMEOUT, api_key="",
+                 max_tokens=CLAUDE_MAX_TOKENS):
+    """Claude Messages API 한 번 호출 → 본문 텍스트(main.py 와 같은 방식)."""
+    key = api_key or claude_api_key()
+    if not key:
+        raise RuntimeError("ANTHROPIC_API_KEY 가 없습니다.")
+    response = requests.post(
+        CLAUDE_API_URL,
+        headers={
+            "x-api-key": key,
+            "anthropic-version": CLAUDE_API_VERSION,
+            "content-type": "application/json",
+        },
+        json={
+            "model": CLAUDE_MODEL,
+            "max_tokens": max_tokens,
+            "temperature": CLAUDE_TEMPERATURE,
+            "system": system,
+            "messages": messages,
+        },
+        timeout=timeout,
+    )
+    if response.status_code != 200:
+        raise RuntimeError("Claude error: " + str(response.status_code) + " "
+                           + str(response.text)[:200])
+    blocks = response.json().get("content") or []
+    text = "".join(str(block.get("text") or "") for block in blocks
+                   if isinstance(block, dict) and block.get("type") == "text")
+    if not text.strip():
+        raise RuntimeError("Claude 응답이 비었습니다.")
+    return text
+
+
+def parse_claude_json(text):
+    """응답에서 JSON 객체 하나를 꺼낸다(코드블록·앞뒤 설명을 걷어 낸다)."""
+    raw = str(text or "").strip()
+    raw = re.sub(r"^```[a-zA-Z]*\s*", "", raw)
+    raw = re.sub(r"\s*```$", "", raw).strip()
+    start = raw.find("{")
+    if start < 0:
+        raise ValueError("JSON 객체를 찾지 못했습니다")
+    try:
+        payload, _ = json.JSONDecoder().raw_decode(raw[start:])
+    except ValueError:
+        raise ValueError("JSON 을 읽지 못했습니다: " + _short_error(raw[start:start + 120]))
+    if not isinstance(payload, dict):
+        raise ValueError("JSON 이 객체가 아닙니다")
+    return payload
+
+
+def _claude_lines(value):
+    """모델이 준 줄 묶음(문자열 / 목록 / 목록의 목록)을 평평한 줄 목록으로."""
+    items = []
+    if isinstance(value, str):
+        items = re.split(r"\r?\n+|\s+/\s+", value)
+    else:
+        for item in value or ():
+            if isinstance(item, (list, tuple)):
+                items.extend(item)
+            else:
+                items.append(item)
+    lines = []
+    for item in items:
+        text = _normalize_space(str(item or "")).strip(" -·")
+        if text:
+            lines.append(text)
+    return lines
+
+
+def ai_quote_check(quote):
+    """대본이 화면 규격(줄 수·글자 수)에 맞는지 본다. 문제 목록을 돌려준다."""
+    problems = []
+    if not quote.get("author"):
+        problems.append("author 가 비었습니다")
+    if not quote.get("ko"):
+        problems.append("ko(명언 번역)가 비었습니다")
+    else:
+        if len(quote["ko"]) > CLAUDE_KO_CHARS:
+            problems.append("ko 가 %d자입니다(최대 %d자)" % (len(quote["ko"]), CLAUDE_KO_CHARS))
+        try:
+            fit_quote_lines(quote["ko"])
+        except ValueError:
+            problems.append("ko 가 1컷 %d줄(한 줄 %d자) 안에 들어가지 않습니다: %s"
+                            % (MAX_BUILD_LINES, MAX_LINE_CHARS, quote["ko"]))
+    story = list(quote.get("story") or ())
+    if len(story) != MAX_STORY_LINES:
+        problems.append("story 는 %d줄이어야 합니다(지금 %d줄)"
+                        % (MAX_STORY_LINES, len(story)))
+    for line in story:
+        if len(line) > STORY_LINE_CHARS:
+            problems.append("story 줄이 %d자를 넘습니다: '%s' (%d자)"
+                            % (STORY_LINE_CHARS, line, len(line)))
+    kill = list(quote.get("kill") or ())
+    if not kill:
+        problems.append("kill 이 비었습니다")
+    for line in kill:
+        if len(line) > KILL_LINE_CHARS:
+            problems.append("kill 줄이 %d자를 넘습니다: '%s' (%d자)"
+                            % (KILL_LINE_CHARS, line, len(line)))
+    if len(kill) > MAX_KILL_LINES:
+        problems.append("kill 은 %d줄까지만 됩니다(지금 %d줄)" % (MAX_KILL_LINES, len(kill)))
+    return problems
+
+
+def ai_quote_from_payload(data, day=None, slot="", recent_authors=()):
+    """클로드가 준 JSON → 명언 풀(QUOTES)과 같은 모양의 항목 + 문제 목록.
+
+    문제가 있어도 읽을 수 있는 값은 모두 채워 돌려준다(보정 요청에 쓰기 위해서).
+    """
+    day = day or today_kst()
+    data = data if isinstance(data, dict) else {}
+    author = _normalize_space(data.get("author") or "")
+    role = _normalize_space(data.get("context") or "")
+    ko = _normalize_space(data.get("ko") or "")
+    story = _claude_lines(data.get("story"))
+    kill = _claude_lines(data.get("kill"))
+    mood = data.get("mood") if data.get("mood") in MOODS else DEFAULT_MOOD
+    title = _normalize_space(data.get("title") or "")
+    queries = [query for query in _claude_lines(data.get("queries")) if query]
+    keywords = [word for word in _claude_lines(data.get("keywords")) if word][:4]
+    quote = {
+        "id": "ai-%s-%s" % (day.strftime("%Y%m%d"), slot or "auto"),
+        "author": author,
+        "author_en": _normalize_space(data.get("author_en") or ""),
+        "role": role,
+        "original": _normalize_space(data.get("original") or ""),
+        "ko": ko,
+        "story": tuple(story),
+        "kill": tuple(kill),
+        # 캡션의 배경 한 줄은 출전(source). 없으면 비워 둔다.
+        "context": _normalize_space(data.get("source") or ""),
+        "mood": mood,
+        "title": title or _normalize_space(" ".join(kill or story[:2])),
+        "keywords": keywords,
+        "themes": [],
+        "queries": tuple(align_beat_queries(queries, mood=mood)[:len(BEATS)]),
+        "ai": True,
+    }
+    problems = ai_quote_check(quote)
+    authors = {str(name) for name in (recent_authors or ()) if str(name).strip()}
+    if author and author in authors:
+        problems.append("최근에 쓴 인물입니다: " + author)
+    return quote, problems
+
+
+def generate_quote_with_claude(recent_entries=(), day=None, slot="",
+                               timeout=CLAUDE_TIMEOUT):
+    """최근 기록을 피해 새 명언·대본을 클로드에게 받는다.
+
+    성공하면 QUOTES 항목과 같은 모양의 dict, 실패하면 None(부르는 쪽이 백업 풀을 쓴다).
+    규격 위반은 한 번만 보정 요청을 보내고, 그래도 안 맞으면 포기한다(영상은 백업으로 나간다).
+    """
+    key = claude_api_key()
+    if not key:
+        print("[AI] Skip (no ANTHROPIC_API_KEY)", flush=True)
+        return None
+    day = day or today_kst()
+    # 프롬프트에 보여 준 만큼만 중복으로 본다(모델이 볼 수 없는 기록을 위반으로 잡지 않는다).
+    entries = list(recent_entries or ())[:CLAUDE_HISTORY_LINES]
+    authors = []
+    for row in entries:
+        name = row.get("author") if isinstance(row, dict) else ""
+        if name and name not in authors:
+            authors.append(name)
+    messages = [{"role": "user", "content": claude_user_prompt(entries, day=day, slot=slot)}]
+    try:
+        draft = _claude_text(CLAUDE_SYSTEM_PROMPT, messages, timeout=timeout, api_key=key)
+    except Exception as exc:
+        print("[AI] 실패: " + _short_error(exc), flush=True)
+        return None
+    try:
+        payload = parse_claude_json(draft)
+    except ValueError as exc:
+        print("[AI] 실패: " + _short_error(exc), flush=True)
+        return None
+    quote, problems = ai_quote_from_payload(payload, day=day, slot=slot,
+                                            recent_authors=authors)
+    if problems:
+        print("[AI] 보정 1회: " + " / ".join(problems), flush=True)
+        messages = messages + [
+            {"role": "assistant", "content": draft},
+            {"role": "user", "content": claude_repair_prompt(problems)},
+        ]
+        try:
+            fixed = _claude_text(CLAUDE_SYSTEM_PROMPT, messages, timeout=timeout, api_key=key)
+            quote, problems = ai_quote_from_payload(parse_claude_json(fixed), day=day,
+                                                    slot=slot, recent_authors=authors)
+        except Exception as exc:
+            print("[AI] 보정 실패: " + _short_error(exc), flush=True)
+            return None
+        if problems:
+            print("[AI] 보정 뒤에도 규격 위반: " + " / ".join(problems), flush=True)
+            return None
+    print("[AI] 작성: %s — %s" % (quote.get("author") or "", quote.get("title") or ""),
+          flush=True)
+    return quote
 
 
 # ---------------------------------------------------------------------------
@@ -3303,6 +3684,10 @@ def build_parser():
                         help="최근 쓴 명언 기록 파일 (default: %s)" % DEFAULT_QUOTE_STATE)
     parser.add_argument("--force", action="store_true",
                         help="오늘 이미 올렸어도 다시 만들고 올린다")
+    parser.add_argument("--slot", choices=[slot[0] for slot in PUBLISH_SLOTS],
+                        help="수동 실행에서 기록할 슬롯을 직접 고른다 (기본: 지금 문을 연 슬롯)")
+    parser.add_argument("--no-ai", action="store_true",
+                        help="클로드 API 로 새로 쓰지 않고 백업 명언 풀에서 고른다")
     parser.add_argument("--reels", action="store_true",
                         help="also publish the same MP4 as an Instagram Reel "
                              "(needs IG_UMSPORTS_USER_ID / IG_UMSPORTS_ACCESS_TOKEN)")
@@ -3315,8 +3700,12 @@ def build_parser():
     return parser
 
 
-def _chosen_script(args):
-    """--script / --quote-id / --mood / 자동 선택 순서로 오늘의 명언을 정한다."""
+def _chosen_script(args, slot=None):
+    """--script / --quote-id / --mood / 클로드 API / 백업 풀 순서로 오늘의 대본을 정한다.
+
+    키(ANTHROPIC_API_KEY)가 있고 --no-ai 가 없으면 클로드가 그 자리에서 새로 쓴다.
+    클로드 호출·검증이 실패하면 최근 기록을 피하는 백업 명언 풀(QUOTES)로 내려간다.
+    """
     if args.script:
         return load_script(args.script)
     if args.quote_id:
@@ -3326,6 +3715,12 @@ def _chosen_script(args):
             args.mood,
             recent=recent_quote_ids(args.quote_state),
             recent_authors=recent_authors(args.quote_state)))
+    if not getattr(args, "no_ai", False):
+        quote = generate_quote_with_claude(
+            read_recent_quotes(args.quote_state), slot=slot[0] if slot else "")
+        if quote:
+            return quote_script(quote)
+        print("[AI] 폴백: 백업 명언 풀에서 고릅니다", flush=True)
     return quote_script(quote_for(
         recent=recent_quote_ids(args.quote_state),
         recent_authors=recent_authors(args.quote_state),
@@ -3344,22 +3739,27 @@ def main(argv=None):
         } for quote in QUOTES], ensure_ascii=False, indent=2))
         return 0
 
-    script = _chosen_script(args)
+    # 게이트를 먼저 건넌다. 매시간 도는 실행 대부분은 여기서 [Skip] 으로 끝나므로,
+    # 클로드 API 를 부르는 일은 실제로 영상을 만드는 회차에만 일어난다.
+    slot = publish_slot(prefer=args.slot) if args.upload else None
+    if not args.dry_run and args.upload and not args.force:
+        allowed = publish_gate.apply_gate(
+            slot[2],
+            published_today=lambda: published_in_slot(args.quote_state, slot[0]),
+            scheduled=publish_gate.is_scheduled_run(),
+            label="쇼츠",
+            slot=slot[1],
+        )
+        if not allowed:
+            return 0
+        print("[Slot] %s %s KST" % (slot[1], slot[2]), flush=True)
+
+    script = _chosen_script(args, slot=slot)
     total = float(args.seconds or DURATION)
     title = youtube_title(script)
     print("[Quote] %s — %s (%s)" % (script.get("title") or "",
                                     script.get("author") or "",
                                     script.get("mood_label") or ""))
-
-    if not args.dry_run and args.upload and not args.force:
-        allowed = publish_gate.apply_gate(
-            PUBLISH_TARGET,
-            published_today=lambda: already_published_today(args.quote_state),
-            scheduled=publish_gate.is_scheduled_run(),
-            label="쇼츠",
-        )
-        if not allowed:
-            return 0
 
     bgm = None if args.no_bgm else resolve_local_image(args.bgm or script.get("bgm") or "")
     if not args.no_bgm and not bgm:
@@ -3428,7 +3828,8 @@ def main(argv=None):
                                  script.get("tags", []), privacy=args.privacy)
         print("[Upload] " + url + " (" + data["status"]["privacyStatus"] + ")")
         # 업로드에 성공한 뒤에만 기록한다(다음 날 다른 명언을 고르도록).
-        saved = record_quote(script, args.quote_state, url=url)
+        saved = record_quote(script, args.quote_state, url=url,
+                             slot=slot[0] if slot else "")
         print("[State] " + script.get("id", "") + " -> " + saved)
         # 같은 영상을 인스타 릴스·페이스북 릴스·스레드로도 올린다. 각 플랫폼 업로드는
         # 서로 격리해서, 한 곳이 실패해도 유튜브 결과와 나머지 플랫폼을 막지 않는다.
