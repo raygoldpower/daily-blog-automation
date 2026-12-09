@@ -8,18 +8,20 @@
         유명한 말을 고르되, 화면과 연출은 언제나 스포츠(트랙·코트·체육관·재기)다.
       - 명언마다 mood(따뜻한 피아노 / 웅장한 오케스트라 / 고독한 그릿)가 붙고
         그 mood의 BGM·색보정·비네트·사진 검색어가 함께 따라간다.
-    -> 네 박자(총 20초, 크로스페이드 0.5초)
-        intro  4.3s   인물 소개 (SPORTS QUOTE / 이름 / 한 줄 소개)
-        build  5.2s   명언의 앞부분 — 빌드업
-        kill   7.0s   명언의 킬 포인트 — 가장 크게. 설명도 교훈도 덧붙이지 않는다
-        linger 3.5s   글자 없음. 이미지와 BGM, 작은 @umsportskorea 워터마크만 남긴다
+    -> 다섯 박자(총 30초, 크로스페이드 0.5초) — 한 편의 글이 소리 내어 읽히듯 이어진다
+        intro  4.5s   인물 소개 (UM SPORTS / 이름 / 직함·출전)
+        build  6.0s   명언 전문 — 번역문을 반으로 자르지 않고 자연스러운 줄바꿈으로 한 번에
+        story  6.5s   그 명언이 스포츠·훈련에서 왜 진짜인지 받아서 풀어 주는 이야기
+        kill   6.5s   이야기를 받아 꽂히는 핵심 한 줄 (명언의 나머지 반쪽이 아니다)
+        linger 6.5s   UM SPORTS 휘호 + "당신의 도전을 응원합니다." (한글 '유엠스포츠' 없이)
     -> 컷마다 무료 스톡 실사 사진(스포츠 장면) + 느린 Ken Burns 줌 + 크로스페이드
     -> 자막은 저장소 동봉 Pretendard ExtraBold로 PIL에서 그려 투명 PNG로 얹는다
     -> BGM은 mood별 트랙(assets/bgm_*.mp3)만. AI 음성 없음.
 
 원칙
     - 명언은 창작·왜곡하지 않는다. QUOTES의 문장은 실제 발언이고,
-      화면에 올리는 문구(build + kill)는 그 번역문에서 잘라 쓴 부분만 쓴다.
+      build 컷에 올리는 문구는 그 번역문(ko) 전체다. 2·4컷으로 반토막 내지 않는다.
+      story·kill은 명언의 뜻을 스포츠로 풀어 주려고 새로 쓴 연출 문구다(명언으로 표기하지 않는다).
     - 영상에는 말소리가 없다. 사진과 글자, 음악이 전부다.
     - 억지 기승전결을 만들지 않는다. 킬 포인트 뒤에는 맺음말 없이 여운만 둔다.
 
@@ -92,9 +94,12 @@ BGM_PEAK_LIMIT = 0.97    # true peak 방어(리미터)
 ACT_GAP = 0.5            # 컷 사이 크로스페이드(초)
 BEATS = ("intro", "build", "story", "kill", "linger")
 BEAT_SECONDS = (4.5, 6.0, 6.5, 6.5, 6.5)  # 합 30초 — 이야기 흐름과 응원 여운까지 넉넉하게
-MAX_LINE_CHARS = 17      # 화면 한 줄 길이
-MAX_BUILD_LINES = 3      # build 컷에 올리는 최대 줄 수
-MAX_KILL_LINES = 4       # kill 컷에 올리는 최대 줄 수
+MAX_LINE_CHARS = 17      # 화면 한 줄 길이 (build)
+MAX_BUILD_LINES = 5      # build 컷에 올리는 최대 줄 수 — 명언 전문이 잘리지 않을 만큼
+STORY_LINE_CHARS = 20    # story 컷 한 줄 길이 (글자가 작아 조금 더 들어간다)
+MAX_STORY_LINES = 5      # story 컷에 올리는 최대 줄 수
+KILL_LINE_CHARS = 14     # kill 컷 한 줄 길이 (가장 큰 글씨라 짧게 끊는다)
+MAX_KILL_LINES = 3       # kill 컷에 올리는 최대 줄 수
 MAX_PART_LINES = MAX_KILL_LINES   # --script 로 온 문구를 나눌 때의 한 컷 최대 줄 수
 MAX_QUOTE_WIDTH = 940    # 좌우 70px 여백 사이 사용 폭
 MIN_FONT_SIZE, MAX_FONT_SIZE = 48, 92
@@ -277,13 +282,15 @@ def mood_bgm(quote):
 #   role     한 줄 소개
 #   mood     warm_piano · epic_orchestra · quiet_grit
 #   original 원문. 확인된 원문이 없으면 빈 문자열
-#   ko       번역 전문(설명란에 그대로 싣는다)
-#   build    화면 build 컷에 올리는 앞부분: ko에서 잘라낸 연속 구간
-#   kill     화면 kill 컷에 올리는 킬 포인트: build 뒤에 바로 이어지는 구간
+#   ko       번역 전문(설명란에 그대로 싣고, build 컷에 그대로 올린다)
+#   display  화면 build 컷에 올릴 문구. 없으면 ko 전문을 쓴다. 아주 긴 명언만
+#            문장이 끊기지 않는 선에서 앞뒤를 덜어 낸다(설명란은 ko 전문 그대로).
+#   story    build 명언의 뜻을 스포츠·훈련으로 이어 주는 3~4줄(새로 쓴 연출 문구)
+#   kill     story를 받아 꽂히는 핵심 한 줄(새로 쓴 연출 문구)
 #   context  이 말이 나온 자리(설명란 한 줄)
 #   themes   결(설명·검색용)
 #   queries  스포츠 장면 사진 검색어 다섯 개 — intro · build · story · kill · linger 순서
-#            (story는 그 편의 STORY_BEATS가 말하는 운동과 같은 종목으로 고른다)
+#            (story 컷 사진은 그 편 이야기가 말하는 운동과 같은 종목으로 고른다)
 #   title    유튜브 제목용 핵심 구절
 #   keywords 설명란 핵심 키워드
 QUOTES = [
@@ -298,8 +305,8 @@ QUOTES = [
                     "convictions of honour and good sense.",
         "ko": "크든 작든, 어떤 일에도 결코 굴하지 마라. 결코, 결코, 결코. "
               "명예와 양심에 어긋나는 일이 아니라면 결코 굴하지 마라.",
-        "build": "크든 작든, 어떤 일에도",
-        "kill": "결코 굴하지 마라.",
+        "story": ("전반에 두 골을 내주고도", "선수들은 유니폼을 고쳐 입었다.", "경기는 아직 끝나지 않았다."),
+        "kill": ("무너진 뒤에", "다시 서는 팀이 이긴다."),
         "context": "1941년 10월 29일 해로우 스쿨 연설. '결코 굴하지 마라'로 남은 문장.",
         "themes": ["perseverance", "courage", "resilience"],
         "queries": ("stadium tunnel players", "soccer player sprint",
@@ -317,8 +324,8 @@ QUOTES = [
                     "it is because we do not dare that they are difficult.",
         "ko": "일이 어려워서 시작하지 못하는 것이 아니다. 시작하지 않아서 "
               "그 일이 어려워지는 것이다.",
-        "build": "일이 어려워서 시작하지 못하는 것이 아니다.",
-        "kill": "시작하지 않아서 그 일이 어려워지는 것이다.",
+        "story": ("러닝화 끈을 묶기 전이", "가장 무겁고 귀찮은 순간이다.", "한 발만 내딛으면 절반은 온다."),
+        "kill": ("미룰수록 일은", "더 어려워진다."),
         "context": "세네카가 루킬리우스에게 보낸 편지 104번.",
         "themes": ["courage", "action", "fear"],
         "queries": ("running track dawn", "athlete lacing shoes",
@@ -335,8 +342,8 @@ QUOTES = [
         "original": "It is not that we have a short time to live, but that we "
                     "waste a lot of it.",
         "ko": "삶이 짧은 것이 아니라, 우리가 그것을 많이 흘려보내는 것이다.",
-        "build": "삶이 짧은 것이 아니라,",
-        "kill": "우리가 그것을 많이 흘려보내는 것이다.",
+        "story": ("시간이 없다는 날에도", "스무 분이면 물에 들어간다.", "그 스무 분이 쌓여 기록이 된다."),
+        "kill": ("시간은 없어서가 아니라,", "흘려보내서 짧다."),
         "context": "세네카 『삶의 짧음에 대하여』 첫머리.",
         "themes": ["time", "focus", "habit"],
         "queries": ("swimming pool lane", "swimmer training laps",
@@ -354,8 +361,8 @@ QUOTES = [
                     "this, and you will find strength.",
         "ko": "당신은 마음을 다스릴 수 있다. 바깥의 일은 그렇지 않다. 이것을 알면 "
               "힘이 생긴다.",
-        "build": "당신은 마음을 다스릴 수 있다. 바깥의 일은 그렇지 않다.",
-        "kill": "이것을 알면 힘이 생긴다.",
+        "story": ("바람과 컨디션은 내 몫이 아니다.", "내가 정할 수 있는 건", "오늘 하기로 한 훈련을 끝내는 일."),
+        "kill": ("내 몫에 집중하면", "흔들리지 않는다."),
         "context": "마르쿠스 아우렐리우스 『명상록』.",
         "themes": ["focus", "resilience", "mind"],
         "queries": ("gym weights dark", "powerlifting chalk",
@@ -372,8 +379,8 @@ QUOTES = [
         "original": "Men are disturbed not by things, but by the views which they "
                     "take of them.",
         "ko": "사람을 흔드는 것은 일이 아니라, 그 일을 보는 생각이다.",
-        "build": "사람을 흔드는 것은 일이 아니라,",
-        "kill": "그 일을 보는 생각이다.",
+        "story": ("같은 루트 앞에서도", "누군가는 한계라 하고,", "누군가는 다음 목표라 한다."),
+        "kill": ("같은 일도 보는 눈에", "따라 달라진다."),
         "context": "에픽테토스 『엥키리디온』 5장의 가르침.",
         "themes": ["mind", "resilience", "focus"],
         "queries": ("climbing wall gym", "climber training grip",
@@ -390,12 +397,12 @@ QUOTES = [
         "original": "Although the world is full of suffering, it is full also of "
                     "the overcoming of it.",
         "ko": "세상은 고통으로 가득하지만, 그것을 이겨내는 사람들로도 가득하다.",
-        "build": "세상은 고통으로 가득하지만,",
-        "kill": "그것을 이겨내는 사람들로도 가득하다.",
+        "story": ("경기에 지고, 몸이 안 따라주고,", "그만두고 싶은 날은 누구에게나 온다.", "하지만 끝까지 남는 사람은", "상처가 없는 사람이 아니다."),
+        "kill": ("무너진 자리에서", "다시 운동화 끈을", "묶는 사람이다."),
         "context": "헬렌 켈러의 수필 『낙천주의』(1903).",
         "themes": ["resilience", "hope", "courage"],
         "queries": ("running track sunrise", "runner stretching dawn",
-                    "runner knee taping", "runner crossing finish",
+                    "runner recovery run track", "runner crossing finish",
                     "runner warmup track"),
         "title": "고통을 이겨내는 사람들",
         "keywords": ["위로", "회복", "사람"],
@@ -407,8 +414,8 @@ QUOTES = [
         "mood": "warm_piano",
         "original": "Even the darkest night will end and the sun will rise.",
         "ko": "가장 어두운 밤도 끝나고, 해는 뜬다.",
-        "build": "가장 어두운 밤도 끝나고,",
-        "kill": "해는 뜬다.",
+        "story": ("기록이 안 나오는 날이", "석 달도 넘길 때가 있다.", "그래도 매일 나가면 감각은 돌아온다."),
+        "kill": ("끝나지 않는", "슬럼프는 없다."),
         "context": "빅토르 위고 『레 미제라블』에 나오는 문장.",
         "themes": ["hope", "resilience", "time"],
         "queries": ("trail runner mountain", "trail runner climbing hill",
@@ -424,8 +431,8 @@ QUOTES = [
         "mood": "quiet_grit",
         "original": "What does not kill me makes me stronger.",
         "ko": "나를 죽이지 못하는 것은 나를 더 강하게 만든다.",
-        "build": "나를 죽이지 못하는 것은",
-        "kill": "나를 더 강하게 만든다.",
+        "story": ("마지막 라운드에 다리가 떨려도", "버틴 만큼 몸은 자란다.", "그 선수가 링에서 덜 흔들린다."),
+        "kill": ("버틴 만큼", "강해진다."),
         "context": "니체 『우상의 황혼』 잠언 8번.",
         "themes": ["endurance", "resilience", "growth"],
         "queries": ("boxing gym heavy bag", "boxer training sweat",
@@ -441,8 +448,8 @@ QUOTES = [
         "mood": "quiet_grit",
         "original": "Try again. Fail again. Fail better.",
         "ko": "또 시도해라. 또 실패해라. 더 잘 실패해라.",
-        "build": "또 시도해라. 또 실패해라.",
-        "kill": "더 잘 실패해라.",
+        "story": ("새 동작은 열 번 넘어지고", "열한 번째에 다시 선다.", "넘어진 횟수가 그 동작을 완성한다."),
+        "kill": ("넘어질 때마다", "몸이 배운다."),
         "context": "베케트의 산문 『Worstward Ho』(1983).",
         "themes": ["failure", "perseverance", "effort"],
         "queries": ("gymnastics gym chalk", "gymnast practice fall",
@@ -458,8 +465,8 @@ QUOTES = [
         "mood": "warm_piano",
         "original": "You may encounter many defeats, but you must not be defeated.",
         "ko": "패배를 여러 번 겪어도, 패배자가 되지는 마라.",
-        "build": "패배를 여러 번 겪어도,",
-        "kill": "패배자가 되지는 마라.",
+        "story": ("예선에서 탈락한 날에도", "오늘 진 건 이 한 경기뿐이다.", "내일 다시 트랙에 서면 된다."),
+        "kill": ("지는 날은 있어도", "진 사람은 아니다."),
         "context": "마야 안젤로가 인터뷰에서 남긴 말.",
         "themes": ["failure", "resilience", "courage"],
         "queries": ("running track rain", "runner hill repeats",
@@ -477,8 +484,8 @@ QUOTES = [
                     "moments of comfort and convenience, but where he stands at "
                     "times of challenge and controversy.",
         "ko": "사람의 가치는 편안할 때가 아니라, 도전과 논쟁의 한가운데서 드러난다.",
-        "build": "사람의 가치는 편안할 때가 아니라,",
-        "kill": "도전과 논쟁의 한가운데서 드러난다.",
+        "story": ("점수 차가 벌어진 후반,", "벤치를 보지 않고 공을 쫓는지", "그때 그 사람이 드러난다."),
+        "kill": ("힘들 때의 태도가", "그 사람의 실력이다."),
         "context": "마틴 루서 킹 『사랑의 힘』(1963)의 한 구절.",
         "themes": ["courage", "purpose", "pressure"],
         "queries": ("soccer player warmup", "team huddle pitch",
@@ -495,8 +502,8 @@ QUOTES = [
         "original": "Genius is one percent inspiration and ninety-nine percent "
                     "perspiration.",
         "ko": "천재는 1퍼센트의 영감과 99퍼센트의 땀이다.",
-        "build": "천재는 1퍼센트의 영감과",
-        "kill": "99퍼센트의 땀이다.",
+        "story": ("타고난 것만 믿으면", "한 번의 슬럼프에 멈춘다.", "매일 반복한 사람은 다르다."),
+        "kill": ("끝까지 남는 건", "재능이 아니라 땀이다."),
         "context": "에디슨이 1903년 인터뷰에서 한 말.",
         "themes": ["effort", "discipline", "perseverance"],
         "queries": ("gym weights floor", "athlete sweat towel",
@@ -513,8 +520,8 @@ QUOTES = [
         "original": "It is the same with people as it is with riding a bike. Only "
                     "when moving can one comfortably maintain one's balance.",
         "ko": "자전거처럼, 계속 움직여야 균형을 잡는다.",
-        "build": "자전거처럼,",
-        "kill": "계속 움직여야 균형을 잡는다.",
+        "story": ("몸이 무거운 날 하루를 쉬면", "다시 타기가 두 배 힘들다.", "짧게 움직여도 리듬은 살아난다."),
+        "kill": ("멈추는 순간", "균형부터 잃는다."),
         "context": "아인슈타인이 1930년 아들 에두아르에게 보낸 편지.",
         "themes": ["action", "perseverance", "habit"],
         "queries": ("cycling road sunrise", "cyclist climbing hill",
@@ -532,8 +539,8 @@ QUOTES = [
                     "nicht genug zu wollen, man muss auch tun.",
         "ko": "아는 것만으로는 부족하다. 적용해야 한다. 바라는 것만으로는 부족하다. "
               "해야 한다.",
-        "build": "아는 것만으로는 부족하다. 적용해야 한다.",
-        "kill": "바라는 것만으로는 부족하다. 해야 한다.",
+        "story": ("자세 영상만 백 개 저장해도", "몸은 한 뼘도 안 바뀐다.", "오늘 물에 들어가 봐야 안다."),
+        "kill": ("아는 것과 하는 것", "사이가 전부다."),
         "context": "괴테 『빌헬름 마이스터의 편력시대』.",
         "themes": ["action", "discipline", "effort"],
         "queries": ("swimming pool blocks", "swimmer underwater turn",
@@ -550,8 +557,8 @@ QUOTES = [
         "original": "Strength does not come from physical capacity. It comes from "
                     "an indomitable will.",
         "ko": "힘은 몸에서 나오지 않는다. 굴하지 않는 의지에서 나온다.",
-        "build": "힘은 몸에서 나오지 않는다.",
-        "kill": "굴하지 않는 의지에서 나온다.",
+        "story": ("체격이 작은 선수도", "마지막까지 포기하지 않으면", "상대 리듬을 먼저 무너뜨린다."),
+        "kill": ("버티는 마음이", "결국 힘이다."),
         "context": "간디가 1920년 『영 인디아』에 쓴 글 '칼의 교리'.",
         "themes": ["courage", "resilience", "mind"],
         "queries": ("rowing river dawn", "rower training erg",
@@ -567,8 +574,8 @@ QUOTES = [
         "mood": "warm_piano",
         "original": "Do not let what you cannot do interfere with what you can do.",
         "ko": "할 수 없는 것이 할 수 있는 일을 가로막게 하지 마라.",
-        "build": "할 수 없는 것이",
-        "kill": "할 수 있는 일을 가로막게 하지 마라.",
+        "story": ("비가 와서 코트를 못 쓰는 날", "실내에서 자유투 백 개를 던진다.", "안 되는 이유보다 되는 일을 고른다."),
+        "kill": ("오늘 할 수 있는 일", "하나면 충분하다."),
         "context": "존 우든 감독이 선수들에게 남긴 말.",
         "themes": ["focus", "growth", "effort"],
         "queries": ("basketball gym morning", "basketball free throws",
@@ -584,8 +591,8 @@ QUOTES = [
         "mood": "epic_orchestra",
         "original": "시련은 있어도 실패는 없다.",
         "ko": "시련은 있어도 실패는 없다.",
-        "build": "시련은 있어도",
-        "kill": "실패는 없다.",
+        "story": ("첫 하프 마라톤에서", "15km 지점에 멈춰 섰다.", "그날 안 것은 내 한계 지점이었다."),
+        "kill": ("멈춘 자리도", "다음 출발점이다."),
         "context": "정주영 현대그룹 창업자의 말로 널리 알려진 문장.",
         "themes": ["perseverance", "courage", "action"],
         "queries": ("marathon start line", "runner early miles",
@@ -601,8 +608,8 @@ QUOTES = [
         "mood": "epic_orchestra",
         "original": "죽고자 하면 살고, 살고자 하면 죽는다.",
         "ko": "죽고자 하면 살고, 살고자 하면 죽는다.",
-        "build": "죽고자 하면 살고,",
-        "kill": "살고자 하면 죽는다.",
+        "story": ("체력이 바닥난 마지막 한 발,", "한 발만 더 당기겠다는 각오가", "더 빠른 화살을 만든다."),
+        "kill": ("각오가 화살의", "속도를 바꾼다."),
         "context": "이순신 장군의 『난중일기』에 남은 말.",
         "themes": ["courage", "risk", "purpose"],
         "queries": ("archery range dawn", "archer drawing bow",
@@ -624,8 +631,9 @@ QUOTES = [
         "ko": "나는 커리어에서 9,000개가 넘는 슛을 놓쳤다. 경기에서 거의 300번 졌다. "
               "결승슛을 맡은 26번의 순간에도 놓쳤다. 나는 인생에서 계속, 계속, 또 계속 "
               "실패했다. 그래서 내가 성공한 것이다.",
-        "build": "나는 인생에서 계속, 계속, 또 계속 실패했다.",
-        "kill": "그래서 내가 성공한 것이다.",
+        "display": "나는 인생에서 계속, 계속, 또 계속 실패했다. 그래서 내가 성공한 것이다.",
+        "story": ("결승슛을 놓친 밤에도", "다음 날 새벽 다시 슛을 던졌다.", "놓친 기록만큼 성공도 쌓였다."),
+        "kill": ("실패한 만큼", "성공도 가까워진다."),
         "context": "나이키 'Failure' 광고에서 자신의 실패 기록을 직접 읊은 문장.",
         "themes": ["failure", "perseverance", "effort"],
         "queries": ("basketball player dribbling", "basketball training",
@@ -643,8 +651,8 @@ QUOTES = [
                     "But I can't accept not trying.",
         "ko": "나는 실패를 받아들일 수 있다. 누구나 무언가에 실패한다. "
               "하지만 시도하지 않는 것은 받아들일 수 없다.",
-        "build": "누구나 무언가에 실패한다.",
-        "kill": "하지만 시도하지 않는 것은 받아들일 수 없다.",
+        "story": ("기록이 깎일까 봐 미루면", "성장도 멈춘다.", "일단 코트에 올라가 부딪혀야 안다."),
+        "kill": ("실패는 괜찮다,", "안 하는 것만 문제다."),
         "context": "조던이 여러 인터뷰에서 되풀이한 말.",
         "themes": ["failure", "courage", "action"],
         "queries": ("basketball player defense", "basketball training",
@@ -662,8 +670,8 @@ QUOTES = [
                     "others make it happen.",
         "ko": "어떤 사람은 일이 일어나길 바란다. 어떤 사람은 일어나길 빌기만 하고, "
               "어떤 사람은 일어나게 만든다.",
-        "build": "어떤 사람은 일어나길 빌기만 하고,",
-        "kill": "어떤 사람은 일어나게 만든다.",
+        "story": ("말만 하는 사람과", "오늘 이미 공을 들고 나선 사람.", "한 달 뒤 둘은 완전히 다르다."),
+        "kill": ("바라는 사람과", "만드는 사람의 차이다."),
         "context": "조던이 자신의 훈련 태도를 설명하며 남긴 말.",
         "themes": ["action", "discipline", "effort"],
         "queries": ("basketball player tunnel", "basketball training",
@@ -680,8 +688,8 @@ QUOTES = [
         "original": "Everything negative — pressure, challenges — is all an "
                     "opportunity for me to rise.",
         "ko": "모든 부정적인 것, 압박과 도전은 나를 더 높이 올려줄 기회일 뿐이다.",
-        "build": "모든 부정적인 것, 압박과 도전은",
-        "kill": "나를 더 높이 올려줄 기회일 뿐이다.",
+        "story": ("야유가 쏟아지는 자유투 라인.", "그 자리에서 숨을 고르는 사람은", "압박을 연습으로 쓴다."),
+        "kill": ("압박이 클수록", "더 높이 오른다."),
         "context": "코비가 압박을 대하는 태도를 설명하며 한 말.",
         "themes": ["courage", "pressure", "resilience"],
         "queries": ("basketball player tunnel", "basketball training",
@@ -697,8 +705,8 @@ QUOTES = [
         "mood": "quiet_grit",
         "original": "Great things come from hard work and perseverance. No excuses.",
         "ko": "위대한 일은 노력과 끈기에서 나온다. 변명은 없다.",
-        "build": "위대한 일은 노력과 끈기에서 나온다.",
-        "kill": "변명은 없다.",
+        "story": ("동료들이 일어나기 전 새벽,", "이미 땀에 젖은 셔츠를 갈아입었다.", "그 시간이 쌓여 우승이 된다."),
+        "kill": ("변명 없는 하루가", "실력을 만든다."),
         "context": "코비가 '맘바 멘탈리티'를 설명할 때 자주 쓴 문장.",
         "themes": ["effort", "discipline", "perseverance"],
         "queries": ("basketball gym dawn", "basketball training",
@@ -716,8 +724,8 @@ QUOTES = [
                     "Suffer now and live the rest of your life as a champion.'",
         "ko": "훈련의 모든 순간이 싫었다. 하지만 나는 말했다. 그만두지 마. 지금 고통을 "
               "견디고, 남은 인생을 챔피언으로 살아.",
-        "build": "그만두지 마.",
-        "kill": "지금 고통을 견디고, 남은 인생을 챔피언으로 살아.",
+        "story": ("아무도 보지 않는 새벽 훈련은", "즐겁지도, 짧지도 않다.", "견딘 사람만 링에 오래 선다."),
+        "kill": ("오늘의 고통이", "내일의 챔피언을 만든다."),
         "context": "알리가 훈련을 견디며 스스로에게 한 말.",
         "themes": ["endurance", "effort", "perseverance"],
         "queries": ("boxing gym", "boxer training",
@@ -734,8 +742,8 @@ QUOTES = [
         "original": "It isn't the mountains ahead to climb that wear you out; "
                     "it's the pebble in your shoe.",
         "ko": "너를 지치게 하는 것은 눈앞의 큰 산이 아니라, 신발 속의 작은 돌멩이다.",
-        "build": "너를 지치게 하는 것은 눈앞의 큰 산이 아니라,",
-        "kill": "신발 속의 작은 돌멩이다.",
+        "story": ("큰 부상보다 무너뜨리는 건", "매일 대충 넘긴 준비 하나,", "미뤄 둔 작은 관리다."),
+        "kill": ("작은 걸 대충 하면", "큰 경기에서 무너진다."),
         "context": "알리가 어려움의 정체를 짚으며 남긴 말.",
         "themes": ["focus", "patience", "habit"],
         "queries": ("boxing gym", "boxer training",
@@ -752,8 +760,8 @@ QUOTES = [
         "original": "I really think a champion is defined not by their wins but by "
                     "how they can recover when they fall.",
         "ko": "챔피언은 이긴 횟수가 아니라, 넘어진 뒤 어떻게 다시 일어서는지로 결정된다.",
-        "build": "챔피언은 이긴 횟수가 아니라,",
-        "kill": "넘어진 뒤 어떻게 다시 일어서는지로 결정된다.",
+        "story": ("연패 끝에 라켓을 내리고 싶던 밤.", "그녀는 다음 날 다시 코트에 섰다.", "그 반복이 우승 횟수를 바꿨다."),
+        "kill": ("다시 일어선 횟수가", "진짜 기록이다."),
         "context": "2012년 US오픈 우승 직후 인터뷰에서 한 말.",
         "themes": ["resilience", "failure", "perseverance"],
         "queries": ("tennis player rally", "tennis training",
@@ -770,8 +778,8 @@ QUOTES = [
         "original": "The man who can drive himself further once the effort gets "
                     "painful is the man who will win.",
         "ko": "힘겨워진 뒤에도 스스로를 더 밀어붙이는 사람이 결국 이긴다.",
-        "build": "힘겨워진 뒤에도 스스로를 더 밀어붙이는 사람이",
-        "kill": "결국 이긴다.",
+        "story": ("숨이 턱까지 차오르는 마지막 바퀴,", "다들 줄이는 그 지점에서", "보폭을 한 뼘 더 넓힌다."),
+        "kill": ("한 걸음 더", "밀어붙인 사람이 이긴다."),
         "context": "배니스터가 4분의 벽을 깬 뒤 한 말.",
         "themes": ["endurance", "effort", "resilience"],
         "queries": ("running track dusk", "runner mid race",
@@ -788,8 +796,8 @@ QUOTES = [
         "original": "If you want to run, run a mile. If you want to experience a "
                     "different life, run a marathon.",
         "ko": "달리고 싶다면 1마일을 뛰어라. 다른 삶을 겪고 싶다면 마라톤을 뛰어라.",
-        "build": "달리고 싶다면 1마일을 뛰어라.",
-        "kill": "다른 삶을 겪고 싶다면 마라톤을 뛰어라.",
+        "story": ("삼십 킬로를 넘기면", "몸보다 마음이 먼저 꺾인다.", "그 지점을 지나야 다른 사람이 된다."),
+        "kill": ("그 벽을 넘은 사람만", "아는 세계가 있다."),
         "context": "자토펙이 마라톤의 의미를 설명하며 한 말.",
         "themes": ["endurance", "journey", "running"],
         "queries": ("marathon road dawn", "runner early miles",
@@ -808,8 +816,8 @@ QUOTES = [
                     "or learning to do.",
         "ko": "성공은 우연이 아니다. 노력과 끈기, 배움, 희생, 그리고 그 일에 대한 "
               "사랑이다.",
-        "build": "성공은 우연이 아니다.",
-        "kill": "노력과 끈기, 배움, 희생, 그리고 그 일에 대한 사랑이다.",
+        "story": ("양말 공을 차던 아이는", "매일 벽을 향해 패스를 반복했다.", "화려함의 바탕은 지독한 기본기였다."),
+        "kill": ("기본기 없는 재능은", "오래가지 못한다."),
         "context": "펠레가 성공의 조건을 정리해 남긴 말.",
         "themes": ["effort", "love", "perseverance"],
         "queries": ("soccer player dribbling", "soccer training",
@@ -828,8 +836,8 @@ QUOTES = [
                     "self-discipline, and effort.",
         "ko": "누구나 꿈이 있다. 하지만 꿈을 현실로 만들려면 엄청난 결심과 헌신, "
               "자기 절제와 노력이 필요하다.",
-        "build": "꿈을 현실로 만들려면",
-        "kill": "엄청난 결심과 헌신, 자기 절제와 노력이 필요하다.",
+        "story": ("큰 무대를 앞둔 날에도", "모래주머니를 차고 뛰었다.", "꿈은 그런 날들로 만들어진다."),
+        "kill": ("꿈은 결심만으로", "현실이 되지 않는다."),
         "context": "오언스가 꿈과 노력에 대해 남긴 말.",
         "themes": ["discipline", "dream", "effort"],
         "queries": ("athletics track", "sprinter start",
@@ -846,8 +854,8 @@ QUOTES = [
         "original": "You can't put a limit on anything. The more you dream, the "
                     "farther you get.",
         "ko": "어떤 것에도 한계를 정할 수 없다. 더 크게 꿈꿀수록 더 멀리 간다.",
-        "build": "어떤 것에도 한계를 정할 수 없다.",
-        "kill": "더 크게 꿈꿀수록 더 멀리 간다.",
+        "story": ("생일에도 크리스마스에도", "그는 물속에 있었다.", "한계는 남이 정해 둔 선일 뿐이었다."),
+        "kill": ("한계를 정하는 순간", "성장도 멈춘다."),
         "context": "펠프스가 올림픽을 앞두고 한 말.",
         "themes": ["dream", "limits", "courage"],
         "queries": ("swimmer butterfly stroke", "swimmer training",
@@ -864,8 +872,8 @@ QUOTES = [
         "original": "",
         "ko": "프로가 되려면 재능 이상의 노력이 필요하다. 호날두는 지금도 자신의 "
               "재능을 넘어서는 노력을 한다.",
-        "build": "프로가 되려면 재능 이상의 노력이 필요하다.",
-        "kill": "호날두는 지금도 자신의 재능을 넘어서는 노력을 한다.",
+        "story": ("왼발 오른발 슈팅 천 개를", "매일 반복한 시간이", "재능 위에 쌓였다."),
+        "kill": ("재능 위에 얹은 반복이", "프로를 만든다."),
         "context": "가디언 단독 인터뷰(2019)에서 호날두를 보며 한 말.",
         "themes": ["effort", "discipline", "growth"],
         "queries": ("soccer player dribbling", "soccer training",
@@ -883,8 +891,8 @@ QUOTES = [
                     "fear the man who has practiced one kick 10,000 times.",
         "ko": "1만 가지 발차기를 한 번씩 연습한 사람이 두렵지 않다. 한 가지 발차기를 "
               "1만 번 연습한 사람이 두렵다.",
-        "build": "1만 가지 발차기를 한 번씩 연습한 사람이 두렵지 않다.",
-        "kill": "한 가지 발차기를 1만 번 연습한 사람이 두렵다.",
+        "story": ("기술 백 개를 훑는 건", "겉멋일 뿐이다.", "기본 동작 하나를 만 번 밟아야", "몸이 기억한다."),
+        "kill": ("하나를 깊게 파는", "사람이 강하다."),
         "context": "이소룡이 반복의 힘을 설명하며 남긴 말.",
         "themes": ["discipline", "repetition", "effort"],
         "queries": ("martial arts dojo", "martial arts training",
@@ -1505,45 +1513,20 @@ def quote_tags(quote, limit=6):
 
 
 def quote_screen(quote):
-    """화면에 올리는 문구 = build + kill (ko에서 연속으로 잘라 온 부분)."""
-    return _normalize_space((quote.get("build") or "") + " " + (quote.get("kill") or ""))
+    """화면 build 컷에 올리는 명언 전문. 항목에 display 가 있으면 그 문구."""
+    return _normalize_space(quote.get("display") or quote.get("ko") or "")
 
 
-STORY_BEATS = {
-    "churchill-never-give-in": ("전반에 두 골을 내준 뒤에도", "라커룸에서 유니폼을 고쳐 입는다.", "휘슬이 울릴 때까지 경기는 안 끝난다."),
-    "seneca-difficult": ("새벽 5시 러닝화 끈을 묶기 전이", "가장 무겁고 귀찮은 순간이다.", "한 발 내딛으면 절반은 이미 넘었다."),
-    "seneca-time": ("훈련 시간이 없어서 못 하는 날은 없다.", "샤워실 가기 전 20분만 비워도", "한 영법 네 바퀴는 거뜬히 끝난다."),
-    "aurelius-mind": ("비바람과 상대의 컨디션은 내 몫이 아니다.", "내가 정할 수 있는 건 단 하나,", "오늘 정한 5세트를 끝내는 것뿐이다."),
-    "epictetus-view": ("똑같은 루트 앞에서", "누구는 팔이 터진다며 멈추고,", "누구는 악력이 크는 구간이라 웃는다."),
-    "helen-keller-overcoming": ("무릎에 테이프를 감고 다시 트랙에 선다.", "기록이 안 나오는 날에도 포기 대신", "내일의 페이스를 한 칸씩 쌓는다."),
-    "hugo-night": ("슬럼프가 석 달을 넘길 때도 있다.", "그래도 매일 같은 시각 산길에 나가면", "감각은 어느 날 갑자기 돌아온다."),
-    "nietzsche-stronger": ("마지막 라운드가 다리를 떨리게 할 때", "버틴 만큼 근육은 다음 단계로 자란다.", "그렇게 버틴 선수가 링에서 덜 흔들린다."),
-    "beckett-fail-better": ("기술 하나를 처음 배울 때", "열 번 넘어지고 열한 번째에 다시 선다.", "넘어진 횟수가 그 동작을 완성한다."),
-    "maya-defeats": ("예선에서 탈락한 기록을 주머니에 넣는다.", "오늘 진 건 이 한 경기뿐이다.", "내일 훈련 시간은 10분 더 늘린다."),
-    "mlk-measure": ("점수 차가 벌어진 후반 추가시간.", "벤치를 보지 않고 공을 쫓는 태도가", "그 선수의 진짜 실력을 드러낸다."),
-    "edison-perspiration": ("타고난 탄력보다 무서운 게 있다.", "샤워하러 간 뒤 텅 빈 헬스장에서", "스쿼트 다섯 세트를 더 하는 루틴이다."),
-    "einstein-moving": ("몸이 무겁다고 하루를 통째로 쉬면", "다음 날 페달을 다시 밟기가 두 배 힘들다.", "가볍게 15분만 돌아도 리듬은 살아난다."),
-    "goethe-apply": ("자세 영상 백 편을 저장만 해 두면", "몸은 1밀리미터도 바뀌지 않는다.", "오늘 물에 들어가 네 바퀴부터 돈다."),
-    "gandhi-will": ("체격에서 밀리던 조정 선수도", "마지막 500m까지 노를 늦추지 않으면", "상대의 리듬을 먼저 무너뜨린다."),
-    "wooden-do": ("비가 와서 야외 코트를 못 쓰는 날,", "실내에서 자유투 100개로 바꾼다.", "안 되는 핑계 대신 할 수 있는 걸 고른다."),
-    "jeong-ju-young": ("첫 하프 마라톤에서 15km에 멈췄다.", "실패가 아니라 내 한계 지점을 찾은 날.", "다음 달엔 17km 지점부터 다시 뛴다."),
-    "yi-sun-sin": ("체력이 바닥난 마지막 한 발.", "한 발만 더 당기겠다는 각오가", "상대보다 0.1초 빠른 화살을 만든다."),
-    "jordan-failure": ("경기 종료 버저와 함께 26번을 놓쳤다.", "하지만 그는 그 패배를 다 적어 두고", "다음 날 새벽 6시에 슈팅을 다시 쐈다."),
-    "jordan-accept": ("기록이 깎이는 걸 두려워해", "도전을 미루는 순간 성장은 멈춘다.", "일단 코트에 올라가 부딪혀야 안다."),
-    "jordan-make-it-happen": ("일주일에 세 번 슛을 쏘겠다고 말만 하는 사람,", "이미 공을 들고 코트에 나서는 사람.", "한 달 뒤 슛감은 전혀 다른 곳에 있다."),
-    "kobe-pressure": ("원정 경기 야유가 쏟아지는 자유투 라인.", "코비는 숨을 고르며 미소 지었다.", "압박이 클수록 집중력은 더 날카로워진다."),
-    "kobe-work": ("동료들이 일어나기 전 새벽 4시,", "이미 땀에 젖은 셔츠를 갈아입었다.", "변명 없는 4시간이 우승 반지를 만들었다."),
-    "ali-suffer": ("링 위에서 12라운드를 버티는 힘은", "아무도 안 보는 새벽 로드워크에서 나온다.", "오늘의 땀이 내일의 챔피언을 만든다."),
-    "ali-pebble": ("발목을 무너뜨리는 건 큰 부상보다", "평소 대수롭지 않게 넘긴 붕대 한 겹,", "미뤄 둔 작은 관리다."),
-    "serena-recover": ("연패 끝에 라켓을 내려놓고 싶던 밤.", "세레나는 다시 코트 라인을 밟았고", "결국 스물세 번의 메이저 정상에 섰다."),
-    "bannister-pain": ("인간의 한계라던 1마일 4분 벽.", "배니스터는 숨이 턱까지 차오른 마지막 바퀴에서", "오히려 보폭을 한 뼘 더 넓혔다."),
-    "zatopek-marathon": ("폭설 속에서도 군화를 신고 달린 자토펙.", "남들이 쉬는 날씨를 훈련장으로 삼았고", "한 대회 장거리 3관왕을 이뤄 냈다."),
-    "pele-success": ("브라질 흙먼지 골목에서 양말 공을 차며", "매일 밤 벽을 향해 패스를 반복했다.", "화려한 기술의 바탕은 지독한 기본기였다."),
-    "owens-dreams": ("베를린 트랙에 서기 전 오언스는", "매일 방과 후 모래주머니를 차고 뛰었다.", "꿈을 현실로 바꾼 건 매일의 땀이다."),
-    "phelps-limit": ("펠프스는 5년간 하루도 물 밖으로 안 나왔다.", "생일에도, 크리스마스에도 수영장을 지키며", "수영의 한계를 23개의 금메달로 바꿨다."),
-    "son-talent": ("아버지와 매일 왼발 오른발 슈팅 1,000개.", "재능 위에도 반복을 얹은 손흥민은", "양발 어디서든 골망을 흔드는 선수가 됐다."),
-    "bruce-lee-kick": ("기술 백 개를 훑는 건 겉멋일 뿐이다.", "가장 기본이 되는 스텝 하나를 만 번 밟을 때", "몸이 생각보다 먼저 반응한다."),
-}
+def fit_quote_lines(text, max_chars=MAX_LINE_CHARS, max_lines=MAX_BUILD_LINES):
+    """명언 전문을 줄로 나눈다. 한 글자도 잘라내면 ValueError(반토막 금지)."""
+    text = _normalize_space(text)
+    if not text:
+        return []
+    lines = wrap_balanced(text, max_chars, max_lines)
+    if _normalize_space(" ".join(lines)) != text:
+        raise ValueError("명언이 %d줄 안에 다 들어가지 않습니다: %s" % (max_lines, text))
+    return lines
+
 
 def _cheer_lines(source):
     """마지막 컷의 응원 문구. 영문 UM SPORTS 휘호와 겹치는 한글 "유엠스포츠"는 뺀다.
@@ -1560,32 +1543,63 @@ def _cheer_lines(source):
             lines.append(text)
     return lines or list(DEFAULT_CHEER_LINES)
 
+def _field_lines(value, max_chars, max_lines):
+    """명언 항목의 화면 줄(문자열 또는 줄 묶음)을 정리한다.
+
+    데이터는 사람이 끊은 줄을 그대로 쓴다. 한 줄이 너무 길면 그 줄만 다시 나눈다.
+    """
+    if isinstance(value, str):
+        raw = [_normalize_space(value)] if value.strip() else []
+    else:
+        raw = [_normalize_space(str(item)) for item in (value or ()) if str(item).strip()]
+    lines = []
+    for line in raw:
+        if len(line) <= max_chars:
+            lines.append(line)
+            continue
+        lines.extend(wrap_balanced(line, max_chars, max_lines))
+    if len(lines) > max_lines:      # 넘치면 잘라내지 않고 알린다(글자가 사라지면 안 된다)
+        raise ValueError("화면 문구가 %d줄을 넘습니다: %s" % (max_lines, " / ".join(lines)))
+    return lines
+
+
+def quote_kill_text(quote):
+    """kill 컷 문구를 한 줄 문자열로(제목·목록·설명용)."""
+    return _normalize_space(" ".join(_field_lines(quote.get("kill"), KILL_LINE_CHARS,
+                                                 MAX_KILL_LINES)))
+
+
 def quote_script(quote):
-    """명언 항목 → 렌더링용 스크립트 dict."""
+    """명언 항목 → 렌더링용 스크립트 dict.
+
+    다섯 박자 한 흐름:
+        build  명언 전문(ko). 반으로 자르지 않는다.
+        story  그 명언이 스포츠에서 왜 진짜인지 풀어 주는 3~4줄
+        kill   이야기를 받아 꽂히는 핵심 한 줄(1~3줄)
+    """
     mood = mood_of(quote)
     preset = MOODS[mood]
-    build = _normalize_space(quote.get("build") or "")
-    kill = _normalize_space(quote.get("kill") or "")
-    build_lines = wrap_balanced(build, MAX_LINE_CHARS, MAX_BUILD_LINES) if build else []
-    kill_lines = wrap_balanced(kill, MAX_LINE_CHARS, MAX_KILL_LINES) if kill else []
-    story_lines = list(STORY_BEATS.get(quote.get("id") or "") or ())
-    if not story_lines and quote.get("story"):
-        story_lines = wrap_balanced(_normalize_space(quote["story"]), MAX_LINE_CHARS, 3)
+    build = quote_screen(quote)
+    kill_lines = _field_lines(quote.get("kill"), KILL_LINE_CHARS, MAX_KILL_LINES)
+    kill = _normalize_space(" ".join(kill_lines))
+    build_lines = fit_quote_lines(build, MAX_LINE_CHARS, MAX_BUILD_LINES)
+    story_lines = _field_lines(quote.get("story"), STORY_LINE_CHARS, MAX_STORY_LINES)
     cheer_lines = _cheer_lines(quote)
-    screen = quote_screen(quote)
     queries = align_beat_queries(quote.get("queries") or MOOD_QUERIES[mood],
                                  mood=mood, story_query=STORY_QUERY_BY_MOOD[mood])
     return {
         "id": quote.get("id", ""),
         "quote": quote.get("ko", ""),
-        "screen": screen,
+        "screen": build,
         "build": build,
+        "story": _normalize_space(" ".join(story_lines)),
         "kill": kill,
         "build_lines": list(build_lines),
         "story_lines": list(story_lines),
         "kill_lines": list(kill_lines),
         "cheer_lines": list(cheer_lines),
-        "quote_lines": list(build_lines) + list(kill_lines),
+        # 화면에 올린 명언 전문(설명란·메타데이터에 그대로 남긴다).
+        "quote_lines": list(build_lines),
         # --script 로 만든 예전 스크립트와 같은 이름도 채워 둔다.
         "part1_lines": list(build_lines),
         "part2_lines": list(kill_lines),
@@ -1594,7 +1608,7 @@ def quote_script(quote):
         "role": quote.get("role", ""),
         "original": quote.get("original", ""),
         "context": quote.get("context", ""),
-        "title": quote.get("title") or _normalize_space(kill or screen),
+        "title": quote.get("title") or _normalize_space(kill or build),
         "keywords": list(quote.get("keywords") or []),
         "themes": list(quote.get("themes") or []),
         "mood": mood,
@@ -1608,36 +1622,44 @@ def quote_script(quote):
     }
 
 
+def _sentence_lines(text, max_chars=MAX_LINE_CHARS, max_lines=MAX_BUILD_LINES,
+                    strict=False):
+    """직접 만든 문구를 줄로 나눈다. strict 면 한 글자도 잘리지 않아야 한다."""
+    text = _normalize_space(text)
+    if not text:
+        return []
+    lines = wrap_balanced(text, max_chars, max_lines)
+    if strict and _normalize_space(" ".join(lines)) != text:
+        raise ValueError("문구가 %d줄 안에 다 들어가지 않습니다: %s" % (max_lines, text))
+    return lines
+
+
 def load_script(path):
     """--script JSON: 직접 만든 문구. 명언 풀과 같은 모양이면 그대로 쓴다."""
     with open(path, encoding="utf-8") as handle:
         data = json.load(handle)
     if not isinstance(data, dict):
         raise ValueError("script must be a JSON object: " + path)
-    screen = data.get("screen") or data.get("quote") or ""
-    lines = data.get("quote_lines") or data.get("sentences")
-    if not lines and not screen:
+    build = data.get("build") or data.get("screen") or data.get("quote") or ""
+    if isinstance(build, (list, tuple)):
+        build = " ".join(str(line) for line in build)
+    if not build and data.get("quote_lines"):
+        build = " ".join(str(line) for line in data["quote_lines"])
+    if not build:
         raise ValueError("script has no quote: " + path)
-    if lines and not screen:
-        screen = " ".join(str(line) for line in lines)
-    part1 = data.get("part1_lines")
-    part2 = data.get("part2_lines")
-    if not isinstance(part1, list) or not isinstance(part2, list):
-        part1, part2 = split_display(screen)
-    data["screen"] = _normalize_space(screen)
-    data["part1_lines"] = [str(line).strip() for line in part1 if str(line).strip()]
-    data["part2_lines"] = [str(line).strip() for line in part2 if str(line).strip()]
-    if data.get("build") or data.get("kill"):
-        data["build_lines"] = wrap_balanced(str(data.get("build") or ""),
-                                            MAX_LINE_CHARS, MAX_BUILD_LINES)
-        data["kill_lines"] = wrap_balanced(str(data.get("kill") or ""),
-                                           MAX_LINE_CHARS, MAX_KILL_LINES)
-    data.setdefault("build_lines", data["part1_lines"])
-    data.setdefault("kill_lines", data["part2_lines"])
-    data["quote_lines"] = data["build_lines"] + data["kill_lines"]
+    data["screen"] = _normalize_space(build)
+    data.setdefault("build", data["screen"])
+    data["build_lines"] = _sentence_lines(build, MAX_LINE_CHARS, MAX_BUILD_LINES)
+    kill = data.get("kill") or ""
+    data["kill_lines"] = _field_lines(kill, KILL_LINE_CHARS, MAX_KILL_LINES)
+    data["kill"] = _normalize_space(" ".join(data["kill_lines"]))
+    story = data.get("story") or data.get("story_lines") or ()
+    data["story_lines"] = _field_lines(story, STORY_LINE_CHARS, MAX_STORY_LINES)
+    data["quote_lines"] = data["build_lines"]
+    data["part1_lines"] = data["build_lines"]
+    data["part2_lines"] = data["kill_lines"]
     data.setdefault("quote", data["screen"])
-    data.setdefault("title", _normalize_space(
-        str(data.get("kill") or "") or data["screen"]))
+    data.setdefault("title", _normalize_space(data["kill"] or data["screen"]))
     data.setdefault("tags", [])
     data.setdefault("keywords", [])
     data.setdefault("act_queries", list(ACT_FALLBACK_QUERIES))
@@ -2887,7 +2909,7 @@ def _try_threads_video(video_path, caption):
 # ---------------------------------------------------------------------------
 def render(script, out_path, workdir, total=None, bgm=None,
            bgm_volume=DEFAULT_BGM_VOLUME, photos=None, preview=None):
-    """명언 하나를 네 박자 세로 영상으로 만든다(나레이션 없음, BGM만)."""
+    """명언 하나를 다섯 박자(30초) 세로 영상으로 만든다(나레이션 없음, BGM만)."""
     total = total or DURATION
     build_lines = script.get("build_lines") or []
     kill_lines = script.get("kill_lines") or []
@@ -2933,7 +2955,7 @@ def render(script, out_path, workdir, total=None, bgm=None,
     if bgm:
         print("      BGM %.0f%%: %s" % (bgm_volume * 100, bgm))
 
-    print("[4/4] 자막 4박자")
+    print("[4/4] 자막 %d박자" % len(BEATS))
     layers = render_text_layers(script, workdir, total=total)
     burn_and_mux(base, audio, layers, out_path, total=total)
 
@@ -3010,7 +3032,7 @@ def main(argv=None):
     if args.list_quotes:
         print(json.dumps([{
             "id": quote["id"], "author": quote["author"], "mood": mood_of(quote),
-            "title": quote.get("title", ""), "kill": quote.get("kill", ""),
+            "title": quote.get("title", ""), "kill": quote_kill_text(quote),
             "queries": list(quote.get("queries") or []),
         } for quote in QUOTES], ensure_ascii=False, indent=2))
         return 0
@@ -3036,7 +3058,8 @@ def main(argv=None):
                           "quote_id": script.get("id", ""),
                           "screen": script.get("screen", ""),
                           "build": script.get("build", ""),
-                          "kill": script.get("kill", ""),
+                          "story": script.get("story_lines", []),
+                          "kill": script.get("kill_lines", []),
                           "author": script.get("author", ""),
                           "role": script.get("role", ""),
                           "original": script.get("original", ""),

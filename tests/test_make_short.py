@@ -24,8 +24,9 @@ SCRIPT = {
     "id": "churchill-never-give-in",
     "quote": "크든 작든, 어떤 일에도 결코 굴하지 마라. 결코, 결코, 결코.",
     "screen": "크든 작든, 어떤 일에도 결코 굴하지 마라. 결코, 결코, 결코.",
-    "build": "크든 작든, 어떤 일에도",
-    "kill": "결코, 결코 굴하지 마라.",
+    "build": "크든 작든, 어떤 일에도 결코 굴하지 마라. 결코, 결코, 결코.",
+    "story": ["전반에 두 골을 내주고도", "경기는 아직 끝나지 않았다."],
+    "kill": ["무너진 뒤에", "다시 서는 팀이 이긴다"],
     "author": "윈스턴 처칠",
     "author_en": "Winston Churchill",
     "role": "영국 총리 · 제2차 세계대전 지도자",
@@ -76,33 +77,43 @@ class QuotePoolTests(unittest.TestCase):
         ids = [quote["id"] for quote in make_short.QUOTES]
         self.assertEqual(len(ids), len(set(ids)), "명언 id가 겹칩니다")
         for quote in make_short.QUOTES:
-            for field in ("id", "author", "role", "ko", "build", "kill", "context",
+            for field in ("id", "author", "role", "ko", "story", "kill", "context",
                           "title", "mood"):
                 self.assertTrue(str(quote.get(field) or "").strip(),
                                 "%s 에 %s 가 비었습니다" % (quote.get("id"), field))
             self.assertTrue(quote.get("themes"), quote["id"])
 
-    def test_screen_is_cut_from_the_translation_not_rewritten(self):
-        """화면 문구(build + kill)는 번역문의 연속된 부분이어야 한다."""
+    def test_build_cut_shows_the_whole_quote_in_one_piece(self):
+        """2컷은 명언 전문이다. 번역문을 반으로 잘라 4컷에 나눠 싣지 않는다."""
         for quote in make_short.QUOTES:
             screen = make_short.quote_screen(quote)
             self.assertIn(flat(screen), flat(quote["ko"]),
                           "%s: 화면 문구가 번역문에 없습니다" % quote["id"])
-            self.assertTrue(flat(quote["build"]), quote["id"])
-            self.assertTrue(flat(quote["kill"]), quote["id"])
+            if not quote.get("display"):
+                self.assertEqual(flat(screen), flat(quote["ko"]), quote["id"])
+            # 화면 줄을 다시 이으면 명언 전문과 한 글자도 다르면 안 된다(잘림 금지).
+            lines = make_short.fit_quote_lines(screen)
+            self.assertEqual(flat(" ".join(lines)), flat(screen), quote["id"])
 
-    def test_build_and_kill_fill_their_cuts(self):
+    def test_each_cut_fills_its_own_lines(self):
         for quote in make_short.QUOTES:
-            build = make_short.wrap_balanced(quote["build"], make_short.MAX_LINE_CHARS,
-                                             make_short.MAX_BUILD_LINES)
-            kill = make_short.wrap_balanced(quote["kill"], make_short.MAX_LINE_CHARS,
-                                            make_short.MAX_KILL_LINES)
+            script = make_short.quote_script(quote)
+            build, story, kill = (script["build_lines"], script["story_lines"],
+                                  script["kill_lines"])
             self.assertTrue(build, quote["id"])
+            self.assertTrue(story, quote["id"])
             self.assertTrue(kill, quote["id"])
             self.assertLessEqual(len(build), make_short.MAX_BUILD_LINES, quote["id"])
+            self.assertLessEqual(len(story), make_short.MAX_STORY_LINES, quote["id"])
             self.assertLessEqual(len(kill), make_short.MAX_KILL_LINES, quote["id"])
-            for line in build + kill:
+            for line in build:
                 self.assertLessEqual(len(line), make_short.MAX_LINE_CHARS,
+                                     "%s: '%s'" % (quote["id"], line))
+            for line in story:
+                self.assertLessEqual(len(line), make_short.STORY_LINE_CHARS,
+                                     "%s: '%s'" % (quote["id"], line))
+            for line in kill:
+                self.assertLessEqual(len(line), make_short.KILL_LINE_CHARS,
                                      "%s: '%s'" % (quote["id"], line))
 
     def test_quotes_cover_every_mood_and_the_mood_is_known(self):
@@ -125,13 +136,31 @@ class QuotePoolTests(unittest.TestCase):
                 queries[make_short.BEATS.index("story")],
                 queries[make_short.BEATS.index("kill")], quote["id"])
 
-    def test_every_quote_has_a_three_line_story(self):
+    def test_every_quote_has_its_own_three_or_four_line_story(self):
         for quote in make_short.QUOTES:
-            story = make_short.STORY_BEATS.get(quote["id"])
+            story = quote.get("story")
             self.assertTrue(story, quote["id"])
-            self.assertEqual(len(story), 3, quote["id"])
+            self.assertIn(len(story), (3, 4), quote["id"])
             for line in story:
                 self.assertTrue(str(line).strip(), quote["id"])
+
+    def test_story_and_kill_are_new_words_not_the_other_half_of_the_quote(self):
+        """3·4컷은 명언의 나머지 반쪽이 아니라 명언 뜻을 받아 새로 쓴 문장이다."""
+        for quote in make_short.QUOTES:
+            script = make_short.quote_script(quote)
+            quote_text = flat(quote["ko"])
+            self.assertNotIn(flat(script["kill"]), quote_text, quote["id"])
+            self.assertIn(script["kill"].strip()[-1], ".!?",
+                          "%s: kill 이 문장으로 끝나지 않습니다" % quote["id"])
+
+    def test_story_has_no_forced_gym_jargon(self):
+        """'테이핑·스쿼트 5세트'처럼 뜻과 상관없이 끼워 넣은 운동 단어를 막는다."""
+        banned = ("테이핑", "테이프", "스쿼트", "네 바퀴", "5세트", "다섯 세트")
+        for quote in make_short.QUOTES:
+            script = make_short.quote_script(quote)
+            text = " ".join(script["story_lines"])
+            for word in banned:
+                self.assertNotIn(word, text, "%s: '%s'" % (quote["id"], word))
 
     def test_default_query_tables_are_sports_scenes(self):
         groups = [make_short.MOOD_QUERIES, make_short.STORY_QUERY_BY_MOOD]
@@ -272,13 +301,15 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(script["tone"]["zoom"], make_short.MOODS["epic_orchestra"]["zoom"])
         self.assertEqual(len(script["queries"]), len(make_short.BEATS))
         self.assertEqual(script["queries"], list(quote["queries"]))
-        self.assertEqual(script["quote_lines"],
-                         script["build_lines"] + script["kill_lines"])
+        self.assertEqual(script["quote_lines"], script["build_lines"])
+        self.assertEqual(script["screen"], flat(quote["ko"]))
+        self.assertEqual(script["kill"], flat(" ".join(quote["kill"])))
+        self.assertEqual(script["story_lines"], list(quote["story"]))
 
     def test_four_query_legacy_data_keeps_kill_and_linger_in_their_beats(self):
         """예전 네 개( intro·build·kill·linger )짜리 데이터는 story 자리에 한 장을 끼운다."""
         quote = {"id": "legacy", "mood": "quiet_grit",
-                 "build": "가", "kill": "나",
+                 "ko": "가", "kill": ("나",),
                  "queries": ("intro scene", "build scene",
                              "kill scene", "linger scene")}
         script = make_short.quote_script(quote)
@@ -293,7 +324,7 @@ class ScriptTests(unittest.TestCase):
             self.assertEqual(script["queries"], list(quote["queries"]), quote["id"])
 
     def test_quote_without_queries_takes_five_mood_scenes(self):
-        quote = {"id": "no-queries", "mood": "warm_piano", "build": "가", "kill": "나"}
+        quote = {"id": "no-queries", "mood": "warm_piano", "ko": "가", "kill": "나"}
         script = make_short.quote_script(quote)
         self.assertEqual(script["queries"], list(make_short.MOOD_QUERIES["warm_piano"]))
 
@@ -305,15 +336,25 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(make_short.youtube_title(SCRIPT), "결코 굴하지 마라 — 윈스턴 처칠")
         self.assertEqual(len(make_short.youtube_title({"title": "가" * 200})), 95)
 
-    def test_load_script_splits_the_screen_into_build_and_kill(self):
+    def test_load_script_keeps_the_quote_whole_and_reads_story_and_kill(self):
         with tempfile.TemporaryDirectory() as workdir:
-            path = script_file(workdir, {"build": None, "kill": None,
-                                         "part1_lines": None, "part2_lines": None})
+            path = script_file(workdir)
             script = make_short.load_script(path)
-        self.assertTrue(script["build_lines"])
-        self.assertTrue(script["kill_lines"])
+        self.assertEqual(flat(" ".join(script["build_lines"])), flat(SCRIPT["build"]))
+        self.assertEqual(script["story_lines"], SCRIPT["story"])
+        self.assertEqual(script["kill_lines"], SCRIPT["kill"])
+        self.assertEqual(script["quote_lines"], script["build_lines"])
         self.assertEqual(script["mood"], "epic_orchestra")
         self.assertEqual(script["bgm"], "assets/bgm_epic_orchestra.mp3")
+
+    def test_load_script_wraps_a_scenario_written_as_one_string(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            path = script_file(workdir, {"story": "짐을 내려놓고 다시 신발을 묶는다." * 3,
+                                         "kill": "다시 서는 사람이 이긴다."})
+            script = make_short.load_script(path)
+        self.assertTrue(script["story_lines"])
+        self.assertTrue(script["kill_lines"])
+        self.assertLessEqual(len(script["story_lines"]), make_short.MAX_STORY_LINES)
 
     def test_load_script_requires_a_quote(self):
         with tempfile.TemporaryDirectory() as workdir:
