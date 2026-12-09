@@ -1189,6 +1189,60 @@ class ReelsUploadTests(unittest.TestCase):
         self.assertEqual(sent["headers"]["Authorization"], "OAuth page-token")
         self.assertEqual(sent["headers"]["X-Entity-Length"], str(size))
 
+    def test_upload_reel_retries_a_temporary_412(self):
+        waits = []
+        calls = {"n": 0}
+
+        def fake_upload(uri, token, path, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("HTTP 412 A temporary failure has occurred. Please try again.")
+            return 10
+
+        with tempfile.TemporaryDirectory() as workdir:
+            video = self._video(workdir)
+            with mock.patch.object(make_short, "create_reel_container",
+                                   return_value=("c-1", "https://rupload.facebook.com/ig-api-upload/v23.0/c-1")), \
+                    mock.patch.object(make_short, "upload_reel_bytes", side_effect=fake_upload), \
+                    mock.patch.object(make_short, "wait_reel_container", return_value={}), \
+                    mock.patch.object(make_short, "publish_reel", return_value="m-1"):
+                media_id = make_short.upload_reel(video, "캡션", ig_user_id="1", token="t",
+                                                 sleep=waits.append)
+        self.assertEqual(media_id, "m-1")
+        self.assertEqual(calls["n"], 2)
+        self.assertEqual(waits, [5])
+
+    def test_upload_reel_does_not_retry_a_permission_error(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            video = self._video(workdir)
+            with mock.patch.object(make_short, "create_reel_container",
+                                   side_effect=RuntimeError("(10) Application does not have permission")), \
+                    mock.patch.object(make_short, "upload_reel_bytes") as upload:
+                with self.assertRaises(RuntimeError):
+                    make_short.upload_reel(video, "캡션", ig_user_id="1", token="t",
+                                           sleep=lambda seconds: None)
+        upload.assert_not_called()
+
+    def test_upload_reel_gives_up_after_three_transient_failures(self):
+        waits = []
+        attempts = {"n": 0}
+
+        def always_412(*args, **kwargs):
+            attempts["n"] += 1
+            raise RuntimeError("HTTP 412 A temporary failure has occurred. Please try again.")
+
+        with tempfile.TemporaryDirectory() as workdir:
+            video = self._video(workdir)
+            with mock.patch.object(make_short, "create_reel_container",
+                                   return_value=("c-1", "https://rupload.facebook.com/ig-api-upload/v23.0/c-1")), \
+                    mock.patch.object(make_short, "upload_reel_bytes", side_effect=always_412):
+                with self.assertRaises(RuntimeError) as caught:
+                    make_short.upload_reel(video, "캡션", ig_user_id="1", token="t",
+                                           sleep=waits.append)
+        self.assertIn("412", str(caught.exception))
+        self.assertEqual(attempts["n"], 3)
+        self.assertEqual(waits, [5, 10])
+
     def test_main_publishes_the_same_file_to_reels_with_the_quote_caption(self):
         with tempfile.TemporaryDirectory() as workdir:
             out = os.path.join(workdir, "short.mp4")
@@ -1287,6 +1341,47 @@ class FacebookReelsUploadTests(unittest.TestCase):
             self.assertEqual(make_short.facebook_page_id("page-token"), "61596876766579")
         self.assertEqual(get.call_args.kwargs["params"]["fields"], "id,name")
         self.assertEqual(make_short.facebook_page_id("page-token", "123"), "123")
+
+    def test_page_candidates_put_the_um_sports_page_before_the_token_owner(self):
+        def fake_get(url, params, timeout=60):
+            if url.endswith("/me/accounts"):
+                return {"data": [{"id": "122105402355568589", "name": "umsports_auto"},
+                                  {"id": "61596876766579", "name": "UM Sports",
+                                   "access_token": "page-token"}]}
+            return {"id": "122105402355568589", "name": "umsports_auto"}
+
+        with mock.patch.object(make_short, "graph_get", side_effect=fake_get):
+            candidates = make_short.facebook_page_candidates("system-token")
+        self.assertEqual(candidates[0][0], "61596876766579")
+        self.assertEqual(candidates[0][1], "system-token")
+        # 같은 페이지라도 페이지 토큰으로 한 번 더 시도한다.
+        self.assertIn(("61596876766579", "page-token"), [item[:2] for item in candidates])
+
+    def test_upload_falls_back_to_the_next_page_when_one_is_rejected(self):
+        started = []
+
+        def fake_start(page_id, token, timeout=60):
+            started.append(page_id)
+            if page_id == "61596876766579":
+                raise RuntimeError("(100) Unsupported post request. Object with ID "
+                                   "'61596876766579' does not exist")
+            return "v-1", "https://rupload.facebook.com/video-upload/v23.0/v-1"
+
+        candidates = [("61596876766579", "system-token", "UM Sports"),
+                      ("122105402355568589", "system-token", "umsports_auto")]
+        with tempfile.TemporaryDirectory() as workdir:
+            video = os.path.join(workdir, "short.mp4")
+            with open(video, "wb") as handle:
+                handle.write(b"fake-mp4-bytes")
+            with mock.patch.object(make_short, "facebook_page_candidates",
+                                   return_value=candidates), \
+                    mock.patch.object(make_short, "start_facebook_reel", side_effect=fake_start), \
+                    mock.patch.object(make_short, "upload_reel_bytes", return_value=10), \
+                    mock.patch.object(make_short, "finish_facebook_reel", return_value="v-1") as finish:
+                video_id = make_short.upload_facebook_reel(video, "캡션", token="system-token")
+        self.assertEqual(video_id, "v-1")
+        self.assertEqual(started, ["61596876766579", "122105402355568589"])
+        self.assertEqual(finish.call_args.args[0], "122105402355568589")
 
     def test_upload_runs_start_upload_and_finish_with_published_state(self):
         sent = {}

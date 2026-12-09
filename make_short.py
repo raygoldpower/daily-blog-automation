@@ -2515,6 +2515,33 @@ IG_CAPTION_LIMIT = 2200
 IG_POLL_ATTEMPTS = 40
 IG_POLL_SECONDS = 6
 IG_THUMB_OFFSET_MS = 2000
+# 인스타는 같은 요청이 갑자기 HTTP 412 'A temporary failure has occurred. Please try again.'
+# 로 떨어질 때가 있다(2026-12-09 01:09 실행). 영상은 그대로인데 잠깐 막힌 것이라
+# 조금 기다렸다 다시 보내면 지나간다. 5초 → 10초 → 15초로 세 번까지 시도한다.
+IG_RETRY_ATTEMPTS = 3
+IG_RETRY_FIRST_WAIT = 5
+IG_RETRY_MAX_WAIT = 15
+_TRANSIENT_REELS_MARKERS = ("temporary failure", "try again", "timeout", "timed out",
+                             "connection reset", "connection aborted", "remote end closed")
+
+
+def is_transient_reels_error(message):
+    """다시 보내면 될 만한 인스타 오류인가.
+
+    HTTP 412/429/5xx 와 '잠시 후 다시' 계열 문구를 일시 오류로 본다.
+    권한·형식 오류((10), (100), (9004) 등)는 다시 보내도 같으므로 그대로 올린다.
+    """
+    text = str(message or "")
+    for status in ("412", "429", "500", "502", "503", "504"):
+        if ("HTTP " + status) in text:
+            return True
+    lowered = text.lower()
+    return any(marker in lowered for marker in _TRANSIENT_REELS_MARKERS)
+
+
+def reels_retry_wait(attempt):
+    """재시도 대기 초. 1회 5초, 2회 10초, 3회 15초(최대 15초)."""
+    return min(IG_RETRY_FIRST_WAIT * (2 ** (max(1, int(attempt)) - 1)), IG_RETRY_MAX_WAIT)
 
 
 def reels_credentials():
@@ -2652,8 +2679,12 @@ def publish_reel(container_id, ig_user_id, token, timeout=60):
     return str(media_id)
 
 
-def upload_reel(video_path, caption, ig_user_id=None, token=None, **kwargs):
-    """MP4 한 개를 인스타그램 릴스로 게시한다. 게시물 id를 돌려준다."""
+def upload_reel(video_path, caption, ig_user_id=None, token=None, sleep=None, **kwargs):
+    """MP4 한 개를 인스타그램 릴스로 게시한다. 게시물 id를 돌려준다.
+
+    HTTP 412 같은 일시 오류는 컨테이너를 새로 만들어 최대 3회까지 다시 시도한다
+    (5초 → 10초 → 15초). 같은 영상·같은 캡션이므로 사용자에게는 한 편으로 보인다.
+    """
     env_id, env_token = reels_credentials()
     ig_user_id = ig_user_id or env_id
     token = token or env_token
@@ -2661,14 +2692,24 @@ def upload_reel(video_path, caption, ig_user_id=None, token=None, **kwargs):
         raise RuntimeError("IG_UMSPORTS_USER_ID / IG_UMSPORTS_ACCESS_TOKEN 이 없습니다.")
     if not os.path.exists(video_path):
         raise RuntimeError("영상 파일이 없습니다: " + str(video_path))
-    container_id, uri = create_reel_container(ig_user_id, token, caption, **kwargs)
-    print("[Reels] 컨테이너 " + container_id)
-    size = upload_reel_bytes(uri, token, video_path)
-    print("[Reels] 영상 업로드 %d bytes" % size)
-    wait_reel_container(container_id, token)
-    media_id = publish_reel(container_id, ig_user_id, token)
-    print("[Reels] media id=" + media_id)
-    return media_id
+    sleep = sleep or time.sleep
+    for attempt in range(1, IG_RETRY_ATTEMPTS + 1):
+        try:
+            container_id, uri = create_reel_container(ig_user_id, token, caption, **kwargs)
+            print("[Reels] 컨테이너 " + container_id)
+            size = upload_reel_bytes(uri, token, video_path)
+            print("[Reels] 영상 업로드 %d bytes" % size)
+            wait_reel_container(container_id, token)
+            media_id = publish_reel(container_id, ig_user_id, token)
+            print("[Reels] media id=" + media_id)
+            return media_id
+        except RuntimeError as exc:
+            if attempt >= IG_RETRY_ATTEMPTS or not is_transient_reels_error(str(exc)):
+                raise
+            wait = reels_retry_wait(attempt)
+            print("[Reels] 일시 오류(%s) — %d초 후 재시도합니다 (%d/%d)"
+                  % (str(exc)[:200], wait, attempt + 1, IG_RETRY_ATTEMPTS))
+            sleep(wait)
 
 
 # ---------------------------------------------------------------------------
@@ -2680,9 +2721,10 @@ def upload_reel(video_path, caption, ig_user_id=None, token=None, **kwargs):
 #  2) POST {upload_url}             Authorization: OAuth <token>, offset/file_size 헤더 + 바이너리
 #     (rupload.facebook.com, Content-Type: application/octet-stream)
 #  3) POST /{page-id}/video_reels   upload_phase=finish, video_state=PUBLISHED, description
-# 페이지 id를 주지 않으면 토큰의 주인 페이지를 GET /me 로 확인해 쓴다(페이지 토큰은
-# 자기 페이지를 /me 로 돌려준다). 블로그 1번의 FACEBOOK_PAGE_ID(thanktsgiving)와는
-# 다른 페이지이므로 그 값을 기본값으로 쓰지 않는다.
+# 페이지 id를 주지 않으면 알려진 UM Sports 페이지 id 를 먼저 쓰고, 그 id 로 시작이 안 되면
+# GET /me/accounts 의 페이지 목록(이름이 UM Sports 인 페이지)과 GET /me 순서로 넘어간다.
+# (시스템 사용자 토큰의 /me 는 페이지가 아니라 시스템 사용자를 돌려준다.)
+# 블로그 1번의 FACEBOOK_PAGE_ID(thanktsgiving)와는 다른 페이지이므로 그 값을 기본값으로 쓰지 않는다.
 FB_REELS_CAPTION_LIMIT = 2200
 
 
@@ -2722,6 +2764,66 @@ def facebook_page_id(token, page_id="", timeout=60):
     return str(resolved)
 
 
+# 2026-12-06 에 만든 UM Sports 페이지 id. IG_UMSPORTS_ACCESS_TOKEN 이 앱의 시스템 사용자
+# 토큰이라 GET /me 가 페이지가 아니라 'umsports_auto' 라는 시스템 사용자를 돌려준다.
+# 그 id 로 video_reels 를 부르면 (100) Unsupported post request 가 나므로,
+# /me 의 답만 믿지 않고 실제 페이지 id 를 먼저 쓴다.
+FB_UMSPORTS_KNOWN_PAGE_ID = "61596876766579"
+FB_PAGE_NAME_WORDS = ("um sports", "umsports", "um_sports", "유엠스포츠")
+
+
+def _facebook_page_name_matches(name):
+    text = str(name or "").strip().lower()
+    return bool(text) and any(word in text for word in FB_PAGE_NAME_WORDS)
+
+
+def facebook_page_candidates(token, page_id="", timeout=60):
+    """릴스를 올릴 (페이지 id, 토큰, 이름) 후보를 시도 순서대로 만든다.
+
+    1) 설정된 페이지 id(시크릿 FB_UMSPORTS_PAGE_ID 또는 인자)
+    2) 위에서 확인한 UM Sports 페이지 id
+    3) GET /me/accounts 에서 이름이 UM Sports 인 페이지(페이지 토큰 포함)
+    4) GET /me 가 실제 페이지를 돌려줄 때 그 페이지(마지막 수단)
+    같은 id 라도 토큰이 다르면 따로 시도한다(시스템 사용자 토큰 → 페이지 토큰).
+    """
+    candidates = []
+
+    def add(pid, ptoken=None, name=""):
+        pid = str(pid or "").strip()
+        use_token = (ptoken or token or "").strip()
+        if not pid or not use_token:
+            return
+        if any(pid == known_id and use_token == known_token
+               for known_id, known_token, _ in candidates):
+            return
+        candidates.append((pid, use_token, str(name or "")))
+
+    if page_id:
+        add(page_id)
+    add(FB_UMSPORTS_KNOWN_PAGE_ID, token, "UM Sports")
+    try:
+        payload = graph_get(GRAPH_BASE + "/me/accounts",
+                            {"fields": "id,name,access_token", "limit": 100,
+                             "access_token": token}, timeout=timeout)
+        pages = payload.get("data") or []
+        matched = [page for page in pages if _facebook_page_name_matches(page.get("name"))]
+        for page in matched:
+            add(page.get("id"), page.get("access_token"), page.get("name"))
+        if not matched and pages:
+            names = ", ".join(str((page or {}).get("name") or "") for page in pages[:10])
+            print("[Facebook Reels] UM Sports 페이지를 목록에서 찾지 못했습니다: " + names[:300])
+    except RuntimeError as exc:
+        print("[Facebook Reels] 페이지 목록을 읽지 못했습니다: " + str(exc)[:200])
+    try:
+        payload = graph_get(GRAPH_BASE + "/me", {"fields": "id,name", "access_token": token},
+                            timeout=timeout)
+        if payload.get("id") and payload.get("name"):
+            add(payload.get("id"), token, payload.get("name"))
+    except RuntimeError as exc:
+        print("[Facebook Reels] 토큰 주인을 확인하지 못했습니다: " + str(exc)[:200])
+    return candidates
+
+
 def start_facebook_reel(page_id, token, timeout=60):
     """1단계: 업로드 세션을 연다. (video_id, upload_url)"""
     payload = _post_graph(
@@ -2751,23 +2853,39 @@ def finish_facebook_reel(page_id, video_id, token, description="", timeout=60):
 
 
 def upload_facebook_reel(video_path, caption, page_id=None, token=None, **kwargs):
-    """MP4 한 개를 페이스북 페이지 릴스로 게시한다. video_id를 돌려준다."""
+    """MP4 한 개를 페이스북 페이지 릴스로 게시한다. video_id를 돌려준다.
+
+    페이지 후보를 위에서부터 시도하고, (100) Unsupported post request 처럼
+    '이 id 로는 안 된다'는 오류면 다음 후보로 넘어간다(다시 올리지 않는다).
+    """
     env_page, env_token = facebook_reels_credentials()
     token = (token or env_token or "").strip()
     if not token:
         raise RuntimeError("FB_UMSPORTS_ACCESS_TOKEN / IG_UMSPORTS_ACCESS_TOKEN 이 없습니다.")
     if not os.path.exists(video_path):
         raise RuntimeError("영상 파일이 없습니다: " + str(video_path))
-    page_id = facebook_page_id(token, page_id or env_page)
-    video_id, upload_url = start_facebook_reel(page_id, token)
-    print("[Facebook Reels] 업로드 세션 " + video_id)
-    size = upload_reel_bytes(upload_url, token, video_path,
-                             content_type="application/octet-stream")
-    print("[Facebook Reels] 영상 업로드 %d bytes" % size)
-    finish_facebook_reel(page_id, video_id, token,
-                         description=reels_caption("", caption, FB_REELS_CAPTION_LIMIT))
-    print("[Facebook Reels] video id=" + video_id)
-    return video_id
+    candidates = facebook_page_candidates(token, page_id or env_page)
+    if not candidates:
+        raise RuntimeError("릴스를 올릴 페이스북 페이지를 찾지 못했습니다.")
+    errors = []
+    for candidate_id, candidate_token, name in candidates:
+        label = ("%s (%s)" % (name, candidate_id)) if name else candidate_id
+        print("[Facebook Reels] 페이지 " + label)
+        try:
+            video_id, upload_url = start_facebook_reel(candidate_id, candidate_token)
+        except RuntimeError as exc:
+            errors.append(str(exc))
+            print("[Facebook Reels] %s 로 시작하지 못했습니다: %s" % (label, str(exc)[:200]))
+            continue
+        print("[Facebook Reels] 업로드 세션 " + video_id)
+        size = upload_reel_bytes(upload_url, candidate_token, video_path,
+                                 content_type="application/octet-stream")
+        print("[Facebook Reels] 영상 업로드 %d bytes" % size)
+        finish_facebook_reel(candidate_id, video_id, candidate_token,
+                             description=reels_caption("", caption, FB_REELS_CAPTION_LIMIT))
+        print("[Facebook Reels] video id=" + video_id)
+        return video_id
+    raise RuntimeError(errors[-1] if errors else "게시할 페이지를 찾지 못했습니다.")
 
 
 # ---------------------------------------------------------------------------
