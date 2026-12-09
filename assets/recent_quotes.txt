@@ -1,4 +1,5 @@
 # 최근 사용한 명언 (최신이 위) — 날짜 · id · 인물 · 분위기 · 영상 URL
+2026-12-09	nietzsche-stronger	프리드리히 니체	quiet_grit	https://youtu.be/xm3FRVR_eOs
 2026-12-09	churchill-never-give-in	윈스턴 처칠	epic_orchestra	https://youtu.be/-fTfiBHC3W4
 2026-12-09	helen-keller-overcoming	헬렌 켈러	warm_piano	https://youtu.be/y-0fnti3isc
 2026-12-09	aurelius-mind	마르쿠스 아우렐리우스	quiet_grit	https://youtu.be/FvbU3axUsPI
