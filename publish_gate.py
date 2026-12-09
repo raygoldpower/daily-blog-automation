@@ -96,7 +96,9 @@ def check_gate(target=DEFAULT_TARGET, *, now=None, published_today=False,
     Args:
         target: 목표 시각 'HH:MM' (한국시간).
         now: 판정 기준 시각. 없으면 지금.
-        published_today: 오늘(한국시간) 이미 발행했는가(값 또는 bool 을 돌려주는 함수).
+        published_today: 오늘(한국시간) 이미 발행했는가.
+            True/False, 또는 그 값을 돌려주는 함수. None 은 '확인하지 못했다'이며
+            중복 발행을 막기 위해 건너뛴다.
         force: True 면 모든 게이트를 건너뛴다.
         scheduled: 예약 실행이면 True, 수동 실행이면 False.
         label: 로그에 붙일 이름 (예: '블로그 1').
@@ -115,7 +117,14 @@ def check_gate(target=DEFAULT_TARGET, *, now=None, published_today=False,
         return False, ("[Skip] " + prefix + "목표 시각 " + target + " KST 전입니다 (현재 "
                        + stamp(current) + ")")
 
-    if _resolve(published_today):
+    state = _resolve(published_today)
+    if state is None:
+        # 발행 여부를 확인하지 못했으면 다음 정시 실행에서 다시 확인한다.
+        # 매시간 도는 워크플로라 한 시간 뒤 재시도되므로, 중복 발행보다 안전한 쪽을 고른다.
+        return False, ("[Skip] " + prefix + "오늘 " + publish_word + " 여부를 확인하지 못했습니다"
+                       + " — 다음 실행에서 다시 확인합니다 (현재 " + stamp(current) + ")")
+
+    if state:
         return False, ("[Skip] " + prefix + "오늘(" + current.date().isoformat() + ") 이미 "
                        + publish_word + "했습니다 — 다음 실행에서 확인합니다. "
                        + "(force=true 이면 다시 " + publish_word + ")")
@@ -129,8 +138,8 @@ def check_gate(target=DEFAULT_TARGET, *, now=None, published_today=False,
 
 
 def _resolve(value):
-    """bool 또는 bool 을 돌려주는 함수를 값으로 바꿔 준다."""
-    return bool(value()) if callable(value) else bool(value)
+    """bool 또는 bool 을 돌려주는 함수를 값으로 바꿔 준다(None 은 '확인 불가')."""
+    return value() if callable(value) else value
 
 
 def apply_gate(target=DEFAULT_TARGET, **kwargs):

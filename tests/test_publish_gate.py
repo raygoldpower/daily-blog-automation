@@ -151,6 +151,13 @@ class GateTests(unittest.TestCase):
                                 published_today=lookup, scheduled=True)
         self.assertEqual(calls, [1])
 
+    def test_unknown_publish_state_skips_instead_of_double_posting(self):
+        # 발행 여부를 확인할 수 없으면 중복 발행을 막기 위해 건너뛴다(다음 정시에 재시도).
+        allowed, message = publish_gate.check_gate(
+            "08:00", now=kst(2026, 12, 9, 9, 0), published_today=None, scheduled=True)
+        self.assertFalse(allowed)
+        self.assertIn("확인하지 못했습니다", message)
+
     def test_apply_gate_prints_and_returns_bool(self):
         allowed, output = capture(publish_gate.apply_gate, "08:00",
                                   now=kst(2026, 12, 9, 7, 0), published_today=False)
@@ -284,10 +291,18 @@ class BlogGateTests(unittest.TestCase):
             now=kst(2026, 12, 9, 9, 0),
             last_published=publish_gate.parse_iso_datetime("2026-12-08T08:00:00+09:00")))
 
-    def test_unknown_last_publish_does_not_block(self):
-        # 최근 발행 시각을 확인할 수 없으면 오늘 발행 여부를 모르는 것으로 보고 진행한다.
+    def test_unknown_last_publish_blocks_the_run(self):
+        # 최근 발행 시각을 확인할 수 없으면 오늘 여부가 '모름'(None) 이다.
         with mock.patch.object(main, "get_blogger_last_published", return_value=None):
-            self.assertFalse(main.published_today_kst(now=kst(2026, 12, 9, 9, 0)))
+            self.assertIsNone(main.published_today_kst(now=kst(2026, 12, 9, 9, 0)))
+        with mock.patch.object(main2, "get_blogger_last_published", return_value=None):
+            self.assertIsNone(main2.published_today_kst(now=kst(2026, 12, 9, 12, 0)))
+        # 그 상태로는 발행하지 않는다.
+        with mock.patch.object(main, "get_blogger_last_published", return_value=None):
+            allowed, output = capture(main.should_publish_now, now=kst(2026, 12, 9, 9, 0),
+                                      scheduled=True, force=False)
+        self.assertFalse(allowed)
+        self.assertIn("확인하지 못했습니다", output)
 
 
 # ---------------------------------------------------------------------------

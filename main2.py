@@ -1394,11 +1394,14 @@ def get_blogger_last_published(access_token=None):
 
 
 def published_today_kst(now=None, last_published=None):
-    """오늘(한국시간) 이미 글이 올라갔는가. 확인할 수 없으면 False."""
+    """오늘(한국시간) 이미 글이 올라갔는가. 확인할 수 없으면 None.
+
+    None 이면 게이트는 발행하지 않고 다음 정시 실행에서 다시 확인한다.
+    """
     last = last_published if last_published is not None else get_blogger_last_published()
     if last is None:
-        print("[게이트] 최근 발행 시각을 확인하지 못했습니다 - 오늘 발행 여부는 발행 단계에서 판단합니다")
-        return False
+        print("[게이트] 최근 발행 시각을 확인하지 못했습니다 - 이번 실행은 발행하지 않고 다음 실행에서 다시 확인합니다")
+        return None
     today = publish_gate.now_kst(now).date()
     return publish_gate.date_kst(last) == today
 
