@@ -84,6 +84,8 @@ def today_kst():
 DURATION = float(os.environ.get("SHORTS_SECONDS", "30"))
 WIDTH, HEIGHT, FPS = 1080, 1920, 30
 BRAND_HANDLE = "@umsportskorea"
+KO_WORDMARK = "유엠스포츠"        # 영문 UM SPORTS 와 중복되므로 자막에는 쓰지 않는다
+DEFAULT_CHEER_LINES = ("당신의 도전을 응원합니다.",)
 BGM_FADE_IN = 0.4        # seconds: 조용한 도입을 살리려고 아주 짧게
 BGM_FADE_OUT = 1.6       # seconds: 마지막 컷에서 여운을 남기며 사라진다
 BGM_PEAK_LIMIT = 0.97    # true peak 방어(리미터)
@@ -98,9 +100,11 @@ MAX_QUOTE_WIDTH = 940    # 좌우 70px 여백 사이 사용 폭
 MIN_FONT_SIZE, MAX_FONT_SIZE = 48, 92
 BUILD_MAX_FONT, BUILD_MIN_FONT = 74, 42
 KILL_MAX_FONT, KILL_MIN_FONT = 104, 54
-QUOTE_CENTER_Y = 0.715   # build 자막 블록 중심(화면 높이 비율)
-KILL_CENTER_Y = 0.60     # kill 자막 블록 중심 — 물러난 만큼 여운이 남는다
-INTRO_CENTER_Y = 0.47    # intro: 인물 소개 블록 중심
+SCREEN_CENTER_Y = 0.50   # 모든 컷 자막 블록 중심(화면 높이 비율) — 쇼츠 하단 UI 위
+QUOTE_CENTER_Y = SCREEN_CENTER_Y   # build 자막 블록 중심
+KILL_CENTER_Y = SCREEN_CENTER_Y    # kill 자막 블록 중심
+INTRO_CENTER_Y = SCREEN_CENTER_Y   # intro: 인물 소개 블록 중심
+SAFE_MARGIN_X = 140      # 좌우 안전 여백(px) — 우측 쇼츠 아이콘 영역을 침범하지 않는다
 EYEBROW_SIZE, SUB_SIZE = 30, 33
 WATERMARK_SIZE = 26      # @umsportskorea 작은 워터마크
 WATERMARK_MARGIN = 54    # 오른쪽·아래 여백(px)
@@ -1541,6 +1545,21 @@ STORY_BEATS = {
     "bruce-lee-kick": ("기술 백 개를 훑는 건 겉멋일 뿐이다.", "가장 기본이 되는 스텝 하나를 만 번 밟을 때", "몸이 생각보다 먼저 반응한다."),
 }
 
+def _cheer_lines(source):
+    """마지막 컷의 응원 문구. 영문 UM SPORTS 휘호와 겹치는 한글 "유엠스포츠"는 뺀다.
+
+    명언 항목에 cheer_lines 가 없으면 기본 응원 문구 한 줄만 쓴다.
+    """
+    lines = []
+    for raw in source.get("cheer_lines") or []:
+        text = str(raw).strip()
+        if not text or text.replace(" ", "") == KO_WORDMARK:
+            continue
+        text = _normalize_space(text.replace(KO_WORDMARK, " ")).strip(" ·,")
+        if text:
+            lines.append(text)
+    return lines or list(DEFAULT_CHEER_LINES)
+
 def quote_script(quote):
     """명언 항목 → 렌더링용 스크립트 dict."""
     mood = mood_of(quote)
@@ -1552,7 +1571,7 @@ def quote_script(quote):
     story_lines = list(STORY_BEATS.get(quote.get("id") or "") or ())
     if not story_lines and quote.get("story"):
         story_lines = wrap_balanced(_normalize_space(quote["story"]), MAX_LINE_CHARS, 3)
-    cheer_lines = list(quote.get("cheer_lines") or ["당신의 도전을 응원합니다.", "유엠스포츠"])
+    cheer_lines = _cheer_lines(quote)
     screen = quote_screen(quote)
     queries = align_beat_queries(quote.get("queries") or MOOD_QUERIES[mood],
                                  mood=mood, story_query=STORY_QUERY_BY_MOOD[mood])
@@ -1793,7 +1812,7 @@ def render_overlay(layer, out_path, width=WIDTH, height=HEIGHT):
     max_size = int(layer.get("max_size", MAX_FONT_SIZE))
     min_size = int(layer.get("min_size", MIN_FONT_SIZE))
     measure = lambda text, size: _load_font(size).getlength(text)  # noqa: E731
-    size = fit_font_size(lines or [eyebrow], width=width - 140,
+    size = fit_font_size(lines or [eyebrow], width=width - 2 * SAFE_MARGIN_X,
                          minimum=min_size, maximum=max_size, measure=measure)
     font = _load_font(size)
     tracking = -round(size * 0.012, 2)      # 큰 글씨는 살짝 조여야 단단해 보인다
@@ -1822,7 +1841,7 @@ def render_overlay(layer, out_path, width=WIDTH, height=HEIGHT):
         block_width = max(
             draw.textlength(text, font=row_font)
             + row_tracking * max(len(text) - 1, 0) for text, row_font, _, row_tracking, _, _ in rows)
-        block_width = min(width - 90, block_width + 96)
+        block_width = min(width - 2 * SAFE_MARGIN_X, block_width + 96)
         block_height = total + 56
         box = ((width - block_width) / 2, height * center - block_height / 2,
                (width + block_width) / 2, height * center + block_height / 2)
@@ -1878,17 +1897,15 @@ def act_windows(total=DURATION, weights=BEAT_SECONDS):
 def act_layers(script, total=None):
     """다섯 박자(intro·build·story·kill·linger)의 자막 정의(그릴 내용 + 시간 + 페이드).
 
-    마지막 linger 컷에는 유엠스포츠 응원 결말("당신의 도전을 응원합니다. 유엠스포츠")과
-    @umsportskorea 워터마크를 남긴다.
+    마지막 linger 컷에는 UM SPORTS 휘호와 응원 문구("당신의 도전을 응원합니다.")만 남긴다.
+    한글 "유엠스포츠"는 영문 휘호와 겹치므로 쓰지 않는다.
     """
     total = total or DURATION
     windows = act_windows(total, BEAT_SECONDS)
     build_lines = [str(line) for line in script.get("build_lines") or [] if str(line).strip()]
     story_lines = [str(line) for line in script.get("story_lines") or [] if str(line).strip()]
     kill_lines = [str(line) for line in script.get("kill_lines") or [] if str(line).strip()]
-    cheer_lines = [str(line) for line in script.get("cheer_lines") or [] if str(line).strip()]
-    if not cheer_lines:
-        cheer_lines = ["당신의 도전을 응원합니다.", "유엠스포츠"]
+    cheer_lines = _cheer_lines(script)
     if not kill_lines:       # --script 로 만든 예전 스크립트
         kill_lines = [str(line) for line in script.get("part2_lines") or [] if str(line).strip()]
         build_lines = [str(line) for line in script.get("part1_lines") or [] if str(line).strip()]

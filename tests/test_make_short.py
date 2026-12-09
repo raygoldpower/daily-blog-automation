@@ -420,10 +420,54 @@ class TypographyTests(unittest.TestCase):
         self.assertEqual(layers["story"]["lines"], script["story_lines"])
         self.assertEqual(layers["kill"]["lines"], script["kill_lines"])
         self.assertGreater(layers["kill"]["max_size"], layers["build"]["max_size"])
-        self.assertEqual(layers["linger"]["lines"], ["당신의 도전을 응원합니다.", "유엠스포츠"])
+        self.assertEqual(layers["linger"]["lines"], ["당신의 도전을 응원합니다."])
+        self.assertEqual(layers["linger"]["eyebrow"], "UM SPORTS")
         self.assertEqual(layers["linger"]["watermark"], make_short.BRAND_HANDLE)
         for layer in layers.values():
             self.assertEqual(layer["watermark"], make_short.BRAND_HANDLE)
+            for line in layer.get("lines") or []:
+                self.assertNotIn("유엠스포츠", line)
+
+    def test_cheer_lines_drop_the_korean_wordmark_that_repeats_um_sports(self):
+        """영문 UM SPORTS 아래에 한글 '유엠스포츠'가 또 나오면 안 된다."""
+        self.assertEqual(
+            make_short._cheer_lines({"cheer_lines": ["당신의 도전을 응원합니다.", "유엠스포츠"]}),
+            ["당신의 도전을 응원합니다."])
+        self.assertEqual(make_short._cheer_lines({"cheer_lines": ["유엠스포츠"]}),
+                         ["당신의 도전을 응원합니다."])
+        self.assertEqual(make_short._cheer_lines({"cheer_lines": ["오늘도 함께 달립시다"]}),
+                         ["오늘도 함께 달립시다"])
+        script = make_short.quote_script(make_short.find_quote("aurelius-mind"))
+        script["cheer_lines"] = ["당신의 도전을 응원합니다.", "유엠스포츠"]
+        layers = {layer["name"]: layer for layer in make_short.act_layers(script)}
+        self.assertEqual(layers["linger"]["lines"], ["당신의 도전을 응원합니다."])
+
+    def test_every_beat_sits_on_the_vertical_centre(self):
+        """다섯 컷 자막 모두 화면 세로 중앙(50%)에 올라가야 쇼츠 하단 UI를 비긴다."""
+        script = make_short.quote_script(make_short.find_quote("aurelius-mind"))
+        layers = make_short.act_layers(script)
+        self.assertEqual(len(layers), 5)
+        for layer in layers:
+            self.assertAlmostEqual(layer["center"], 0.50, places=3)
+
+    def test_rendered_text_keeps_clear_of_both_edges(self):
+        """좌우 안전 여백 밖으로 글자가 나가면 우측 쇼츠 아이콘과 겹친다."""
+        import numpy as np
+        from PIL import Image
+
+        script = make_short.quote_script(make_short.find_quote("aurelius-mind"))
+        with tempfile.TemporaryDirectory() as workdir:
+            for layer in make_short.render_text_layers(script, workdir):
+                # 워터마크(오른쪽 아래)는 따로 그리는 것이므로 글자 영역만 본다.
+                alpha = np.array(Image.open(layer["path"]).split()[3])
+                ink = alpha[:int(make_short.HEIGHT * 0.82)]
+                cols = np.where(ink.max(axis=0) > 200)[0]
+                self.assertTrue(len(cols), layer["name"] + " 글자가 없습니다")
+                self.assertGreaterEqual(int(cols.min()), make_short.SAFE_MARGIN_X,
+                                        layer["name"] + " 왼쪽으로 넘쳤습니다")
+                self.assertLessEqual(int(cols.max()),
+                                     make_short.WIDTH - make_short.SAFE_MARGIN_X,
+                                     layer["name"] + " 오른쪽으로 넘쳤습니다")
 
     def test_render_text_layers_writes_one_png_per_beat(self):
         script = make_short.quote_script(make_short.find_quote("hugo-night"))
