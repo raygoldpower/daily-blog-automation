@@ -40,8 +40,12 @@ Usage
 
 같은 날 두 번 올리지 않는다: 업로드에 성공하면 assets/recent_quotes.txt에 그날 날짜와
 명언 id·인물·분위기를 남긴다. --upload 실행에서 오늘 날짜 기록이 이미 있으면 영상을
-만들지 않고 `[Skip] Already published today (...)`를 출력한 뒤 exit 0으로 끝난다
+만들지 않고 `[Skip] 쇼츠 | 오늘(...) 이미 발행했습니다`를 출력한뒤 exit 0으로 끝난다
 (--force 로 무시). 다음 날 실행은 이 기록을 보고 다른 명언·다른 인물을 고른다.
+
+발행 시각: - 워크플로는 매시간 돌고, 목표 시각(SHORTS_TARGET, 기본 08:30 KST)이
+지난 뒤 오늘 처음 도는 실행만 만든다. 시각 전이면 `[Skip] 쇼츠 | 목표 시각 ...
+전입니다`를 출력하고 exit 0(--force 로 무시, 수동 실행은 시각 게이트를 건넌뛈다).
 
 Environment (all optional)
     UNSPLASH_ACCESS_KEY / PEXELS_API_KEY / PIXABAY_API_KEY  stock photos
@@ -74,7 +78,11 @@ import urllib.parse
 
 import requests
 
+import publish_gate
+
 DEFAULT_QUOTE_STATE = os.environ.get("SHORTS_QUOTE_STATE", "assets/recent_quotes.txt")
+# 워크플로는 매시간 돌고, 이 시각(한국시간) 이후 오늘 처음 도는 실행만 만든다.
+PUBLISH_TARGET = os.environ.get("SHORTS_TARGET", "08:30")
 DEFAULT_BGM_VOLUME = float(os.environ.get("SHORTS_BGM_VOLUME", "1.0"))
 KST = datetime.timezone(datetime.timedelta(hours=9))
 
@@ -3180,10 +3188,15 @@ def main(argv=None):
                                     script.get("author") or "",
                                     script.get("mood_label") or ""))
 
-    if not args.dry_run and args.upload and not args.force \
-            and already_published_today(args.quote_state):
-        print("[Skip] Already published today (" + today_kst().isoformat() + ")")
-        return 0
+    if not args.dry_run and args.upload and not args.force:
+        allowed = publish_gate.apply_gate(
+            PUBLISH_TARGET,
+            published_today=lambda: already_published_today(args.quote_state),
+            scheduled=publish_gate.is_scheduled_run(),
+            label="쇼츠",
+        )
+        if not allowed:
+            return 0
 
     bgm = None if args.no_bgm else resolve_local_image(args.bgm or script.get("bgm") or "")
     if not args.no_bgm and not bgm:

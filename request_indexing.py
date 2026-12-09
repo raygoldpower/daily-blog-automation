@@ -17,11 +17,19 @@ import requests
 import time
 import json
 
+import publish_gate
+
 GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "")
 GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "")
 GOOGLE_REFRESH_TOKEN = os.environ.get("GOOGLE_REFRESH_TOKEN", "")
 BLOG_ID = "4393162034375416055"
 SITE_URL = "https://curiousmantor.blogspot.com"
+
+# 워크플로는 매시간 돌고, 이 시각(한국시간)이 지난 뒤 오늘 처음 도는 실행만 조회한다.
+INDEX_TARGET = os.environ.get("INDEX_TARGET", "11:00")
+INDEX_STATE = os.environ.get("INDEX_STATE", "assets/index_run_state.json")
+INDEX_STATE_KEY = "index_run"
+FORCE = publish_gate.force_from_env()
 
 # URL Inspection API 일일 한도(속성당 2,000건)를 넘지 않도록 한 번에 조회할 개수
 BATCH_SIZE = 200
@@ -135,6 +143,18 @@ def main():
     print("블로그1: curiousmantor.blogspot.com")
     print("=" * 60)
 
+    # 매시간 워크플로 중 11:00 KST 이후 오늘 처음 도는 실행만 하루 200개를 조회한다
+    # (URL Inspection API 한도는 속성당 하루 2,000건).
+    if not publish_gate.apply_gate(
+            INDEX_TARGET,
+            published_today=lambda: publish_gate.done_today(INDEX_STATE, INDEX_STATE_KEY),
+            force=FORCE,
+            scheduled=publish_gate.is_scheduled_run(),
+            label="색인 상태 조회",
+            publish_word="조회"):
+        print("[게이트] 이번 실행은 색인 상태를 조회하지 않습니다 - 다음 실행에서 확인합니다")
+        return
+
     access_token = get_access_token()
 
     print("\n[1단계] 전체 글 URL 수집 중...")
@@ -148,6 +168,7 @@ def main():
 
     if not pending_urls:
         print("모든 글의 색인 상태를 한 번 이상 조회했습니다. 더 볼 URL이 없어요.")
+        publish_gate.mark_done(INDEX_STATE, INDEX_STATE_KEY, extra={"result": "no-pending"})
         return
 
     batch = pending_urls[:BATCH_SIZE]
@@ -188,6 +209,9 @@ def main():
     print("조회 성공: " + str(inspected) + "개 (그중 색인됨 판정: " + str(indexed_count) + "개) / 실패: " + str(failed) + "개")
     print("남은 URL: " + str(len(pending_urls) - len(batch)) + "개 (다음 실행에서 자동 처리)")
     print("=" * 60)
+    publish_gate.mark_done(INDEX_STATE, INDEX_STATE_KEY,
+                           extra={"result": "batch", "inspected": inspected,
+                                  "failed": failed, "batch_size": len(batch)})
 
 
 if __name__ == "__main__":

@@ -60,9 +60,16 @@ def fake_render(script, out_path, workdir_, **kwargs):
     return out_path
 
 
-def run_capture(argv):
+def run_capture(argv, env=None):
+    """main() 를 돌리고 (종료코드, 출력) 을 돌려준다.
+
+    기본은 수동 실행(workflow_dispatch)으로 본다. 예약 실행 게이트를 시험할 때는
+    env={"GITHUB_EVENT_NAME": "schedule"} 처럼 넘긴다.
+    """
+    merged = {"GITHUB_EVENT_NAME": "workflow_dispatch"}
+    merged.update(env or {})
     buffer = io.StringIO()
-    with redirect_stdout(buffer):
+    with mock.patch.dict(os.environ, merged), redirect_stdout(buffer):
         code = make_short.main(argv)
     return code, buffer.getvalue()
 
@@ -981,7 +988,8 @@ class MainTests(unittest.TestCase):
                 code, output = run_capture(["--upload", "--out", out,
                                             "--no-bgm", "--quote-state", state])
             self.assertEqual(code, 0)
-            self.assertIn("[Skip] Already published today", output)
+            self.assertIn("[Skip]", output)
+            self.assertIn("이미 발행했습니다", output)
             self.assertFalse(os.path.exists(out))
 
             # --force 는 오늘 기록을 무시하고 다시 만든다.

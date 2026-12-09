@@ -8,6 +8,8 @@ import json
 import re
 from urllib.parse import urlparse
 
+import publish_gate
+
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "")
 GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "")
@@ -22,6 +24,9 @@ UNSPLASH_ACCESS_KEY = os.environ.get("UNSPLASH_ACCESS_KEY", "")
 PEXELS_API_KEY = os.environ.get("PEXELS_API_KEY", "")
 PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "")
 BLOG_ID = "8468892944117983817"
+# 워크플로는 매시간 돌고, 이 시각(한국시간)이 지난 뒤 오늘 처음 도는 실행만 발행한다.
+PUBLISH_TARGET = os.environ.get("BLOG2_TARGET", "11:30")
+FORCE = publish_gate.force_from_env()
 
 TODAY = datetime.now().strftime("%Y년 %m월 %d일")
 TODAY_EN = datetime.now().strftime("%Y-%m-%d")
@@ -1348,6 +1353,76 @@ def post_to_blogger(post_data, retry=2):
                 time.sleep(10)
     return False
 
+
+def get_blogger_last_published(access_token=None):
+    """가장 최근에 발행한 글의 발행 시각(aware datetime). 없거나 실패면 None."""
+    if access_token is None:
+        if not (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET and GOOGLE_REFRESH_TOKEN):
+            print("[게이트] Google OAuth 환경변수가 없어 발행 시각 조회를 건너뜀니다")
+            return None
+        try:
+            access_token = get_access_token()
+        except Exception as e:
+            print("[게이트] 발행 시각 조회 건너뜀: " + str(e))
+            return None
+    url = "https://www.googleapis.com/blogger/v3/blogs/" + BLOG_ID + "/posts"
+    try:
+        response = requests.get(
+            url,
+            headers={"Authorization": "Bearer " + access_token},
+            params={
+                "maxResults": 1,
+                "status": "live",
+                "orderBy": "published",
+                "fields": "items(published,title)",
+            },
+            timeout=20,
+        )
+    except Exception as e:
+        print("[게이트] 발행 시각 조회 실패: " + str(e))
+        return None
+    if response.status_code != 200:
+        print("[게이트] 발행 시각 조회 실패: HTTP " + str(response.status_code))
+        return None
+    items = response.json().get("items") or []
+    if not items:
+        return None
+    published = publish_gate.parse_iso_datetime(items[0].get("published", ""))
+    if published is None:
+        print("[게이트] 발행 시각을 읽지 못함: " + str(items[0].get("published")))
+    return published
+
+
+def published_today_kst(now=None, last_published=None):
+    """오늘(한국시간) 이미 글이 올라갔는가. 확인할 수 없으면 False."""
+    last = last_published if last_published is not None else get_blogger_last_published()
+    if last is None:
+        print("[게이트] 최근 발행 시각을 확인하지 못했습니다 - 오늘 발행 여부는 발행 단계에서 판단합니다")
+        return False
+    today = publish_gate.now_kst(now).date()
+    return publish_gate.date_kst(last) == today
+
+
+def should_publish_now(now=None, force=None, scheduled=None, published_today=None,
+                       last_published=None):
+    """발행 게이트 판정(11:30 KST 이후 하루 한 번). 테스트에서 시각·발행 여부를 넣을 수 있다."""
+    if force is None:
+        force = FORCE
+    if scheduled is None:
+        scheduled = publish_gate.is_scheduled_run()
+    if published_today is None:
+        # 시각 게이트에서 걸러지면 Blogger 조회를 하지 않도록 미룬다.
+        published_today = lambda: published_today_kst(now, last_published)  # noqa: E731
+    return publish_gate.apply_gate(
+        PUBLISH_TARGET,
+        now=now,
+        published_today=published_today,
+        force=force,
+        scheduled=scheduled,
+        label="블로그2",
+    )
+
+
 if __name__ == "__main__":
     print("=" * 50)
     print("블로그 자동 포스팅 엔진 (다중 이미지 + 가독성 최적화 v14)")
@@ -1359,6 +1434,11 @@ if __name__ == "__main__":
         from backfill2 import run_backfill
         run_backfill("backfill2_request.json")
         print("[종료] 소급 복구 작업 완료")
+        exit(0)
+
+    # 워크플로는 매시간 돌고, 11:30 KST 이후 오늘 처음 도는 실행만 발행한다.
+    if not should_publish_now():
+        print("[게이트] 이번 실행은 발행하지 않습니다 - 다음 실행에서 확인합니다")
         exit(0)
 
     if not GEMINI_API_KEY:
