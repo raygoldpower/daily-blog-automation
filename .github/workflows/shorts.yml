@@ -1,11 +1,18 @@
 name: YouTube Shorts (스포츠 명언)
 
-# 유명 명언 1편을 골라 한국어 스포츠 명언 쇼츠로 만들어 유튜브에 올린다.
-# 블로그 글과 무관하게 매일 독립 실행한다(블로그 새 글 여부를 보지 않는다).
+# 유명 명언을 골라 한국어 스포츠 명언 쇼츠로 만들어 유튜브에 올린다.
+# 하루 두 편 — 오전 08:30 KST · 저녁 20:00 KST. 두 편은 서로 다른 명언·인물로 나간다.
+# 블로그 글과 무관하게 하루 두 번 독립 실행한다(블로그 새 글 여부를 보지 않는다).
+# 대본은 클로드 API(ANTHROPIC_API_KEY)가 실행할 때마다 새로 쓴다: 최근에 쓴 인물·명언을
+# 피해 명언 하나를 고르고 번역·본론 6줄·킬 2줄·제목·사진 검색어 6개를 만든다.
+# 키가 없거나 호출·규격 검증이 실패하면 make_short.py 의 백업 명언 풀(QUOTES)로 안전하게 내려간다.
+# (게이트를 먼저 건너므로 [Skip] 되는 매시간 실행에서는 클로드 API 를 부르지 않는다.)
 # 기본 공개 상태는 public — 만든 영상을 바로 공개로 올린다.
 # (수동 실행에서는 privacy 입력으로 private / unlisted / public 을 고를 수 있다.)
+# 수동 실행의 dry_run=true 는 대본만 뽑아 실행 요약에 보여 준다(렌더·업로드 없음 — 첫 대본 검수용).
 # 실행 전 준비: 저장소 시크릿 YT_CLIENT_ID / YT_CLIENT_SECRET / YT_REFRESH_TOKEN
 # (YouTube Data API v3 + youtube.upload 범위로 발급한 것. Blogger용 GOOGLE_* 토큰은 범위가 달라 쓰지 않는다.)
+# 대본 작성: 저장소 시크릿 ANTHROPIC_API_KEY (블로그 1·2번 워크플로와 같은 시크릿을 쓴다)
 # 인스타 릴스 동시 발행: IG_UMSPORTS_USER_ID / IG_UMSPORTS_ACCESS_TOKEN
 # (유엠스포츠 공식 인스타 @umsportskorea 의 IG 비즈니스 계정 id 와 UM Sports 페이지 액세스 토큰.
 #  블로그 1번용 INSTAGRAM_ACCOUNT_ID / FACEBOOK_ACCESS_TOKEN 과는 다른 계정·다른 시크릿이다.)
@@ -19,18 +26,21 @@ name: YouTube Shorts (스포츠 명언)
 # 임시 릴리스 에셋(browser_download_url)을 만들어 넘기고 게시가 끝나면 릴리스와 태그를 지운다.
 # 그 때문에 GITHUB_TOKEN(contents: write)을 make_short.py 에 넘긴다.
 # 같은 명언·같은 인물이 연달아 나오지 않는다: assets/recent_quotes.txt 에 마지막으로 쓴
-# 명언 id·인물·분위기를 남기고, make_short.py 가 최근 14일의 명언과 최근 8일의 인물을 피해
-# 오늘의 명언을 고른다(같은 날 두 번 올리면 [Skip]으로 끝난다).
+# 명언 id·인물·분위기·슬롯(morning/evening)을 남기고, make_short.py 가 최근 14일의 명언과
+# 최근 8일의 인물을 피해 그 슬롯의 명언을 고른다.
 # 워크플로는 매시간 돌고, 실제 제작·업로드는 make_short.py 가 정한다:
-# 08:30 KST(SHORTS_TARGET) 이후이면서 오늘 아직 올리지 않았을 때만 만든다.
-# (GitHub 의 cron 은 수십 분 늦게 시작할 수 있어 한 번만 도는 cron 으로는 08:30 을 지키기 어렵다.)
+#  지금까지 문을 연 슬롯 가운데 가장 늦은 슬롯(오전 SHORTS_TARGET=08:30 / 저녁
+#  SHORTS_TARGET_EVENING=20:00 KST)이 이번 차례고, 그 슬롯을 오늘 아직 안 올렸을 때만 만든다.
+#  (GitHub 의 cron 은 수십 분 늦게 시작할 수 있어 한 번만 도는 cron 으로는 시각을 지키기 어렵다.)
+#  오전을 놓치고 저녁이 되면 그날은 저녁 한 편만 나간다(한 시간 간격으로 두 편을 몰아 올리지 않는다).
 # 분위기(mood)마다 BGM·색보정이 다르다: assets/bgm_warm_piano.mp3 · bgm_epic_orchestra.mp3 ·
 # bgm_quiet_grit.mp3 (모두 자체 생성 오리지널, assets/BGM_LICENSE.md 참고).
 
 on:
   schedule:
     # 매시간 돈다(UTC 30분 = KST 30분). 실제 제작·업로드는 make_short.py 게이트가 정한다:
-    # 08:30 KST 이후이면서 오늘 아직 올리지 않았을 때만 만들고, 그 외에는 [Skip] 으로 끝난다.
+    # 지금 차례의 슬롯(오전 08:30 · 저녁 20:00 KST)을 오늘 아직 안 올렸을 때만 만들고,
+    # 그 외에는 [Skip] 으로 끝난다.
     - cron: "30 * * * *"
   workflow_dispatch:
     inputs:
@@ -42,6 +52,11 @@ on:
         options: [public, unlisted, private]
       force:
         description: "오늘 이미 올렸어도 강제로 다시 만들기 (true/false)"
+        required: false
+        default: "false"
+        type: string
+      dry_run:
+        description: "대본만 뽑아 보기 — 유튜브·SNS 업로드 없이 클로드가 쓴 대본을 실행 요약에 보여 준다 (true/false)"
         required: false
         default: "false"
         type: string
@@ -74,6 +89,11 @@ jobs:
 
       - name: Render short and upload (public)
         env:
+          # 하루 두 슬롯: 오전 08:30 KST + 저녁 20:00 KST
+          SHORTS_TARGET: "08:30"
+          SHORTS_TARGET_EVENING: "20:00"
+          # 대본은 클로드가 그 자리에서 쓴다(없으면 make_short.py 백업 명언 풀)
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           UNSPLASH_ACCESS_KEY: ${{ secrets.UNSPLASH_ACCESS_KEY }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
@@ -96,17 +116,27 @@ jobs:
           if [ "${{ github.event.inputs.force || 'false' }}" = "true" ]; then
             FORCE_FLAG="--force"
           fi
+          # 대본만 미리보기: 렌더·업로드 없이 클로드가 쓴 대본(JSON)을 요약에 남긴다.
+          DRY_FLAG=""
+          if [ "${{ github.event.inputs.dry_run || 'false' }}" = "true" ]; then
+            DRY_FLAG="--dry-run"
+          fi
           LOG="downloads/short-${DAY}.log"
           python make_short.py \
             --out "downloads/short-${DAY}.mp4" \
             --frame "downloads/short-${DAY}-frame.png" \
             --quote-state assets/recent_quotes.txt \
-            --privacy "$PRIVACY" --upload --reels --fb-reels --threads $FORCE_FLAG 2>&1 | tee "$LOG"
+            --privacy "$PRIVACY" --upload --reels --fb-reels --threads $FORCE_FLAG $DRY_FLAG 2>&1 | tee "$LOG"
           echo "## 쇼츠 결과" >> "$GITHUB_STEP_SUMMARY"
-          grep -E '^\[(Quote|Upload|Reels|Facebook Reels|Threads|Done|Meta|BGM|Skip|State|Photo)\]' "$LOG" >> "$GITHUB_STEP_SUMMARY" || true
+          grep -E '^\[(AI|Slot|Quote|Upload|Reels|Facebook Reels|Threads|Done|Meta|BGM|Skip|State|Photo)\]' "$LOG" >> "$GITHUB_STEP_SUMMARY" || true
           cat "downloads/short-${DAY}.json" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+          if [ -n "$DRY_FLAG" ]; then
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "## 대본 미리보기 (발행하지 않음)" >> "$GITHUB_STEP_SUMMARY"
+            sed -n '/^{/,$p' "$LOG" >> "$GITHUB_STEP_SUMMARY" || true
+          fi
 
-      # 업로드 성공으로 최근 명언 기록이 바뀌었으면 저장소에 남긴다.
+      # 업로드 성공으로 최근 명언 기록(날짜·슬롯)이 바뀌었으면 저장소에 남긴다.
       - name: Commit the quote history (state file)
         run: |
           STATE="assets/recent_quotes.txt"
@@ -118,8 +148,8 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git pull --rebase --autostash origin main || true
           git add "$STATE"
-          git commit -m "chore(shorts): 오늘 쓴 명언 기록 [skip ci]" || true
-          # 매시간 도는 워크플로라, 이 기록이 푸시되지 않으면 다음 정시 실행이 같은 날 또 올린다.
+          git commit -m "chore(shorts): 쓴 명언·슬롯 기록 [skip ci]" || true
+          # 매시간 도는 워크플로라, 이 기록이 푸시되지 않으면 다음 정시 실행이 같은 슬롯을 또 올린다.
           for attempt in 1 2 3; do
             git pull --rebase --autostash origin main || true
             if git push; then
@@ -128,7 +158,7 @@ jobs:
             fi
             sleep 10
           done
-          echo "::error::오늘 쓴 명언 기록을 푸시하지 못했습니다. 이 상태로는 다음 정시 실행이 같은 날 다시 올릴 수 있습니다."
+          echo "::error::오늘 쓴 명언 기록을 푸시하지 못했습니다. 이 상태로는 다음 정시 실행이 같은 슬롯을 다시 올릴 수 있습니다."
           exit 1
 
       # 유튜브는 올라갔는데 SNS 한 곳이 실패한 경우에는 상태 기록을 마친 뒤
