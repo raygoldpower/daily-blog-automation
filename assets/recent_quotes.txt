@@ -1,4 +1,5 @@
 # 최근 사용한 명언 (최신이 위) — 날짜 · id · 인물 · 분위기 · 영상 URL
+2026-12-09	helen-keller-overcoming	헬렌 켈러	warm_piano	https://youtu.be/y-0fnti3isc
 2026-12-09	aurelius-mind	마르쿠스 아우렐리우스	quiet_grit	https://youtu.be/FvbU3axUsPI
 2026-12-09	seneca-difficult	세네카	epic_orchestra	https://youtu.be/0VbCM9yneCs
 2026-12-08	epictetus-view	에픽테토스	warm_piano	https://youtu.be/7HPK26i8EUo
