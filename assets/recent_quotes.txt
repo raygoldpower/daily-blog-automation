@@ -1,5 +1,5 @@
 # 최근 사용한 명언 (최신이 위) — 날짜 · id · 인물 · 분위기 · 영상 URL · 슬롯
-2026-12-10	ai-20261210-morning	베이브 루스	warm_piano	https://youtu.be/RYgVucZLEY4	morning
+2026-12-10	ai-20261210-morning	어니스트 헤밍웨이	quiet_grit	https://youtu.be/mn66p7QSbTE	morning
 2026-12-09	ai-20261209-evening	마야 안젤루	warm_piano	https://youtu.be/pAGw6uT9ph8	evening
 2026-12-09	nietzsche-stronger	프리드리히 니체	quiet_grit	https://youtu.be/xm3FRVR_eOs
 2026-12-09	churchill-never-give-in	윈스턴 처칠	epic_orchestra	https://youtu.be/-fTfiBHC3W4
