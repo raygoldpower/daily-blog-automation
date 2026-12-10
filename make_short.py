@@ -4055,37 +4055,6 @@ def build_parser():
     return parser
 
 
-PINNED_SCRIPT_PATH = "assets/pinned_script.json"
-
-
-def _pinned_script(state_file=None):
-    """오늘 날짜용으로 미리 만든 대본이 있으면 그걸 쓴다(한 번만).
-
-    assets/pinned_script.json에 date(YYYY-MM-DD)가 오늘과 같고,
-    그 id가 최근 기록에 없을 때만 쓴다. 날짜가 지났거나 이미 쓴 id면 무시한다.
-    읽기에 실패하면 조용히 넘어가 평소대로 만든다.
-    """
-    try:
-        with open(PINNED_SCRIPT_PATH, encoding="utf-8") as handle:
-            data = json.load(handle)
-    except (OSError, ValueError):
-        return None
-    if not isinstance(data, dict):
-        return None
-    if str(data.get("date") or "") != today_kst().isoformat():
-        return None
-    script_id = str(data.get("id") or "")
-    if script_id and script_id in recent_quote_ids(state_file):
-        return None
-    try:
-        script = load_script(PINNED_SCRIPT_PATH)
-    except Exception as exc:
-        print("[Pinned] 지정 대본을 읽지 못해 넘어갑니다: %s" % exc, flush=True)
-        return None
-    print("[Pinned] 지정 대본을 사용합니다: %s" % script_id, flush=True)
-    return script
-
-
 def _chosen_script(args, slot=None):
     """--script / --quote-id / --mood / 클로드 API / 백업 풀 순서로 오늘의 대본을 정한다.
 
@@ -4094,12 +4063,6 @@ def _chosen_script(args, slot=None):
     """
     if args.script:
         return load_script(args.script)
-    try:
-        pinned = _pinned_script(args.quote_state)
-    except Exception:
-        pinned = None
-    if pinned is not None:
-        return pinned
     if args.quote_id:
         return quote_script(find_quote(args.quote_id))
     if args.mood:
