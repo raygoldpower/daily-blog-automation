@@ -357,7 +357,25 @@ class ScriptTests(unittest.TestCase):
     def test_quote_without_queries_takes_six_mood_scenes(self):
         quote = {"id": "no-queries", "mood": "warm_piano", "ko": "가", "kill": "나"}
         script = make_short.quote_script(quote)
-        self.assertEqual(script["queries"], list(make_short.MOOD_QUERIES["warm_piano"]))
+        self.assertEqual(script["queries"],
+                         list(make_short.MOOD_QUERIES["warm_piano"][:len(make_short.BEATS)]))
+
+    def test_a_four_or_five_cut_body_keeps_its_own_number_of_cuts(self):
+        """본론이 4~5컷이면 컷 이름·사진·타임라인이 그 수를 따라간다(6→8컷)."""
+        for cuts in (4, 5):
+            groups = [["%d번째 컷 첫 줄" % index, "%d번째 컷 둘째 줄" % index]
+                      for index in range(1, cuts + 1)]
+            quote = {"id": "cuts-%d" % cuts, "mood": "warm_piano", "ko": "가", "kill": ("나",),
+                     "body_lines": groups,
+                     "queries": tuple("running scene %d" % index for index in range(cuts + 3))}
+            script = make_short.quote_script(quote)
+            names = ["intro"] + ["body_%d" % index for index in range(1, cuts + 1)] \
+                + ["kill", "linger"]
+            self.assertEqual(script["beats"], names)
+            self.assertEqual([layer["name"] for layer in make_short.act_layers(script)], names)
+            self.assertEqual(len(script["queries"]), cuts + 3)
+            self.assertEqual(script["body_lines"], groups)
+            self.assertEqual(len(script["story_lines"]), cuts * 2)
 
     def test_unknown_quote_id_stops_with_a_clear_message(self):
         with self.assertRaises(SystemExit):
@@ -594,6 +612,43 @@ class FrameMathTests(unittest.TestCase):
         for expected, value in zip((5.5, 10.5, 15.5, 20.5, 26.0), offsets[1:]):
             self.assertAlmostEqual(value, expected, places=3)
 
+    def test_the_video_grows_with_the_cut_count(self):
+        """6컷 31초 · 7컷 36초 · 8컷 41초 — 쇼츠 60초 안에서 컷당 5초 안팍을 지킨다."""
+        for cuts, seconds in ((3, 31.0), (4, 36.0), (5, 41.0)):
+            beats = ("intro",) + tuple("body_%d" % index for index in range(1, cuts + 1)) \
+                + ("kill", "linger")
+            weights = make_short.beat_weights(beats)
+            self.assertEqual(make_short.scene_total(beats), seconds)
+            self.assertEqual(sum(make_short.act_seconds(None, weights)), seconds)
+            self.assertLess(seconds, 60.0)
+            windows = make_short.act_windows(None, weights)
+            self.assertEqual(len(windows), len(beats))
+            self.assertEqual(windows[0][0], 0.0)
+            self.assertAlmostEqual(windows[-1][1], seconds, places=3)
+            for (_, end), (start, _) in zip(windows, windows[1:]):
+                self.assertEqual(end, start)
+            for start, end in windows:
+                self.assertAlmostEqual(end - start, seconds / len(beats), delta=0.6)
+
+    def test_seven_and_eight_cuts_keep_the_kill_and_linger_at_the_end(self):
+        for cuts in (3, 4, 5):
+            groups = [["본론 %d컷 한 줄" % index, "본론 %d컷 두 줄" % index]
+                      for index in range(1, cuts + 1)]
+            script = make_short.quote_script({"id": "timeline-%d" % cuts, "ko": "가나다",
+                                              "kill": ("라마바",), "body_lines": groups})
+            layers = make_short.act_layers(script)
+            self.assertEqual(len(layers), cuts + 3)
+            self.assertEqual(layers[0]["name"], "intro")
+            self.assertEqual(layers[-2]["name"], "kill")
+            self.assertEqual(layers[-1]["name"], "linger")
+            for name, group in zip([layer["name"] for layer in layers[1:-2]], groups):
+                self.assertTrue(name.startswith("body_"))
+            self.assertEqual([layer["lines"] for layer in layers[1:-2]], groups)
+            self.assertAlmostEqual(layers[-1]["end"],
+                                   make_short.scene_total(script["beats"]), places=3)
+            self.assertEqual([layer["start"] for layer in layers],
+                             sorted(layer["start"] for layer in layers))
+
 
 # ---------------------------------------------------------------------------
 # 설명란
@@ -680,6 +735,32 @@ class PhotoSelectionTests(unittest.TestCase):
         self.assertEqual(len(photos), 6)
         for photo, query in zip(photos, queries):
             self.assertIn(query.replace(" ", "-"), photo["url"])
+
+    def test_prepare_act_photos_covers_all_eight_cuts_of_a_five_cut_body(self):
+        queries = ["runner sprint %d" % index for index in range(1, 9)]
+
+        def fake_search(query, count=4, timeout=15):
+            return [self._photo("https://img/" + query.replace(" ", "-") + ".jpg",
+                                alt=query)]
+
+        script = {"body_lines": [["가", "나"]] * 5, "queries": queries}
+        with mock.patch.object(make_short, "search_stock_photos", side_effect=fake_search):
+            photos = make_short.prepare_act_photos(script)
+        self.assertEqual(len(photos), 8)
+        self.assertTrue(all(photos))
+        self.assertEqual(len({photo["url"] for photo in photos}), 8)
+
+    def test_prepare_act_photos_fills_missing_queries_for_an_eight_cut_script(self):
+        def fake_search(query, count=4, timeout=15):
+            return [self._photo("https://img/" + query.replace(" ", "-") + ".jpg",
+                                alt=query)]
+
+        script = {"mood": "quiet_grit", "body_lines": [["가", "나"]] * 5,
+                  "queries": ["athlete sprint %d" % index for index in range(1, 5)]}
+        with mock.patch.object(make_short, "search_stock_photos", side_effect=fake_search):
+            photos = make_short.prepare_act_photos(script)
+        self.assertEqual(len(photos), 8)
+        self.assertTrue(all(photos), "빈 컷이 있습니다")
 
     def test_prepare_act_photos_never_uses_the_same_photo_twice(self):
         def fake_search(query, count=4, timeout=15):
@@ -958,6 +1039,19 @@ class ClaudeScriptTests(unittest.TestCase):
         self.assertIn(str(make_short.STORY_LINE_CHARS), system)
         self.assertIn(str(make_short.KILL_LINE_CHARS), system)
 
+    def test_system_prompt_asks_for_three_to_five_body_cuts_and_a_self_review(self):
+        system = make_short.CLAUDE_SYSTEM_PROMPT
+        # 6~8컷 유연 구성과 자체 검수 지시가 프롬프트에 있다.
+        for word in ("6~8컷", "3~5컷", "자체 검수", "주어", "물 흐르"):
+            self.assertIn(word, system)
+        # 옛 고정 6컷 문구는 남아 있지 않다.
+        self.assertNotIn("'6 컷 구성", system)
+
+    def test_repair_prompt_also_asks_for_a_natural_reread(self):
+        prompt = make_short.claude_repair_prompt(["본론 줄이 25자를 넘습니다"])
+        for word in ("직역", "주어", "문맥"):
+            self.assertIn(word, prompt)
+
     def test_user_prompt_lists_the_recent_people_and_the_slot(self):
         recent = [{"date": "2026-12-09", "author": "프리드리히 니체", "mood": "quiet_grit"},
                   {"date": "2026-12-09", "author": "윈스턴 처칠", "mood": "epic_orchestra"}]
@@ -1021,7 +1115,7 @@ class ClaudeScriptTests(unittest.TestCase):
 
     # --- 규격 검증 · 보정 · 폴백 -------------------------------------------
     def test_a_too_long_story_line_gets_one_repair_call(self):
-        broken = dict(CLAUDE_SCRIPT, story=["가나다라마바사아자차카타파하가나다라마바사"] +
+        broken = dict(CLAUDE_SCRIPT, story=["가나다라마바사아자차카타파하가나다라마바사아자차카타파하"] +
                       CLAUDE_SCRIPT["story"][1:])
         responses = [self._response(claude_json(broken)), self._response(claude_json())]
         with mock.patch.dict(os.environ, self.ENV), \
@@ -1058,6 +1152,85 @@ class ClaudeScriptTests(unittest.TestCase):
             day=self.DAY)
         self.assertTrue(quote["kill"])
         self.assertTrue([problem for problem in problems if "kill" in problem])
+
+    # --- 3~5컷 유연화와 완화된 글자 수 --------------------------------------
+    def test_three_to_five_body_cuts_are_all_accepted(self):
+        for cuts in (3, 4, 5):
+            payload = dict(CLAUDE_SCRIPT,
+                           story=[["%d컷 첫 줄입니다." % index, "%d컷 둘째 줄입니다." % index]
+                                  for index in range(1, cuts + 1)])
+            quote, problems = make_short.ai_quote_from_payload(payload, day=self.DAY)
+            self.assertEqual(problems, [], "%d컷: %s" % (cuts, problems))
+            self.assertEqual(len(quote["body_lines"]), cuts)
+            self.assertEqual(make_short.beats_for(quote),
+                             ("intro",) + tuple("body_%d" % index
+                                                for index in range(1, cuts + 1))
+                             + ("kill", "linger"))
+            script = make_short.quote_script(quote)
+            self.assertEqual(len(make_short.act_layers(script)), cuts + 3)
+
+    def test_two_or_six_body_cuts_are_rejected(self):
+        for cuts in (2, 6):
+            payload = dict(CLAUDE_SCRIPT,
+                           story=[["%d컷 첫 줄입니다." % index, "%d컷 둘째 줄입니다." % index]
+                                  for index in range(1, cuts + 1)])
+            _, problems = make_short.ai_quote_from_payload(payload, day=self.DAY)
+            self.assertTrue([problem for problem in problems if "본론" in problem],
+                            "%d컷: %s" % (cuts, problems))
+
+    def test_a_three_line_cut_is_allowed_but_four_is_not(self):
+        three = dict(CLAUDE_SCRIPT, story=[["첫 줄입니다.", "둘째 줄입니다.", "셋째 줄입니다."],
+                                          ["넷째 줄입니다.", "다섯째 줄입니다."],
+                                          ["여섯째 줄입니다.", "일곱째 줄입니다."]])
+        _, problems = make_short.ai_quote_from_payload(three, day=self.DAY)
+        self.assertEqual(problems, [])
+        four = dict(CLAUDE_SCRIPT, story=[["가", "나", "다", "라"],
+                                          ["마", "바"], ["사", "아"]])
+        _, problems = make_short.ai_quote_from_payload(four, day=self.DAY)
+        self.assertTrue([problem for problem in problems if "본론 컷이" in problem], problems)
+
+    def test_twenty_four_character_story_and_twenty_two_character_kill_fit(self):
+        line = "가" * make_short.STORY_LINE_CHARS
+        kill_line = "나" * make_short.KILL_LINE_CHARS
+        payload = dict(CLAUDE_SCRIPT,
+                       story=[[line, line], [line, line], [line, line]],
+                       kill=[kill_line, kill_line])
+        quote, problems = make_short.ai_quote_from_payload(payload, day=self.DAY)
+        self.assertEqual(problems, [])
+        script = make_short.quote_script(quote)
+        self.assertEqual(script["kill_lines"], [kill_line, kill_line])
+        self.assertEqual([line for group in script["body_lines"] for line in group], [line] * 6)
+
+        over_story = dict(payload, story=[["가" * (make_short.STORY_LINE_CHARS + 1), line],
+                                          [line, line], [line, line]])
+        _, problems = make_short.ai_quote_from_payload(over_story, day=self.DAY)
+        self.assertTrue([problem for problem in problems if "본론 줄" in problem], problems)
+        over_kill = dict(payload, kill=["나" * (make_short.KILL_LINE_CHARS + 1)])
+        _, problems = make_short.ai_quote_from_payload(over_kill, day=self.DAY)
+        self.assertTrue([problem for problem in problems if "kill 줄" in problem], problems)
+
+    def test_a_flat_story_list_is_grouped_two_lines_per_cut(self):
+        flat = ["첫 줄입니다.", "둘째 줄입니다.", "셋째 줄입니다.",
+                "넷째 줄입니다.", "다섯째 줄입니다.", "여섯째 줄입니다.",
+                "일곱째 줄입니다.", "여덟째 줄입니다."]
+        quote, problems = make_short.ai_quote_from_payload(
+            dict(CLAUDE_SCRIPT, story=flat), day=self.DAY)
+        self.assertEqual(problems, [])
+        self.assertEqual([len(group) for group in quote["body_lines"]], [2, 2, 2, 2])
+
+    def test_six_queries_are_padded_to_eight_and_kill_and_linger_stay_last(self):
+        payload = dict(CLAUDE_SCRIPT,
+                       story=[["%d컷 첫 줄입니다." % index, "%d컷 둘째 줄입니다." % index]
+                              for index in range(1, 6)])
+        quote, problems = make_short.ai_quote_from_payload(payload, day=self.DAY)
+        self.assertEqual(problems, [])
+        queries = list(quote["queries"])
+        self.assertEqual(len(queries), 8)
+        # 앞 네 장면은 그대로, 모자란 본론 자리는 새 장면으로, kill·linger 는 끝에 그대로.
+        self.assertEqual(queries[:4], list(CLAUDE_SCRIPT["queries"][:4]))
+        self.assertEqual(queries[-2:], list(CLAUDE_SCRIPT["queries"][4:]))
+        self.assertTrue(all(queries[4:6]))
+        self.assertEqual(len(set(queries)), 8)
 
     # --- 실패해도 영상은 나간다 -------------------------------------------
     def test_without_a_key_no_call_is_made(self):
@@ -1106,6 +1279,25 @@ class ClaudeMainTests(unittest.TestCase):
         self.assertEqual(payload["author"], "헤르만 헤세")
         self.assertEqual(payload["mood"], "quiet_grit")
         self.assertIn("[AI] 작성: 헤르만 헤세", output)
+
+    def test_dry_run_reports_the_eight_cut_timeline_for_a_five_cut_body(self):
+        generated = dict(CLAUDE_SCRIPT,
+                         story=[["%d컷 첫 줄입니다." % index, "%d컷 둘째 줄입니다." % index]
+                                for index in range(1, 6)],
+                         queries=["running track %d" % index for index in range(1, 9)])
+        with mock.patch.dict(os.environ, self.ENV), \
+                mock.patch.object(make_short.requests, "post",
+                                  return_value=self._response(claude_json(generated))):
+            code, output = run_capture(["--dry-run"], env=self.ENV)
+        self.assertEqual(code, 0)
+        payload = json.loads(output[output.index("{"):])
+        self.assertEqual(payload["beats"][0], "intro")
+        self.assertEqual(len(payload["beats"]), 8)
+        self.assertEqual(payload["beats"][-2:], ["kill", "linger"])
+        self.assertEqual(len(payload["body_cuts"]), 5)
+        self.assertEqual(len(payload["beat_windows"]), 8)
+        self.assertAlmostEqual(payload["seconds"], 41.0, places=3)
+        self.assertAlmostEqual(payload["beat_windows"][-1][1], 41.0, places=3)
 
     def test_a_failed_call_falls_back_to_the_pool(self):
         with mock.patch.object(make_short.requests, "post",
@@ -1309,7 +1501,8 @@ class MainTests(unittest.TestCase):
     def test_parser_accepts_the_new_flags(self):
         parser = make_short.build_parser()
         args = parser.parse_args(["--quote-id", "hugo-night"])
-        self.assertEqual(args.seconds, make_short.DURATION)
+        # --seconds 를 주지 않으면 컷 수에 맞는 길이를 쓴다.
+        self.assertIsNone(args.seconds)
         self.assertFalse(args.reels)
         self.assertFalse(args.list_quotes)
         args = parser.parse_args(["--mood", "epic_orchestra", "--preview-strip", "strip.png",

@@ -109,6 +109,8 @@ def today_kst():
 
 
 DURATION = float(os.environ.get("SHORTS_SECONDS", "31"))
+# SHORTS_SECONDS 를 직접 지정했을 때만 그 길이를 따르고, 아니면 컷 수에 맞는 길이를 쓴다(6컷 31초 · 7컷 36초 · 8컷 41초).
+SHORTS_SECONDS_SET = bool(str(os.environ.get("SHORTS_SECONDS") or "").strip())
 WIDTH, HEIGHT, FPS = 1080, 1920, 30
 BRAND_HANDLE = "@umsportskorea"
 KO_WORDMARK = "유엠스포츠"        # 영문 UM SPORTS 와 중복되므로 자막에는 쓰지 않는다
@@ -118,20 +120,31 @@ BGM_FADE_OUT = 1.6       # seconds: 마지막 컷에서 여운을 남기며 사�
 BGM_PEAK_LIMIT = 0.97    # true peak 방어(리미터)
 ACT_GAP = 0.5            # 컷 사이 크로스페이드(초)
 BEATS = ("intro", "body_1", "body_2", "body_3", "kill", "linger")
-BODY_BEATS = ("body_1", "body_2", "body_3")     # 명언의 뜻을 스포츠로 푸는 본론 세 컷
+BODY_BEATS = ("body_1", "body_2", "body_3")     # 백업 명언 풀(QUOTES)의 본론 세 컷
+# 본론은 고정 세 컷이 아니다. 클로드가 이야기 호흡에 맞춰 3~5컷으로 나누고,
+# intro + 본론 3~5 + kill + linger = 6~8컷이 된다(백업 풀은 그대로 6컷).
+BODY_CUTS_MIN, BODY_CUTS_MAX = 3, 5
 BEAT_SECONDS = (5.5, 5.0, 5.0, 5.0, 5.5, 5.0)  # 합 31초 — 여는 컷·킬 포인트에 시간을 더 준다
+INTRO_SECONDS, BODY_SECONDS = 5.5, 5.0
+KILL_SECONDS, LINGER_SECONDS = 5.5, 5.0
 MAX_LINE_CHARS = 17      # 화면 한 줄 길이 (intro 명언)
 MAX_BUILD_LINES = 5      # intro 컷에 올리는 최대 줄 수 — 명언 전문이 잘리지 않을 만큼
-STORY_LINE_CHARS = 20    # 본론 컷 한 줄 길이 (글자가 작아 조금 더 들어간다)
-BODY_LINES_PER_CUT = 2   # 본론 한 컷에 올리는 줄 수(2·3·4컷 × 2줄 = 6줄)
-MAX_STORY_LINES = BODY_LINES_PER_CUT * len(BODY_BEATS)
-KILL_LINE_CHARS = 14     # kill 컷 한 줄 길이 (가장 큰 글씨라 짧게 끊는다)
+STORY_LINE_CHARS = 24    # 본론 컷 한 줄 길이 (20 → 24: 온전한 문장이 들어가게)
+BODY_LINES_PER_CUT = 2   # 본론 한 컷에 올리는 줄 수(보통 2줄)
+BODY_LINES_MAX_PER_CUT = 3   # 한 컷에 세 줄까지는 허용(2줄 내외)
+MIN_STORY_LINES = BODY_LINES_PER_CUT * BODY_CUTS_MIN      # 6줄
+MAX_STORY_LINES_AI = 10  # 본론 전체 줄 수 상한(3~5컷 × 2줄 내외)
+MAX_STORY_LINES = BODY_LINES_PER_CUT * len(BODY_BEATS)    # 6 — 백업 풀의 본론 줄 수
+KILL_LINE_CHARS = 22     # kill 컷 한 줄 길이 (14 → 22: 끊긴 직역 대신 온전한 문장)
 MAX_KILL_LINES = 3       # kill 컷에 올리는 최대 줄 수
 MAX_PART_LINES = MAX_KILL_LINES   # --script 로 온 문구를 나눌 때의 한 컷 최대 줄 수
 MAX_QUOTE_WIDTH = 940    # 좌우 70px 여백 사이 사용 폭
 MIN_FONT_SIZE, MAX_FONT_SIZE = 48, 92
 BUILD_MAX_FONT, BUILD_MIN_FONT = 74, 42
-KILL_MAX_FONT, KILL_MIN_FONT = 104, 54
+# kill 은 가장 큰 글씨다. 한 줄이 22자까지 늘어난 만큼 최대 크기를 살짝 낮추고,
+# 긴 줄도 좌우 여백 안에서 잘리지 않도록 최소 크기의 여유를 둔다.
+KILL_MAX_FONT, KILL_MIN_FONT = 96, 34
+BODY_MAX_FONT, BODY_MIN_FONT = 54, 32   # 본론 한 줄 24자까지 여백 안에 들어간다
 SCREEN_CENTER_Y = 0.50   # 모든 컷 자막 블록 중심(화면 높이 비율) — 쇼츠 하단 UI 위
 QUOTE_CENTER_Y = SCREEN_CENTER_Y   # intro 명언 블록 중심
 KILL_CENTER_Y = SCREEN_CENTER_Y    # kill 자막 블록 중심
@@ -246,16 +259,20 @@ MOODS = {
 DEFAULT_MOOD = "warm_piano"
 
 # 명언에 queries가 없을 때 mood별로 쓰는 스포츠 장면(intro · body_1 · body_2 · body_3 · kill · linger).
+# 8컷(본론 다섯)까지 채울 수 있도록 여덟 개를 두고 앞에서부터 쓴다.
 MOOD_QUERIES = {
     "warm_piano": ("running track sunrise", "runner stretching dawn",
                     "marathon runner training", "runner tying shoes track",
-                    "runner crossing finish", "runner golden hour"),
+                    "runner crossing finish", "runner golden hour",
+                    "runner water stop race", "runner medal finish dawn"),
     "epic_orchestra": ("stadium tunnel empty", "team huddle pitch",
                       "athlete sprint training", "athlete first step track",
-                      "sprint finish line", "stadium floodlights night"),
+                      "sprint finish line", "stadium floodlights night",
+                      "athlete starting blocks", "stadium roar finish"),
     "quiet_grit": ("gym weights dark", "athlete training sweat",
                    "runner rain training", "barbell chalk hands",
-                   "barbell lockout", "barbell rack lift"),
+                   "barbell lockout", "barbell rack lift",
+                   "athlete chalk hands barbell", "runner stairs dawn"),
 }
 # 옛 데이터(검색어 네다섯 개)를 여섯 박자에 맞출 때 본론 자리에 끼워 넣는 장면.
 STORY_QUERY_BY_MOOD = {
@@ -274,33 +291,119 @@ def _fresh_query(candidates, used):
     return ""
 
 
-def align_beat_queries(queries, mood=None, story_query=None, fallback=None):
-    """검색어를 여섯 박자(intro·body_1·body_2·body_3·kill·linger)에 정확히 맞춘다.
+def body_beat_names(count):
+    """본론 컷 이름(3 → body_1·body_2·body_3, 5 → body_1~body_5)."""
+    count = max(BODY_CUTS_MIN, min(BODY_CUTS_MAX, int(count or BODY_CUTS_MIN)))
+    return tuple("body_%d" % (index + 1) for index in range(count))
 
-    예전 데이터(다섯 개 = intro·build·story·kill·linger, 네 개 = intro·build·kill·linger)는
-    빈 본론 자리에 스포츠 장면을 끼워 넣는다. 그래서 kill·linger 사진이
-    한 칸씩 밀리는 일이 없다.
+
+def _as_lines(value):
+    """문자열·줄 목록·줄 목록의 목록을 한 층 펼친 줄 목록으로."""
+    if isinstance(value, str):
+        text = _normalize_space(value)
+        return [text] if text else []
+    lines = []
+    for item in value or ():
+        if isinstance(item, (list, tuple)):
+            lines.extend(_as_lines(item))
+        else:
+            text = _normalize_space(str(item or ""))
+            if text:
+                lines.append(text)
+    return lines
+
+
+def body_cut_count(source):
+    """본론 컷 수(3~5). 컷별 묶음이 있으면 그 수, 없으면 본론 줄 수로 정한다."""
+    source = source or {}
+    groups = source.get("body_lines") or source.get("body_cuts")
+    if groups:
+        return max(BODY_CUTS_MIN, min(BODY_CUTS_MAX, len(groups)))
+    lines = _as_lines(source.get("story_lines") or source.get("story") or ())
+    count = -(-len(lines) // BODY_LINES_PER_CUT)      # 두 줄이 한 컷
+    return max(BODY_CUTS_MIN, min(BODY_CUTS_MAX, count or BODY_CUTS_MIN))
+
+
+def beats_for(source):
+    """그 대본의 컷 이름 목록 — intro + 본론 3~5컷 + kill + linger(총 6~8컷)."""
+    return ("intro",) + body_beat_names(body_cut_count(source)) + ("kill", "linger")
+
+
+def beat_weights(beats=None):
+    """컷마다의 길이 비중(초). 여는 컷·킬 포인트에 시간을 더 준다."""
+    weights = []
+    for name in (beats or BEATS):
+        if name == "intro":
+            weights.append(INTRO_SECONDS)
+        elif name == "kill":
+            weights.append(KILL_SECONDS)
+        elif name == "linger":
+            weights.append(LINGER_SECONDS)
+        else:
+            weights.append(BODY_SECONDS)
+    return tuple(weights)
+
+
+def scene_total(beats=None):
+    """컷 구성에 따른 영상 길이 — 6컷 31초 · 7컷 36초 · 8컷 41초(쇼츠 60초 이내)."""
+    return round(sum(beat_weights(beats)), 3)
+
+
+def beat_zoom(beats=None, index=0):
+    """컷마다 Ken Burns 줌 강도 배율 — 킬 포인트 컷을 가장 세게 민다."""
+    beats = tuple(beats or BEATS)
+    name = beats[index] if 0 <= index < len(beats) else ""
+    if name == "intro":
+        return 0.7
+    if name == "linger":
+        return 0.6
+    if name == "kill":
+        return 1.3
+    body = [item for item in beats if item.startswith("body_")]
+    position = body.index(name) if name in body else 0
+    if len(body) <= 1:
+        return 1.0
+    return round(0.85 + (0.35 * position) / (len(body) - 1), 3)
+
+
+def align_beat_queries(queries, mood=None, story_query=None, fallback=None, beats=None):
+    """검색어를 그 대본의 컷 수(intro·본론 3~5·kill·linger)에 정확히 맞춘다.
+
+    6컷 데이터는 그대로 쓰고, 예전 데이터(다섯 개 = intro·build·story·kill·linger,
+    네 개 = intro·build·kill·linger)는 빈 본론 자리에 스포츠 장면을 끼워 넣는다.
+    그래서 kill·linger 사진이 한 칸씩 밀리는 일이 없다.
     """
+    beats = tuple(beats or BEATS)
+    total = len(beats)
     plan = [str(query or "").strip() for query in (queries or [])
             if str(query or "").strip()]
     mood_queries = MOOD_QUERIES.get(mood) or fallback or MOOD_QUERIES[DEFAULT_MOOD]
     story = _fresh_query([story_query or "", STORY_QUERY_BY_MOOD.get(mood) or "",
                           mood_queries[2]], plan) or mood_queries[2]
-    if len(plan) == 5:      # 다섯 박자 → 본론 세 번째 자리에 한 장을 끼운다
+    if len(plan) == total:
+        return plan
+    if len(plan) == 5 and total == 6:      # 다섯 박자 → 본론 세 번째 자리에 한 장을 끼운다
         plan = plan[:3] + [story] + plan[3:]
-    elif len(plan) == 4:    # 네 박자 → 본론 두 자리를 끼운다
+    elif len(plan) == 4 and total == 6:    # 네 박자 → 본론 두 자리를 끼운다
         second = _fresh_query([mood_queries[3], mood_queries[4]], plan + [story])
         plan = plan[:2] + [story, second] + plan[2:]
-    while len(plan) < len(BEATS):
-        spare = _fresh_query(mood_queries, plan)
-        plan.append(spare or mood_queries[len(plan) % len(mood_queries)])
-    return plan[:len(BEATS)]
+    elif len(plan) == 2:                   # intro·kill 처럼 두 개만: 본론 자리를 끼운다
+        plan = plan[:1] + [story] + plan[1:]
+    # 모자란 본론 자리는 kill·linger 앞에 채운다(끝 두 칸은 언제나 kill·linger).
+    while len(plan) < total:
+        position = max(1, len(plan) - 2)
+        spare = _fresh_query(mood_queries, plan) or story
+        plan.insert(position, spare)
+    return plan[:total]
+
+
 # 컷마다 Ken Burns 줌 강도 배율 — 킬 포인트 컷을 가장 세게 민다.
 BEAT_ZOOM = (0.7, 0.85, 1.0, 1.15, 1.3, 0.6)
 # 명언 검색어가 비었을 때 마지막으로 쓰는 스포츠 장면.
 ACT_FALLBACK_QUERIES = ("stadium dawn empty", "athlete training",
                         "runner track", "athlete gym bar",
-                        "athlete competition", "athlete finish line")
+                        "athlete competition", "athlete finish line",
+                        "athlete locker room", "runner finish tape")
 
 
 def mood_of(quote):
@@ -1427,15 +1530,16 @@ def image_is_sports(image):
 
 
 def prepare_act_photos(script, timeout=25, queries=None):
-    """여섯 컷(intro·body_1·body_2·body_3·kill·linger)에 쓸 사진을 컷 순서대로 고른다."""
+    """이 대본의 모든 컷(intro·본론 3~5·kill·linger)에 쓸 사진을 컷 순서대로 고른다."""
+    beats = beats_for(script)
     plan = list(queries or script.get("queries") or script.get("act_queries") or [])
     plan = align_beat_queries(plan, mood=script.get("mood"),
-                              fallback=ACT_FALLBACK_QUERIES)
+                              fallback=ACT_FALLBACK_QUERIES, beats=beats)
     photos, used = [], set()
     for index, query in enumerate(plan):
         image, fallback = None, None
         for candidate in stock_query_chain(query) + stock_query_chain(
-                ACT_FALLBACK_QUERIES[index]):
+                ACT_FALLBACK_QUERIES[index % len(ACT_FALLBACK_QUERIES)]):
             images = search_stock_photos(candidate, 4, timeout=timeout)
             fresh = [item for item in images
                      if item.get("url") and item["url"] not in used]
@@ -1454,9 +1558,9 @@ def prepare_act_photos(script, timeout=25, queries=None):
         photos.append(image)
     found = sum(1 for photo in photos if photo)
     print("[Photo] %d/%d컷 사진: %s" % (
-        found, len(BEATS),
+        found, len(beats),
         ", ".join((photo or {}).get("credit", "-") for photo in photos)))
-    for beat, photo in zip(BEATS, photos):
+    for beat, photo in zip(beats, photos):
         if not photo:
             print("[Photo] %s 컷: 운동 장면 사진을 찾지 못해 배경만 씁니다" % beat)
     return photos
@@ -1691,12 +1795,26 @@ def quote_kill_text(quote):
                                                  MAX_KILL_LINES)))
 
 
+def body_groups(source, beats=None):
+    """본론 컷별 줄 목록. 컷별 묶음이 있으면 그대로, 없으면 본론 줄을 두 줄씩 나눈다."""
+    beats = tuple(beats or beats_for(source))
+    count = len([name for name in beats if name.startswith("body_")])
+    given = list(source.get("body_lines") or source.get("body_cuts") or ())
+    if given:
+        groups = [_field_lines(group, STORY_LINE_CHARS, BODY_LINES_MAX_PER_CUT)
+                  for group in given[:count]]
+        return groups + [[] for _ in range(count - len(groups))]
+    lines = _field_lines(source.get("story_lines") or source.get("story") or (),
+                         STORY_LINE_CHARS, BODY_LINES_MAX_PER_CUT * count)
+    return body_cut_lines(lines, count)
+
+
 def quote_script(quote):
     """명언 항목 → 렌더링용 스크립트 dict.
 
-    여섯 컷 한 흐름:
+    컷 한 흐름(6~8컷):
         intro   인물 이름(+직함·출전)과 명언 전문(ko). 반으로 자르지 않는다.
-        body_1~3 그 명언이 스포츠에서 왜 진짜인지 두 줄씩 이어 가는 본론
+        body_1~N 그 명언이 스포츠에서 왜 진짜인지 이어 가는 본론(3~5컷, 컷당 두 줄 내외)
         kill   이야기를 받아 꽂히는 핵심 한 줄(1~3줄)
     """
     mood = mood_of(quote)
@@ -1705,12 +1823,14 @@ def quote_script(quote):
     kill_lines = _field_lines(quote.get("kill"), KILL_LINE_CHARS, MAX_KILL_LINES)
     kill = _normalize_space(" ".join(kill_lines))
     build_lines = fit_quote_lines(build, MAX_LINE_CHARS, MAX_BUILD_LINES)
-    story_lines = _field_lines(quote.get("story"), STORY_LINE_CHARS, MAX_STORY_LINES)
-    bodies = body_cut_lines(story_lines)
+    beats = beats_for(quote)
+    bodies = body_groups(quote, beats)
+    story_lines = [line for group in bodies for line in group]
     cheer_lines = _cheer_lines(quote)
     queries = align_beat_queries(quote.get("queries") or MOOD_QUERIES[mood],
-                                 mood=mood, story_query=STORY_QUERY_BY_MOOD[mood])
-    return {
+                                 mood=mood, story_query=STORY_QUERY_BY_MOOD[mood],
+                                 beats=beats)
+    script = {
         "id": quote.get("id", ""),
         "quote": quote.get("ko", ""),
         "screen": build,
@@ -1720,9 +1840,6 @@ def quote_script(quote):
         "build_lines": list(build_lines),
         "story_lines": list(story_lines),
         "body_lines": [list(group) for group in bodies],
-        "body_1_lines": list(bodies[0]),
-        "body_2_lines": list(bodies[1]),
-        "body_3_lines": list(bodies[2]),
         "kill_lines": list(kill_lines),
         "cheer_lines": list(cheer_lines),
         # 화면에 올린 명언 전문(설명란·메타데이터에 그대로 남긴다).
@@ -1743,10 +1860,15 @@ def quote_script(quote):
         "bgm": preset["bgm"],
         "tone": {key: preset[key] for key in ("eq", "colorbalance", "zoom", "vignette")},
         "tags": quote_tags(quote),
-        "queries": list(queries[:len(BEATS)]),
-        "act_queries": list(queries[:len(BEATS)]),
-        "photo_queries": list(queries[:len(BEATS)]),
+        "beats": list(beats),
+        "queries": list(queries[:len(beats)]),
+        "act_queries": list(queries[:len(beats)]),
+        "photo_queries": list(queries[:len(beats)]),
     }
+    # 예전 키(body_1_lines~body_3_lines)도 그대로 둔다(본론이 더 많으면 뒤에 이어 붙인다).
+    for index, group in enumerate(bodies, start=1):
+        script["body_%d_lines" % index] = list(group)
+    return script
 
 
 def _sentence_lines(text, max_chars=MAX_LINE_CHARS, max_lines=MAX_BUILD_LINES,
@@ -1781,16 +1903,18 @@ def load_script(path):
     data["kill_lines"] = _field_lines(kill, KILL_LINE_CHARS, MAX_KILL_LINES)
     data["kill"] = _normalize_space(" ".join(data["kill_lines"]))
     story = data.get("story") or data.get("story_lines") or ()
-    data["story_lines"] = _field_lines(story, STORY_LINE_CHARS, MAX_STORY_LINES)
+    cuts = body_cut_count(data)
+    data["story_lines"] = _field_lines(story, STORY_LINE_CHARS,
+                                       BODY_LINES_MAX_PER_CUT * cuts)
     given_bodies = data.get("body_cuts") or data.get("body_lines") or []
-    if len(given_bodies) == len(BODY_BEATS):
-        bodies = [_field_lines(group, STORY_LINE_CHARS, BODY_LINES_PER_CUT)
+    if len(given_bodies) == cuts:
+        bodies = [_field_lines(group, STORY_LINE_CHARS, BODY_LINES_MAX_PER_CUT)
                   for group in given_bodies]
     else:
-        bodies = body_cut_lines(data["story_lines"])
+        bodies = body_cut_lines(data["story_lines"], cuts)
     data["body_lines"] = [list(group) for group in bodies]
-    data["body_1_lines"], data["body_2_lines"], data["body_3_lines"] = \
-        [list(group) for group in bodies]
+    for index, group in enumerate(bodies, start=1):
+        data["body_%d_lines" % index] = list(group)
     data["quote_lines"] = data["build_lines"]
     data["part1_lines"] = data["build_lines"]
     data["part2_lines"] = data["kill_lines"]
@@ -1803,7 +1927,8 @@ def load_script(path):
     mood = data.get("mood") if data.get("mood") in MOODS else DEFAULT_MOOD
     data["mood"] = mood
     queries = data.get("queries") or data.get("act_queries") or []
-    queries = align_beat_queries(queries, mood=mood, fallback=ACT_FALLBACK_QUERIES)
+    queries = align_beat_queries(queries, mood=mood, fallback=ACT_FALLBACK_QUERIES,
+                                 beats=beats_for(data))
     data["queries"] = list(queries)
     data["act_queries"] = list(queries)
     data["photo_queries"] = list(queries)
@@ -2052,16 +2177,21 @@ def render_overlay(layer, out_path, width=WIDTH, height=HEIGHT):
     return out_path
 
 
-def act_seconds(total=DURATION, weights=BEAT_SECONDS):
-    """전체 길이를 기·승·전·결 비율로 나눈 각 컷 길이(합이 정확히 total)."""
+def act_seconds(total=None, weights=BEAT_SECONDS):
+    """전체 길이를 컷 비중대로 나눈 각 컷 길이(합이 정확히 total).
+
+    total 을 주지 않으면 그 컷 구성의 기본 길이(6컷 31초 · 7컷 36초 · 8컷 41초).
+    """
+    weights = tuple(weights or BEAT_SECONDS)
+    total = float(total) if total else round(sum(weights), 3)
     ratio = sum(weights)
     values = [round(total * weight / ratio, 3) for weight in weights]
     values[-1] = round(total - sum(values[:-1]), 3)
     return tuple(values)
 
 
-def act_windows(total=DURATION, weights=BEAT_SECONDS):
-    """[(시작, 끝), ...] 여섯 컷의 시간 구간."""
+def act_windows(total=None, weights=BEAT_SECONDS):
+    """[(시작, 끝), ...] 각 컷의 시간 구간."""
     windows, cursor = [], 0.0
     for length in act_seconds(total, weights):
         windows.append((round(cursor, 3), round(cursor + length, 3)))
@@ -2070,19 +2200,24 @@ def act_windows(total=DURATION, weights=BEAT_SECONDS):
 
 
 def act_layers(script, total=None):
-    """여섯 컷(intro·body_1·body_2·body_3·kill·linger)의 자막 정의(그릴 내용 + 시간 + 페이드).
+    """이 대본의 모든 컷(intro·본론 3~5·kill·linger) 자막 정의(그릴 내용 + 시간 + 페이드).
 
     intro 에는 인물 이름·직함과 함께 명언 전문을 올려, 첫 컷에서 누가 무슨 말을 했는지
     한눈에 보이게 한다. 마지막 linger 컷에는 UM SPORTS 휘호와 응원 문구
     ("당신의 도전을 응원합니다.")만 남긴다. 한글 "유엠스포츠"는 영문 휘호와 겹치므로 쓰지 않는다.
     """
-    total = total or DURATION
-    windows = act_windows(total, BEAT_SECONDS)
+    beats = beats_for(script)
+    weights = beat_weights(beats)
+    total = total or round(sum(weights), 3)
+    windows = act_windows(total, weights)
     build_lines = [str(line) for line in script.get("build_lines") or [] if str(line).strip()]
-    story_lines = [str(line) for line in script.get("story_lines") or [] if str(line).strip()]
-    bodies = script.get("body_lines") or body_cut_lines(story_lines)
-    bodies = [list(group or []) for group in list(bodies)
-              + [[] for _ in range(len(BODY_BEATS))]][:len(BODY_BEATS)]
+    body_names = [name for name in beats if name.startswith("body_")]
+    bodies = [list(group or []) for group in list(script.get("body_lines") or [])]
+    if not bodies:       # 본론 묶음이 없는 예전 스크립트는 줄 목록으로 나눈다
+        story_lines = [str(line) for line in script.get("story_lines") or []
+                       if str(line).strip()]
+        bodies = body_cut_lines(story_lines, len(body_names))
+    bodies = (bodies + [[] for _ in body_names])[:len(body_names)]
     kill_lines = [str(line) for line in script.get("kill_lines") or [] if str(line).strip()]
     cheer_lines = _cheer_lines(script)
     if not kill_lines:       # --script 로 만든 예전 스크립트
@@ -2090,8 +2225,8 @@ def act_layers(script, total=None):
         build_lines = [str(line) for line in script.get("part1_lines") or [] if str(line).strip()]
     author = _normalize_space(script.get("author") or "")
     body_specs = [{"name": name, "lines": lines, "center": QUOTE_CENTER_Y,
-                   "max_size": 56, "min_size": 38, "scrim": True}
-                  for name, lines in zip(BODY_BEATS, bodies)]
+                   "max_size": BODY_MAX_FONT, "min_size": BODY_MIN_FONT, "scrim": True}
+                  for name, lines in zip(body_names, bodies)]
     specs = [
         {"name": "intro", "lines": [author] if author else [],
          "eyebrow": "UM SPORTS", "sub": _normalize_space(script.get("role") or ""),
@@ -2444,7 +2579,7 @@ def recent_moods(state_file=None, limit=2):
 
 def record_quote(quote, state_file=None, day=None, url="", slot=""):
     """명언을 쓴 날짜·슬롯을 기록한다(맨 위에 추가). 업로드에 성공한 뒤에만 부른다."""
-    day = day or today_kst()
+    day = day or _state_today()
     path = _state_path(state_file)
     rows = read_recent_quotes(state_file)
     quote_id = str(quote.get("id") or "")
@@ -2464,15 +2599,24 @@ def record_quote(quote, state_file=None, day=None, url="", slot=""):
     return path
 
 
+def _state_today():
+    """상태 파일의 '오늘' — 슬롯을 정하는 시계(publish_gate.now_kst)와 같은 시계를 쓴다.
+
+    슬롯 판단과 '이미 올렸나' 판단이 서로 다른 시계를 보면 자정 무렵에
+    한 슬롯을 두 번 올리거나 건너뛰게 된다.
+    """
+    return publish_gate.now_kst().date()
+
+
 def already_published_today(state_file=None, day=None):
     """오늘 날짜로 올린 기록이 있는지."""
-    day = (day or today_kst()).isoformat()
+    day = (day or _state_today()).isoformat()
     return any(row["date"] == day for row in read_recent_quotes(state_file))
 
 
 def published_in_slot(state_file=None, slot="", day=None):
     """오늘 그 슬롯(morning/evening)으로 올린 기록이 있는지."""
-    day = (day or today_kst()).isoformat()
+    day = (day or _state_today()).isoformat()
     return any(row["date"] == day and (row.get("slot") or "") == slot
                for row in read_recent_quotes(state_file))
 
@@ -2512,12 +2656,12 @@ CLAUDE_MAX_TOKENS = 2000
 CLAUDE_TEMPERATURE = 0.7
 CLAUDE_HISTORY_LINES = 40      # 프롬프트에 넣는 최근 기록 줄 수(중복 회피)
 CLAUDE_KO_CHARS = MAX_LINE_CHARS * MAX_BUILD_LINES      # 1컷 명언 번역 85자
-CLAUDE_SYSTEM_PROMPT = """당신은 유엠스포츠(@umsportskorea)의 세로형 쇼츠(31초, 6컷) 대본 작가다.
-실존 인물이 실제로 남긴 명언 하나를 골라, 스포츠 장면과 이어 6컷 대본을 쓴다.
+CLAUDE_SYSTEM_PROMPT = """당신은 유엠스포츠(@umsportskorea)의 세로형 쇼츠(6~8컷, 31~41초) 대본 작가다.
+실존 인물이 실제로 남긴 명언 하나를 골라, 스포츠 장면과 이어 한 편의 이야기로 쓴다.
 
 [이 영상의 목적]
 명언과 대입해서 영상을 보는 이들에게 힘을 주고, 격려하고, 힘이 되어주는 응원의 글귀를 선물한다.
-정보를 전하는 영상이 아니다. 오늘 지친 사람이 이 31초를 보고 다시 한 번 해볼 마음을 먹게 하는 것이 목적이다.
+정보를 전하는 영상이 아니다. 오늘 지친 사람이 이 30여 초를 보고 다시 한 번 해볼 마음을 먹게 하는 것이 목적이다.
 
 [명언 고르기]
 - 실존 인물이 실제로 남긴 말만 쓴다. 창작하거나 각색해서 새 말을 만들지 않는다.
@@ -2526,25 +2670,33 @@ CLAUDE_SYSTEM_PROMPT = """당신은 유엠스포츠(@umsportskorea)의 세로형
 - 최근 영상에 쓴 인물·명언은 다시 쓰지 않는다. 아래 [최근 사용] 목록을 반드시 확인한다.
 - 인물 이름은 한국어 표기로 쓴다(예: 마르쿠스 아우렐리우스).
 
-[말투]
-- 자연스러운 한국어. 소리 내어 읽었을 때 어색하지 않아야 한다.
+[말투 — 이 대본에서 가장 중요하다]
+- 자연스러운 한국어. 소리 내어 읽었을 때 한국인이 바로 고개를 끄덕이는 문장만 쓴다.
+- 2컷부터 마지막 응원까지는 한 편의 이어지는 이야기다. 앞 줄이 던진 장면을 다음 줄이 받아
+  밀고 나가듯 물 흐르듯 이어지고, 컷과 컷이 따로 놀면 안 된다.
+- "~다. ~다." 하고 단문으로 뚝뚝 끊지 않는다. 한 컷의 두 줄은 한 호흡으로 읽히게 쓴다.
+  좋은 예: "관중이 빠진 밤의 트랙에" / "혼자 남아 스파이크 끈을 다시 묶는다."
+- 영어 직역투를 절대 쓰지 않는다. "뛰는 자만이 틀릴 수 있다" 같은 어색한 압축,
+  "~하는 것은 중요하다", "~하게 만든다" 같은 번역체 대신 뜻을 살려 한국어로 다시 쓴다.
+- 주어를 흘리지 않는다. 누가 무엇을 하는지 한 번에 잡혀야 한다.
 - 일기장 말투 금지: "나는 오늘 ~했다"처럼 자기 하루를 고백하는 문장을 쓰지 않는다.
-- 같은 단어·어미를 기계적으로 반복하지 않는다. 모든 줄이 "~한다"로 끝나면 안 된다.
-- 영어 직역투 금지: "~하는 것은 중요하다", "~하게 만든다" 같은 번역체를 쓰지 않는다.
 - 시청자에게 말을 건다. "당신"은 꼭 필요한 때 한 번만. 가르치려 들지 말고 옆에서 응원한다.
 - 스포츠 장면은 구체적인 동작으로 쓴다(예: "하프라인을 다시 밟았다", "마지막 100m에서 어깨를 열었다").
   뻔한 응원 문구("최선을 다하자")로 채우지 않는다.
+- 같은 단어·어미를 기계적으로 반복하지 않는다. 모든 줄이 "~한다"로 끝나면 안 된다.
 
-[6컷 구성]
-1컷 intro(5.5초): 인물 소개 + 명언 전문. 화면에는 이름과 번역문만 올라간다.
-2컷 body_1(5초): 명언의 뜻을 여는 두 줄. 어떤 순간인지 장면을 세운다.
-3컷 body_2(5초): 그 뜻이 가장 아픈 지점 — 흔들리고 포기하고 싶은 순간.
-4컷 body_3(5초): 그 지점을 넘는 선택과 반복.
-5컷 kill(5.5초): 앞 이야기를 힘 있게 정리하며 시청자를 응원하는 한 마디.
-6컷 linger(5초): 자막 없음. "당신의 도전을 응원합니다."만 나온다(대본에 쓰지 않는다).
+[컷 구성 — 6~8컷]
+1컷 intro: 인물 소개 + 명언 전문. 화면에는 이름과 번역문만 올라간다.
+본론(3~5컷): 명언의 뜻을 스포츠로 풀어 가는 대목. 이야기가 자연스럽게 흐르는 자리에서 나눈다.
+  짧고 또렷하게 끊어야 힘이 실리면 3컷, 장면을 쌓아 올려야 하면 4~5컷. 두 줄이 한 컷이고,
+  길게 이어져야 하는 대목은 세 줄도 좋다(각 컷 2줄 내외, 전체 6~10줄).
+  고정된 세 컷에 맞추려고 문장을 억지로 자르지 않는다. 자를 바에야 한 컷을 더 만든다.
+kill: 앞 이야기를 받아 꽂히는 핵심 한 마디(2~3줄). 시청자를 응원하며 맺는다.
+linger: 자막 없음. "당신의 도전을 응원합니다."만 나온다(대본에 쓰지 않는다).
 
 [출력 형식]
 아래 키를 가진 JSON 객체 하나만 출력한다. 설명·인사말·코드블록 표시를 붙이지 않는다.
+story 는 본론 컷을 묶은 목록이다. 컷 수만큼 묶어 낸다(아래 예는 3묶음, 4~5컷이면 묶음을 더한다).
 
 {
   "author": "인물 이름 (한국어)",
@@ -2552,8 +2704,8 @@ CLAUDE_SYSTEM_PROMPT = """당신은 유엠스포츠(@umsportskorea)의 세로형
   "context": "인물 직함·시대 한 줄 (예: 로마 철학자 · 스토아)",
   "original": "명언 원문 (원어, 아는 경우)",
   "ko": "명언의 한국어 번역 — 1컷용, 공백 포함 85자 이내, 화면에서 최대 5줄",
-  "story": ["2컷 1줄", "2컷 2줄", "3컷 1줄", "3컷 2줄", "4컷 1줄", "4컷 2줄"],
-  "kill": ["5컷 1줄", "5컷 2줄"],
+  "story": [["본론 1컷 1줄", "본론 1컷 2줄"], ["본론 2컷 1줄", "본론 2컷 2줄"], ["본론 3컷 1줄", "본론 3컷 2줄"]],
+  "kill": ["kill 1줄", "kill 2줄"],
   "title": "유튜브·릴스 제목 (한국어, 30자 이내)",
   "source": "출전 한 줄 (예: 『명상록』 5권 16절, 모르면 빈 문자열)",
   "mood": "warm_piano | epic_orchestra | quiet_grit",
@@ -2563,8 +2715,9 @@ CLAUDE_SYSTEM_PROMPT = """당신은 유엠스포츠(@umsportskorea)의 세로형
 
 [길이 규칙 — 화면에 그대로 올라간다. 넘기면 다시 써야 한다]
 - ko: 공백 포함 85자 이내. 17자 안팎에서 끊어 읽어도 자연스러운 문장.
-- story: 정확히 6줄. 각 줄 공백 포함 20자 이내. 두 줄이 한 컷이다.
-- kill: 정확히 2줄. 각 줄 공백 포함 14자 이내. 가장 큰 글씨로 나온다.
+- story: 컷 묶음 목록. 3~5묶음, 묶음마다 2줄(필요한 컷만 3줄), 전체 6~10줄.
+  한 줄 공백 포함 24자 이내. 글자 수를 맞추려고 문장을 토막 내지 말고, 길면 컷을 하나 더 만든다.
+- kill: 2~3줄. 한 줄 공백 포함 22자 이내. 온전한 문장으로 끝난다("~합니다." "~됩니다.").
 - title: 30자 이내. 인물 이름은 넣지 않는다(영상 제목이 "제목 — 인물"로 붙는다).
 
 [mood 고르기]
@@ -2573,13 +2726,22 @@ CLAUDE_SYSTEM_PROMPT = """당신은 유엠스포츠(@umsportskorea)의 세로형
 - quiet_grit: 고독한 훈련·인내·버팀 (절제된 첼로와 피아노)
 명언의 결에 맞는 하나만 고른다.
 
-[queries — 사진 검색어 6개]
-- 순서: intro · body_1 · body_2 · body_3 · kill · linger.
+[queries — 사진 검색어]
+- 개수는 컷 수와 같다(6~8개). 순서: intro · body_1 … body_N · kill · linger.
 - 영문 3~5단어. 실제 스톡 사진(Pexels·Unsplash)에서 검색되는 흔한 표현.
 - 그 컷의 장면과 맞는 구체적 동작·장소: "sprinter starting blocks", "boxer wrapping hands",
   "swimmer flip turn", "marathon runner rain", "stadium tunnel empty".
-- 여섯 개는 서로 다른 장면. 도시·풍경·건물 사진이 나올 검색어("city skyline" 등)는 쓰지 않는다.
+- 서로 다른 장면. 도시·풍경·건물 사진이 나올 검색어("city skyline" 등)는 쓰지 않는다.
 - 무료 스톡에 흔한 종목(달리기·수영·복싱·역도·농구·축구·사이클·체조·등산) 쪽으로 고른다.
+
+[내보내기 전 자체 검수 — 반드시 한다]
+JSON 을 쓰기 전에 대본을 처음부터 소리 내어 읽어 보고, 아래에 하나라도 걸리면 그 줄을 다시 쓴다.
+1. 한국인이 읽었을 때 어색한 직역·번역투가 없는가? ("뛰는 자만이 틀릴 수 있다" 같은 압축 금지)
+2. 주어가 빠져 누가 무엇을 하는지 흐려진 줄이 없는가?
+3. 2컷부터 kill 까지 문맥이 끊기지 않고 한 편의 이야기로 이어지는가? "~다. ~다." 단문만 늘어서 있지는 않은가?
+4. 화면에 올렸을 때(24자·22자) 뜻이 잘리지 않는가?
+5. 마지막 kill 이 시청자에게 하는 응원으로 자연스럽게 맺히는가?
+검수를 마친 최종 JSON 하나만 출력한다.
 """
 
 
@@ -2630,7 +2792,10 @@ def claude_repair_prompt(problems):
     lines = "\n".join("- " + str(problem) for problem in problems)
     return ("방금 출력이 아래 규격을 어겼다.\n%s\n\n"
             "고친 전체 JSON 하나만 다시 출력한다. 다른 말은 쓰지 않는다. "
-            "글자 수를 줄일 때는 문장을 억지로 자르지 말고 뜻이 살아 있게 다시 쓴다."
+            "글자 수를 줄일 때는 문장을 억지로 자르지 말고 뜻이 살아 있게 다시 쓴다.\n"
+            "고친 대본은 처음부터 소리 내어 읽어 본다. 한국인이 읽었을 때 어색한 직역·번역투,"
+            "주어가 빠진 줄, 앞뒤 문맥이 끊기는 줄(\"~다. ~다.\" 단문만 이어지는 모습)이"
+            "하나라도 있으면 그 줄도 함께 자연스럽게 다시 쓴다. 뜻은 그대로 두고 말만 다듬는다."
             % lines)
 
 
@@ -2703,8 +2868,26 @@ def _claude_lines(value):
     return lines
 
 
+def _claude_groups(value):
+    """모델이 준 본론 대본을 컷별 줄 묶음([[줄, 줄], ...])으로 정리한다.
+
+    컷별로 묶어서(목록의 목록) 주면 그 묶음을 그대로 살리고, 줄만 납작하게 주면
+    두 줄씩 묶어 본론 컷을 만든다.
+    """
+    if isinstance(value, str):
+        flat = _claude_lines(value)
+        return [flat[index:index + BODY_LINES_PER_CUT]
+                for index in range(0, len(flat), BODY_LINES_PER_CUT)]
+    items = list(value or ())
+    if items and all(isinstance(item, (list, tuple)) for item in items):
+        return [lines for lines in (_claude_lines(item) for item in items) if lines]
+    flat = _claude_lines(items)
+    return [flat[index:index + BODY_LINES_PER_CUT]
+            for index in range(0, len(flat), BODY_LINES_PER_CUT)]
+
+
 def ai_quote_check(quote):
-    """대본이 화면 규격(줄 수·글자 수)에 맞는지 본다. 문제 목록을 돌려준다."""
+    """대본이 화면 규격(컷 수·줄 수·글자 수)에 맞는지 본다. 문제 목록을 돌려준다."""
     problems = []
     if not quote.get("author"):
         problems.append("author 가 비었습니다")
@@ -2718,14 +2901,24 @@ def ai_quote_check(quote):
         except ValueError:
             problems.append("ko 가 1컷 %d줄(한 줄 %d자) 안에 들어가지 않습니다: %s"
                             % (MAX_BUILD_LINES, MAX_LINE_CHARS, quote["ko"]))
-    story = list(quote.get("story") or ())
-    if len(story) != MAX_STORY_LINES:
-        problems.append("story 는 %d줄이어야 합니다(지금 %d줄)"
-                        % (MAX_STORY_LINES, len(story)))
-    for line in story:
-        if len(line) > STORY_LINE_CHARS:
-            problems.append("story 줄이 %d자를 넘습니다: '%s' (%d자)"
-                            % (STORY_LINE_CHARS, line, len(line)))
+    groups = [list(group or ()) for group in (quote.get("body_lines") or ())]
+    total_lines = sum(len(group) for group in groups)
+    if not (BODY_CUTS_MIN <= len(groups) <= BODY_CUTS_MAX):
+        problems.append("본론은 %d~%d컷(지금 %d컷)이어야 합니다"
+                        % (BODY_CUTS_MIN, BODY_CUTS_MAX, len(groups)))
+    if not (MIN_STORY_LINES <= total_lines <= MAX_STORY_LINES_AI):
+        problems.append("본론 줄은 모두 %d~%d줄이어야 합니다(지금 %d줄)"
+                        % (MIN_STORY_LINES, MAX_STORY_LINES_AI, total_lines))
+    for index, group in enumerate(groups, start=1):
+        if not group:
+            problems.append("%d번째 본론 컷이 비었습니다" % index)
+        if len(group) > BODY_LINES_MAX_PER_CUT:
+            problems.append("%d번째 본론 컷이 %d줄입니다(한 컷 %d줄까지)"
+                            % (index, len(group), BODY_LINES_MAX_PER_CUT))
+        for line in group:
+            if len(line) > STORY_LINE_CHARS:
+                problems.append("본론 줄이 %d자를 넘습니다: '%s' (%d자)"
+                                % (STORY_LINE_CHARS, line, len(line)))
     kill = list(quote.get("kill") or ())
     if not kill:
         problems.append("kill 이 비었습니다")
@@ -2748,12 +2941,16 @@ def ai_quote_from_payload(data, day=None, slot="", recent_authors=()):
     author = _normalize_space(data.get("author") or "")
     role = _normalize_space(data.get("context") or "")
     ko = _normalize_space(data.get("ko") or "")
-    story = _claude_lines(data.get("story"))
+    # 본론은 컷별 묶음으로 받는다("body"/"body_cuts" 가 있으면 그쪽을 본다).
+    raw_body = data.get("body") or data.get("body_cuts") or data.get("story")
+    body_groups = _claude_groups(raw_body)
+    story = [line for group in body_groups for line in group]
     kill = _claude_lines(data.get("kill"))
     mood = data.get("mood") if data.get("mood") in MOODS else DEFAULT_MOOD
     title = _normalize_space(data.get("title") or "")
     queries = [query for query in _claude_lines(data.get("queries")) if query]
     keywords = [word for word in _claude_lines(data.get("keywords")) if word][:4]
+    beats = beats_for({"body_lines": body_groups})
     quote = {
         "id": "ai-%s-%s" % (day.strftime("%Y%m%d"), slot or "auto"),
         "author": author,
@@ -2762,6 +2959,7 @@ def ai_quote_from_payload(data, day=None, slot="", recent_authors=()):
         "original": _normalize_space(data.get("original") or ""),
         "ko": ko,
         "story": tuple(story),
+        "body_lines": [list(group) for group in body_groups],
         "kill": tuple(kill),
         # 캡션의 배경 한 줄은 출전(source). 없으면 비워 둔다.
         "context": _normalize_space(data.get("source") or ""),
@@ -2769,7 +2967,7 @@ def ai_quote_from_payload(data, day=None, slot="", recent_authors=()):
         "title": title or _normalize_space(" ".join(kill or story[:2])),
         "keywords": keywords,
         "themes": [],
-        "queries": tuple(align_beat_queries(queries, mood=mood)[:len(BEATS)]),
+        "queries": tuple(align_beat_queries(queries, mood=mood, beats=beats)),
         "ai": True,
     }
     problems = ai_quote_check(quote)
@@ -3597,8 +3795,10 @@ def _try_threads_video(video_path, caption):
 # ---------------------------------------------------------------------------
 def render(script, out_path, workdir, total=None, bgm=None,
            bgm_volume=DEFAULT_BGM_VOLUME, photos=None, preview=None):
-    """명언 하나를 여섯 컷(31초) 세로 영상으로 만든다(나레이션 없음, BGM만)."""
-    total = total or DURATION
+    """명언 하나를 이 대본의 컷 수(6~8컷) 세로 영상으로 만든다(나레이션 없음, BGM만)."""
+    beats = beats_for(script)
+    weights = beat_weights(beats)
+    total = total or round(sum(weights), 3)
     build_lines = script.get("build_lines") or []
     kill_lines = script.get("kill_lines") or []
     if not (build_lines or kill_lines):
@@ -3607,7 +3807,7 @@ def render(script, out_path, workdir, total=None, bgm=None,
     tone = dict(script.get("tone") or {})
     photos = photos if photos is not None else prepare_act_photos(script)
     script["images"] = [photo for photo in photos if photo]
-    seconds = act_seconds(total, BEAT_SECONDS)
+    seconds = act_seconds(total, weights)
     durations = clip_durations(seconds)
     gradient = None
     try:
@@ -3618,7 +3818,7 @@ def render(script, out_path, workdir, total=None, bgm=None,
 
     print("[1/4] 사진 %d컷 (%.0fs: %s)" % (
         len(photos), total, " / ".join("%s %.0fs" % (beat, length)
-                                       for beat, length in zip(BEATS, seconds))))
+                                       for beat, length in zip(beats, seconds))))
     base_zoom = float(tone.get("zoom", 0.07) or 0.07)
     clips = []
     for index, duration in enumerate(durations):
@@ -3630,7 +3830,7 @@ def render(script, out_path, workdir, total=None, bgm=None,
             if local is None and photo.get("url"):
                 local = download(photo["url"], os.path.join(workdir, "photo_%02d.jpg" % index))
         render_backdrop(local, duration, clip, gradient=gradient,
-                        zoom=base_zoom * BEAT_ZOOM[index % len(BEAT_ZOOM)],
+                        zoom=base_zoom * beat_zoom(beats, index),
                         grade=tone)
         clips.append(clip)
 
@@ -3643,13 +3843,13 @@ def render(script, out_path, workdir, total=None, bgm=None,
     if bgm:
         print("      BGM %.0f%%: %s" % (bgm_volume * 100, bgm))
 
-    print("[4/4] 자막 %d컷" % len(BEATS))
+    print("[4/4] 자막 %d컷" % len(beats))
     layers = render_text_layers(script, workdir, total=total)
     burn_and_mux(base, audio, layers, out_path, total=total)
 
     if preview:
         frames = []
-        for index, (start, end) in enumerate(act_windows(total, BEAT_SECONDS)):
+        for index, (start, end) in enumerate(act_windows(total, weights)):
             frame = os.path.join(workdir, "frame_%02d.png" % index)
             extract_frame(out_path, frame, seconds=start + (end - start) * 0.6)
             frames.append(frame)
@@ -3674,8 +3874,8 @@ def build_parser():
     parser.add_argument("--bgm-volume", type=float, default=DEFAULT_BGM_VOLUME,
                         help="BGM level (0.6-1.2)")
     parser.add_argument("--no-bgm", action="store_true", help="render without BGM")
-    parser.add_argument("--seconds", type=float, default=DURATION,
-                        help="video length in seconds (default 20)")
+    parser.add_argument("--seconds", type=float, default=None,
+                        help="video length in seconds (기본: 컷 수에 따라 31·36·41초)")
     parser.add_argument("--dry-run", action="store_true", help="print the quote and stop")
     parser.add_argument("--upload", action="store_true")
     parser.add_argument("--privacy", default="public",
@@ -3755,7 +3955,10 @@ def main(argv=None):
         print("[Slot] %s %s KST" % (slot[1], slot[2]), flush=True)
 
     script = _chosen_script(args, slot=slot)
-    total = float(args.seconds or DURATION)
+    beats = beats_for(script)
+    weights = beat_weights(beats)
+    # --seconds 나 SHORTS_SECONDS 가 있으면 그 길이를, 없으면 컷 수에 맞는 길이(31·36·41초).
+    total = float(args.seconds or (DURATION if SHORTS_SECONDS_SET else round(sum(weights), 3)))
     title = youtube_title(script)
     print("[Quote] %s — %s (%s)" % (script.get("title") or "",
                                     script.get("author") or "",
@@ -3783,8 +3986,8 @@ def main(argv=None):
                           "tags": script.get("tags", []),
                           "queries": script.get("queries", []),
                           "seconds": total,
-                          "beats": list(BEATS),
-                          "beat_windows": act_windows(total, BEAT_SECONDS),
+                          "beats": list(beats),
+                          "beat_windows": act_windows(total, weights),
                           "caption": build_caption(script)},
                          ensure_ascii=False, indent=2))
         return 0
@@ -3796,7 +3999,7 @@ def main(argv=None):
     render(script, out_path, workdir, total=total, bgm=bgm,
            bgm_volume=args.bgm_volume, preview=args.preview_strip)
     if args.frame:
-        kill_start, kill_end = act_windows(total, BEAT_SECONDS)[BEATS.index("kill")]
+        kill_start, kill_end = act_windows(total, weights)[beats.index("kill")]
         extract_frame(out_path, args.frame,
                       seconds=kill_start + (kill_end - kill_start) * 0.6)
         print("[Frame] " + args.frame)
@@ -3816,9 +4019,9 @@ def main(argv=None):
                    "bgm": script.get("bgm", ""),
                    "keywords": script.get("keywords", []),
                    "tags": script.get("tags", []), "queries": script.get("queries", []),
-                   "seconds": total, "beats": list(BEATS),
-                   "beat_seconds": act_seconds(total, BEAT_SECONDS),
-                   "beat_windows": act_windows(total, BEAT_SECONDS),
+                   "seconds": total, "beats": list(beats),
+                   "beat_seconds": act_seconds(total, weights),
+                   "beat_windows": act_windows(total, weights),
                    "images": script.get("images", [])}, handle, ensure_ascii=False, indent=2)
     print("[Done] " + out_path)
     print("[Meta] " + meta_path)
