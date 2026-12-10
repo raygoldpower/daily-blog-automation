@@ -109,7 +109,7 @@ def today_kst():
 
 
 DURATION = float(os.environ.get("SHORTS_SECONDS", "31"))
-# SHORTS_SECONDS 를 직접 지정했을 때만 그 길이를 따르고, 아니면 컷 수에 맞는 길이를 쓴다(6컷 31초 · 7컷 36초 · 8컷 41초).
+# SHORTS_SECONDS 를 직접 지정했을 때만 그 길이를 따르고, 아니면 컷 수에 맞는 길이를 쓴다(6컷 31초 · 7컷 36초).
 SHORTS_SECONDS_SET = bool(str(os.environ.get("SHORTS_SECONDS") or "").strip())
 WIDTH, HEIGHT, FPS = 1080, 1920, 30
 BRAND_HANDLE = "@umsportskorea"
@@ -121,9 +121,10 @@ BGM_PEAK_LIMIT = 0.97    # true peak 방어(리미터)
 ACT_GAP = 0.5            # 컷 사이 크로스페이드(초)
 BEATS = ("intro", "body_1", "body_2", "body_3", "kill", "linger")
 BODY_BEATS = ("body_1", "body_2", "body_3")     # 백업 명언 풀(QUOTES)의 본론 세 컷
-# 본론은 고정 세 컷이 아니다. 클로드가 이야기 호흡에 맞춰 3~5컷으로 나누고,
-# intro + 본론 3~5 + kill + linger = 6~8컷이 된다(백업 풀은 그대로 6컷).
-BODY_CUTS_MIN, BODY_CUTS_MAX = 3, 5
+# 본론은 고정 세 컷이 아니다. 클로드가 이야기 호흡에 맞춰 3~4컷으로 나누고,
+# intro + 본론 3~4 + kill + linger = 6~7컷이 된다(백업 풀은 그대로 6컷).
+# 자막 컷이 6~7개여도 배경 사진은 세 장만 바뀐다(PHOTO_SLOT_ORDER).
+BODY_CUTS_MIN, BODY_CUTS_MAX = 3, 4
 BEAT_SECONDS = (5.5, 5.0, 5.0, 5.0, 5.5, 5.0)  # 합 31초 — 여는 컷·킬 포인트에 시간을 더 준다
 INTRO_SECONDS, BODY_SECONDS = 5.5, 5.0
 KILL_SECONDS, LINGER_SECONDS = 5.5, 5.0
@@ -133,7 +134,7 @@ STORY_LINE_CHARS = 24    # 본론 컷 한 줄 길이 (20 → 24: 온전한 문�
 BODY_LINES_PER_CUT = 2   # 본론 한 컷에 올리는 줄 수(보통 2줄)
 BODY_LINES_MAX_PER_CUT = 3   # 한 컷에 세 줄까지는 허용(2줄 내외)
 MIN_STORY_LINES = BODY_LINES_PER_CUT * BODY_CUTS_MIN      # 6줄
-MAX_STORY_LINES_AI = 10  # 본론 전체 줄 수 상한(3~5컷 × 2줄 내외)
+MAX_STORY_LINES_AI = 8   # 본론 전체 줄 수 상한(3~4컷 × 2줄 내외)
 MAX_STORY_LINES = BODY_LINES_PER_CUT * len(BODY_BEATS)    # 6 — 백업 풀의 본론 줄 수
 KILL_LINE_CHARS = 22     # kill 컷 한 줄 길이 (14 → 22: 끊긴 직역 대신 온전한 문장)
 MAX_KILL_LINES = 3       # kill 컷에 올리는 최대 줄 수
@@ -222,6 +223,44 @@ ACTION_WORDS = (
     "practice", "warmup", "warm-up", "runner", "swimmer", "boxer", "cyclist",
     "sprinter", "rower", "climber", "goalie", "weightlifter", "player",
 )
+# 배경 사진은 세 장만 쓴다 — intro 한 장 · 본론 전체 한 장 · kill/linger 한 장.
+# 자막 컷이 6~7개로 나뉘어도 배경이 계속 바뀌지 않아 차분하고, 스톡 크레딧도 세 줄이다.
+PHOTO_SLOT_ORDER = ("intro", "body", "outro")
+# 검색어가 종목을 이름으로 잡았는데 결과 사진이 다른 종목이면 후보에서 뺀다
+# ('baseball' 검색에 'golfer' 사진이 섞여 오던 문제). 같은 종목의 낱말끼리 묶어 둔다.
+SPORT_KEYWORDS = {
+    "baseball": ("baseball", "baseballs", "softball", "pitcher", "pitchers", "batter",
+                 "batters", "batting", "home run", "shortstop", "catcher"),
+    "basketball": ("basketball", "basketballs", "hoop", "hoops", "dunk", "dunks",
+                   "dunking", "layup", "layups", "free throw", "free throws"),
+    "boxing": ("boxing", "boxer", "boxers", "heavy bag", "punching bag", "sparring"),
+    "soccer": ("soccer", "football", "footballer", "goalkeeper", "goalkeepers", "goalie",
+               "striker", "strikers", "midfielder"),
+    "swimming": ("swimming", "swim", "swims", "swimmer", "swimmers", "freestyle",
+                 "backstroke", "butterfly stroke", "pool lane", "pool lanes"),
+    "golf": ("golf", "golfer", "golfers", "golfing", "caddie", "tee off",
+             "putting green", "fairway"),
+    "tennis": ("tennis", "racket", "rackets", "racquet", "racquets"),
+    "running": ("running", "run", "runs", "runner", "runners", "jogging", "sprint",
+                "sprints", "sprinting", "sprinter", "sprinters", "marathon", "marathons",
+                "hurdle", "hurdles", "relay", "track"),
+    "cycling": ("cycling", "cyclist", "cyclists", "bicycle", "bicycles", "peloton",
+                "road bike"),
+    "weightlifting": ("weightlifting", "weightlifter", "weightlifters",
+                      "barbell", "barbells", "dumbbell", "dumbbells", "deadlift",
+                      "deadlifts", "squat", "squats", "powerlifting", "bench press",
+                      "kettlebell", "kettlebells"),
+    "rowing": ("rowing", "rower", "rowers", "ergometer"),
+    "climbing": ("climbing", "climber", "climbers", "bouldering"),
+    "gymnastics": ("gymnastics", "gymnast", "gymnasts", "balance beam"),
+    "archery": ("archery", "archer", "archers", "bullseye"),
+    "skiing": ("skiing", "skier", "skiers", "snowboarding", "snowboarder"),
+    "skating": ("skating", "skater", "skaters", "ice rink"),
+    "volleyball": ("volleyball", "volleyballs"),
+    "rugby": ("rugby",),
+    "hockey": ("hockey", "puck"),
+    "martial arts": ("martial arts", "karate", "judo", "taekwondo", "wrestling", "wrestler"),
+}
 
 
 # ---------------------------------------------------------------------------
@@ -259,7 +298,7 @@ MOODS = {
 DEFAULT_MOOD = "warm_piano"
 
 # 명언에 queries가 없을 때 mood별로 쓰는 스포츠 장면(intro · body_1 · body_2 · body_3 · kill · linger).
-# 8컷(본론 다섯)까지 채울 수 있도록 여덟 개를 두고 앞에서부터 쓴다.
+# 7컷(본론 넷)까지 채울 수 있도록 여덟 개를 두고 앞에서부터 쓴다.
 MOOD_QUERIES = {
     "warm_piano": ("running track sunrise", "runner stretching dawn",
                     "marathon runner training", "runner tying shoes track",
@@ -325,7 +364,7 @@ def body_cut_count(source):
 
 
 def beats_for(source):
-    """그 대본의 컷 이름 목록 — intro + 본론 3~5컷 + kill + linger(총 6~8컷)."""
+    """그 대본의 컷 이름 목록 — intro + 본론 3~4컷 + kill + linger(총 6~7컷)."""
     return ("intro",) + body_beat_names(body_cut_count(source)) + ("kill", "linger")
 
 
@@ -345,7 +384,7 @@ def beat_weights(beats=None):
 
 
 def scene_total(beats=None):
-    """컷 구성에 따른 영상 길이 — 6컷 31초 · 7컷 36초 · 8컷 41초(쇼츠 60초 이내)."""
+    """컷 구성에 따른 영상 길이 — 6컷 31초 · 7컷 36초(쇼츠 60초 이내)."""
     return round(sum(beat_weights(beats)), 3)
 
 
@@ -1529,20 +1568,117 @@ def image_is_sports(image):
     return any(word in haystack for word in SPORT_WORDS)
 
 
+def photo_slot(beat):
+    """그 컷에 깔릴 배경 사진 자리 — intro · body(본론 전체) · outro(kill·linger)."""
+    name = str(beat or "")
+    if name == "intro":
+        return "intro"
+    if name.startswith("body_"):
+        return "body"
+    return "outro"
+
+
+def photo_slots(beats):
+    """그 대본이 쓰는 사진 자리 목록(중복 없이, 컷 순서대로)."""
+    slots = []
+    for beat in beats or ():
+        slot = photo_slot(beat)
+        if slot not in slots:
+            slots.append(slot)
+    return slots
+
+
+def beat_photo(photos, beat):
+    """컷 하나에 깔 사진 — 세 장을 intro · 본론 전체 · kill/linger 에 나눠 쓴다."""
+    index = PHOTO_SLOT_ORDER.index(photo_slot(beat))
+    return photos[index] if 0 <= index < len(photos) else None
+
+
+def photo_segments(beats):
+    """[(사진 자리, 시작 컷, 끝 컷), ...] — 사진 한 장이 덮는 자막 컷 구간.
+
+    자막은 6~7컷으로 나뉘지만 이 구간은 셋이다. 구간마다 클립을 한 번만 만들어
+    같은 사진 위에서 줌이 끊기지 않고 이어지고(바뀌는 것은 자막뿐), 구간 사이에만
+    크로스페이드가 들어간다.
+    """
+    segments = []
+    for index, beat in enumerate(beats or ()):
+        slot = photo_slot(beat)
+        if segments and segments[-1][0] == slot:
+            segments[-1] = (slot, segments[-1][1], index)
+        else:
+            segments.append((slot, index, index))
+    return segments
+
+
+def segment_seconds(seconds, segments):
+    """사진 구간마다의 길이 — 그 안의 자막 컷 길이를 더한다."""
+    return [round(sum(seconds[start:end + 1]), 3) for _, start, end in segments]
+
+
+def _segment_zoom(beats, start, end):
+    """사진 한 장이 덮는 구간의 줌 강도 — 그 구간 컷들의 평균."""
+    values = [beat_zoom(beats, index) for index in range(start, end + 1)]
+    return round(sum(values) / len(values), 3)
+
+
+def _words(text):
+    """소문자로 바꾸고 글자가 아닌 문자를 공백으로 바꾼 '단어 단위' 문자열."""
+    return " " + re.sub(r"[^a-z0-9]+", " ", str(text or "").lower()).strip() + " "
+
+
+def sports_in_text(text):
+    """텍스트에 이름으로 나온 종목 키 집합(예: {'baseball'})."""
+    haystack = _words(text)
+    found = set()
+    for sport, keywords in SPORT_KEYWORDS.items():
+        if any((" " + word + " ") in haystack for word in keywords):
+            found.add(sport)
+    return found
+
+
+def image_matches_sport(image, query):
+    """검색어가 잡은 종목과 사진 설명(alt·url·태그)의 종목이 어긋나면 False.
+
+    검색어가 'baseball batting'인데 결과 설명에 'golfer'만 있으면 다른 종목 사진이므로 뺀다.
+    사진이 어느 종목인지 설명하지 않으면(종목 낱말 없음) 판단하지 않고 통과시키고,
+    검색어가 종목을 잡지 않았으면('athlete training') 늘 통과시킨다.
+    """
+    wanted = sports_in_text(query)
+    if not wanted:
+        return True
+    text = " ".join(str(image.get(key) or "") for key in ("alt", "url", "tags"))
+    shown = sports_in_text(text)
+    return bool(wanted & shown) if shown else True
+
+
 def prepare_act_photos(script, timeout=25, queries=None):
-    """이 대본의 모든 컷(intro·본론 3~5·kill·linger)에 쓸 사진을 컷 순서대로 고른다."""
+    """이 대본의 배경 사진 세 장(intro · 본론 전체 · kill/linger)을 고른다.
+
+    자막 컷이 6~7개여도 사진은 세 장만 바뀐다. 검색어(queries)는 컷마다 있으므로
+    사진 자리마다 그 자리의 첫 검색어를 쓴다. 후보 설명에 다른 종목이 찍혀 있으면
+    (baseball 검색 → golfer 사진) 후보에서 빼고, 남는 사진이 없으면 이름 없는 운동
+    장면으로, 그것도 없으면 빈 배경으로 안전하게 내려간다.
+    """
     beats = beats_for(script)
     plan = list(queries or script.get("queries") or script.get("act_queries") or [])
     plan = align_beat_queries(plan, mood=script.get("mood"),
                               fallback=ACT_FALLBACK_QUERIES, beats=beats)
+    slots = photo_slots(beats)
+    slot_queries = {}
+    for beat, query in zip(beats, plan):
+        slot_queries.setdefault(photo_slot(beat), query)
     photos, used = [], set()
-    for index, query in enumerate(plan):
+    for index, slot in enumerate(slots):
+        query = slot_queries.get(slot) or ""
         image, fallback = None, None
         for candidate in stock_query_chain(query) + stock_query_chain(
                 ACT_FALLBACK_QUERIES[index % len(ACT_FALLBACK_QUERIES)]):
             images = search_stock_photos(candidate, 4, timeout=timeout)
+            # 같은 종목만 남긴다(검색어의 종목과 사진 설명의 종목이 다르면 뺀다).
             fresh = [item for item in images
-                     if item.get("url") and item["url"] not in used]
+                     if item.get("url") and item["url"] not in used
+                     and image_matches_sport(item, query)]
             related = [item for item in fresh
                        if image_matches_query(item, candidate) and image_is_sports(item)]
             if related:
@@ -1557,12 +1693,12 @@ def prepare_act_photos(script, timeout=25, queries=None):
             used.add(image["url"])
         photos.append(image)
     found = sum(1 for photo in photos if photo)
-    print("[Photo] %d/%d컷 사진: %s" % (
-        found, len(beats),
+    print("[Photo] %d/%d장 사진: %s" % (
+        found, len(slots),
         ", ".join((photo or {}).get("credit", "-") for photo in photos)))
-    for beat, photo in zip(beats, photos):
+    for slot, photo in zip(slots, photos):
         if not photo:
-            print("[Photo] %s 컷: 운동 장면 사진을 찾지 못해 배경만 씁니다" % beat)
+            print("[Photo] %s 사진: 운동 장면 사진을 찾지 못해 배경만 씁니다" % slot)
     return photos
 
 
@@ -1812,9 +1948,9 @@ def body_groups(source, beats=None):
 def quote_script(quote):
     """명언 항목 → 렌더링용 스크립트 dict.
 
-    컷 한 흐름(6~8컷):
+    컷 한 흐름(6~7컷):
         intro   인물 이름(+직함·출전)과 명언 전문(ko). 반으로 자르지 않는다.
-        body_1~N 그 명언이 스포츠에서 왜 진짜인지 이어 가는 본론(3~5컷, 컷당 두 줄 내외)
+        body_1~N 그 명언이 스포츠에서 왜 진짜인지 이어 가는 본론(3~4컷, 컷당 두 줄 내외)
         kill   이야기를 받아 꽂히는 핵심 한 줄(1~3줄)
     """
     mood = mood_of(quote)
@@ -2180,7 +2316,7 @@ def render_overlay(layer, out_path, width=WIDTH, height=HEIGHT):
 def act_seconds(total=None, weights=BEAT_SECONDS):
     """전체 길이를 컷 비중대로 나눈 각 컷 길이(합이 정확히 total).
 
-    total 을 주지 않으면 그 컷 구성의 기본 길이(6컷 31초 · 7컷 36초 · 8컷 41초).
+    total 을 주지 않으면 그 컷 구성의 기본 길이(6컷 31초 · 7컷 36초).
     """
     weights = tuple(weights or BEAT_SECONDS)
     total = float(total) if total else round(sum(weights), 3)
@@ -2200,7 +2336,7 @@ def act_windows(total=None, weights=BEAT_SECONDS):
 
 
 def act_layers(script, total=None):
-    """이 대본의 모든 컷(intro·본론 3~5·kill·linger) 자막 정의(그릴 내용 + 시간 + 페이드).
+    """이 대본의 모든 컷(intro·본론 3~4·kill·linger) 자막 정의(그릴 내용 + 시간 + 페이드).
 
     intro 에는 인물 이름·직함과 함께 명언 전문을 올려, 첫 컷에서 누가 무슨 말을 했는지
     한눈에 보이게 한다. 마지막 linger 컷에는 UM SPORTS 휘호와 응원 문구
@@ -2656,7 +2792,7 @@ CLAUDE_MAX_TOKENS = 2000
 CLAUDE_TEMPERATURE = 0.7
 CLAUDE_HISTORY_LINES = 40      # 프롬프트에 넣는 최근 기록 줄 수(중복 회피)
 CLAUDE_KO_CHARS = MAX_LINE_CHARS * MAX_BUILD_LINES      # 1컷 명언 번역 85자
-CLAUDE_SYSTEM_PROMPT = """당신은 유엠스포츠(@umsportskorea)의 세로형 쇼츠(6~8컷, 31~41초) 대본 작가다.
+CLAUDE_SYSTEM_PROMPT = """당신은 유엠스포츠(@umsportskorea)의 세로형 쇼츠(6~7컷, 31~36초) 대본 작가다.
 실존 인물이 실제로 남긴 명언 하나를 골라, 스포츠 장면과 이어 한 편의 이야기로 쓴다.
 
 [이 영상의 목적]
@@ -2685,18 +2821,19 @@ CLAUDE_SYSTEM_PROMPT = """당신은 유엠스포츠(@umsportskorea)의 세로형
   뻔한 응원 문구("최선을 다하자")로 채우지 않는다.
 - 같은 단어·어미를 기계적으로 반복하지 않는다. 모든 줄이 "~한다"로 끝나면 안 된다.
 
-[컷 구성 — 6~8컷]
+[컷 구성 — 6~7컷]
 1컷 intro: 인물 소개 + 명언 전문. 화면에는 이름과 번역문만 올라간다.
-본론(3~5컷): 명언의 뜻을 스포츠로 풀어 가는 대목. 이야기가 자연스럽게 흐르는 자리에서 나눈다.
-  짧고 또렷하게 끊어야 힘이 실리면 3컷, 장면을 쌓아 올려야 하면 4~5컷. 두 줄이 한 컷이고,
-  길게 이어져야 하는 대목은 세 줄도 좋다(각 컷 2줄 내외, 전체 6~10줄).
+본론(3~4컷): 명언의 뜻을 스포츠로 풀어 가는 대목. 이야기가 자연스럽게 흐르는 자리에서 나눈다.
+  짧고 또렷하게 끊어야 힘이 실리면 3컷, 장면을 쌓아 올려야 하면 4컷. 두 줄이 한 컷이고,
+  길게 이어져야 하는 대목은 세 줄도 좋다(각 컷 2줄 내외, 전체 6~8줄).
   고정된 세 컷에 맞추려고 문장을 억지로 자르지 않는다. 자를 바에야 한 컷을 더 만든다.
+  본론은 네 컷을 넘기지 않는다(intro + 본론 4 + kill + linger = 7컷이 마지막).
 kill: 앞 이야기를 받아 꽂히는 핵심 한 마디(2~3줄). 시청자를 응원하며 맺는다.
 linger: 자막 없음. "당신의 도전을 응원합니다."만 나온다(대본에 쓰지 않는다).
 
 [출력 형식]
 아래 키를 가진 JSON 객체 하나만 출력한다. 설명·인사말·코드블록 표시를 붙이지 않는다.
-story 는 본론 컷을 묶은 목록이다. 컷 수만큼 묶어 낸다(아래 예는 3묶음, 4~5컷이면 묶음을 더한다).
+story 는 본론 컷을 묶은 목록이다. 컷 수만큼 묶어 낸다(아래 예는 3묶음, 본론이 네 컷이면 묶음을 하나 더한다).
 
 {
   "author": "인물 이름 (한국어)",
@@ -2715,7 +2852,7 @@ story 는 본론 컷을 묶은 목록이다. 컷 수만큼 묶어 낸다(아래 
 
 [길이 규칙 — 화면에 그대로 올라간다. 넘기면 다시 써야 한다]
 - ko: 공백 포함 85자 이내. 17자 안팎에서 끊어 읽어도 자연스러운 문장.
-- story: 컷 묶음 목록. 3~5묶음, 묶음마다 2줄(필요한 컷만 3줄), 전체 6~10줄.
+- story: 컷 묶음 목록. 3~4묶음, 묶음마다 2줄(필요한 컷만 3줄), 전체 6~8줄.
   한 줄 공백 포함 24자 이내. 글자 수를 맞추려고 문장을 토막 내지 말고, 길면 컷을 하나 더 만든다.
 - kill: 2~3줄. 한 줄 공백 포함 22자 이내. 온전한 문장으로 끝난다("~합니다." "~됩니다.").
 - title: 30자 이내. 인물 이름은 넣지 않는다(영상 제목이 "제목 — 인물"로 붙는다).
@@ -2727,12 +2864,17 @@ story 는 본론 컷을 묶은 목록이다. 컷 수만큼 묶어 낸다(아래 
 명언의 결에 맞는 하나만 고른다.
 
 [queries — 사진 검색어]
-- 개수는 컷 수와 같다(6~8개). 순서: intro · body_1 … body_N · kill · linger.
+- 개수는 컷 수와 같다(6~7개). 순서: intro · body_1 … body_N · kill · linger.
+- 배경 사진은 이 가운데 세 개(intro · body_1 · kill)만 쓴다. 나머지는 예비로 남긴다.
+- **한 영상은 한 종목**: 이 명언에 어울리는 종목 하나를 먼저 정하고(예: baseball, boxing,
+  swimming, basketball, soccer, running, weightlifting), 첫 컷(intro)부터 마지막 컷(linger)까지
+  모든 검색어에 그 종목 낱말을 반드시 넣는다. 야구 이야기에 "running track"을 섞거나
+  골프·테니스처럼 다른 종목을 끼워 넣지 않는다. 종목을 정할 수 없을 때만 종목 없이 쓴다.
 - 영문 3~5단어. 실제 스톡 사진(Pexels·Unsplash)에서 검색되는 흔한 표현.
 - 그 컷의 장면과 맞는 구체적 동작·장소: "sprinter starting blocks", "boxer wrapping hands",
-  "swimmer flip turn", "marathon runner rain", "stadium tunnel empty".
+  "swimmer flip turn", "baseball batter swing", "stadium tunnel empty".
 - 서로 다른 장면. 도시·풍경·건물 사진이 나올 검색어("city skyline" 등)는 쓰지 않는다.
-- 무료 스톡에 흔한 종목(달리기·수영·복싱·역도·농구·축구·사이클·체조·등산) 쪽으로 고른다.
+- 무료 스톡에 흔한 종목(달리기·수영·복싱·역도·농구·축구·야구·사이클·체조·등산) 쪽으로 고른다.
 
 [내보내기 전 자체 검수 — 반드시 한다]
 JSON 을 쓰기 전에 대본을 처음부터 소리 내어 읽어 보고, 아래에 하나라도 걸리면 그 줄을 다시 쓴다.
@@ -2741,6 +2883,7 @@ JSON 을 쓰기 전에 대본을 처음부터 소리 내어 읽어 보고, 아�
 3. 2컷부터 kill 까지 문맥이 끊기지 않고 한 편의 이야기로 이어지는가? "~다. ~다." 단문만 늘어서 있지는 않은가?
 4. 화면에 올렸을 때(24자·22자) 뜻이 잘리지 않는가?
 5. 마지막 kill 이 시청자에게 하는 응원으로 자연스럽게 맺히는가?
+6. 검색어 6~7개가 모두 같은 종목 낱말을 갖고 있는가(다른 종목이 섞이지 않았는가)?
 검수를 마친 최종 JSON 하나만 출력한다.
 """
 
@@ -3101,13 +3244,17 @@ IG_RETRY_ATTEMPTS = 3
 IG_RETRY_FIRST_WAIT = 5
 IG_RETRY_MAX_WAIT = 15
 _TRANSIENT_REELS_MARKERS = ("temporary failure", "try again", "timeout", "timed out",
-                             "connection reset", "connection aborted", "remote end closed")
+                             "connection reset", "connection aborted", "remote end closed",
+                             # 2026-12-10 09:40 실행: HTTP 400 Request processing failed —
+                             # 인스타 처리 큐가 잠깐 막힌 것이라 2차 시도에서 바로 통과했다.
+                             "processing failed")
 
 
 def is_transient_reels_error(message):
     """다시 보내면 될 만한 인스타 오류인가.
 
     HTTP 412/429/5xx 와 '잠시 후 다시' 계열 문구를 일시 오류로 본다.
+    인스타가 처리 큐에서 잠깐 튕길 때 오는 'Request processing failed'(HTTP 400)도 일시 오류다.
     권한·형식 오류((10), (100), (9004) 등)는 다시 보내도 같으므로 그대로 올린다.
     """
     text = str(message or "")
@@ -3795,7 +3942,11 @@ def _try_threads_video(video_path, caption):
 # ---------------------------------------------------------------------------
 def render(script, out_path, workdir, total=None, bgm=None,
            bgm_volume=DEFAULT_BGM_VOLUME, photos=None, preview=None):
-    """명언 하나를 이 대본의 컷 수(6~8컷) 세로 영상으로 만든다(나레이션 없음, BGM만)."""
+    """명언 하나를 이 대본의 컷 수(6~7컷) 세로 영상으로 만든다(나레이션 없음, BGM만).
+
+    배경은 사진 세 장(intro · 본론 전체 · kill/linger)만 쓴다. 자막 컷이 6~7개로
+    나뉘어도 같은 사진 위에서 줌이 이어지고 글자만 바뀌는 것처럼 보인다.
+    """
     beats = beats_for(script)
     weights = beat_weights(beats)
     total = total or round(sum(weights), 3)
@@ -3808,7 +3959,9 @@ def render(script, out_path, workdir, total=None, bgm=None,
     photos = photos if photos is not None else prepare_act_photos(script)
     script["images"] = [photo for photo in photos if photo]
     seconds = act_seconds(total, weights)
-    durations = clip_durations(seconds)
+    segments = photo_segments(beats)
+    segment_lengths = segment_seconds(seconds, segments)
+    durations = clip_durations(segment_lengths)
     gradient = None
     try:
         gradient = make_gradient(os.path.join(workdir, "gradient.png"),
@@ -3816,21 +3969,23 @@ def render(script, out_path, workdir, total=None, bgm=None,
     except Exception as exc:
         print("[Render] 그라데이션 생략: " + _short_error(exc))
 
-    print("[1/4] 사진 %d컷 (%.0fs: %s)" % (
-        len(photos), total, " / ".join("%s %.0fs" % (beat, length)
-                                       for beat, length in zip(beats, seconds))))
+    print("[1/4] 배경 사진 %d장 · 자막 %d컷 (%.0fs: %s)" % (
+        len(segments), len(beats), total,
+        " / ".join("%s %.0fs" % (slot, length)
+                   for (slot, _, _), length in zip(segments, segment_lengths))))
     base_zoom = float(tone.get("zoom", 0.07) or 0.07)
     clips = []
     for index, duration in enumerate(durations):
         clip = os.path.join(workdir, "clip_%02d.mp4" % index)
-        photo = photos[index] if index < len(photos) else None
+        _, start, end = segments[index]
+        photo = beat_photo(photos, beats[start])
         local = None
         if photo:
             local = resolve_local_image(photo.get("url"))
             if local is None and photo.get("url"):
                 local = download(photo["url"], os.path.join(workdir, "photo_%02d.jpg" % index))
         render_backdrop(local, duration, clip, gradient=gradient,
-                        zoom=base_zoom * beat_zoom(beats, index),
+                        zoom=base_zoom * _segment_zoom(beats, start, end),
                         grade=tone)
         clips.append(clip)
 

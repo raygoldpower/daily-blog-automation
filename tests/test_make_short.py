@@ -360,22 +360,22 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(script["queries"],
                          list(make_short.MOOD_QUERIES["warm_piano"][:len(make_short.BEATS)]))
 
-    def test_a_four_or_five_cut_body_keeps_its_own_number_of_cuts(self):
-        """본론이 4~5컷이면 컷 이름·사진·타임라인이 그 수를 따라간다(6→8컷)."""
-        for cuts in (4, 5):
-            groups = [["%d번째 컷 첫 줄" % index, "%d번째 컷 둘째 줄" % index]
-                      for index in range(1, cuts + 1)]
-            quote = {"id": "cuts-%d" % cuts, "mood": "warm_piano", "ko": "가", "kill": ("나",),
-                     "body_lines": groups,
-                     "queries": tuple("running scene %d" % index for index in range(cuts + 3))}
-            script = make_short.quote_script(quote)
-            names = ["intro"] + ["body_%d" % index for index in range(1, cuts + 1)] \
-                + ["kill", "linger"]
-            self.assertEqual(script["beats"], names)
-            self.assertEqual([layer["name"] for layer in make_short.act_layers(script)], names)
-            self.assertEqual(len(script["queries"]), cuts + 3)
-            self.assertEqual(script["body_lines"], groups)
-            self.assertEqual(len(script["story_lines"]), cuts * 2)
+    def test_a_four_cut_body_keeps_its_own_number_of_cuts(self):
+        """본론이 네 컷이면 컷 이름·자막 타임라인이 그 수를 따라간다(6→7컷)."""
+        cuts = 4
+        groups = [["%d번째 컷 첫 줄" % index, "%d번째 컷 둘째 줄" % index]
+                  for index in range(1, cuts + 1)]
+        quote = {"id": "cuts-%d" % cuts, "mood": "warm_piano", "ko": "가", "kill": ("나",),
+                 "body_lines": groups,
+                 "queries": tuple("running scene %d" % index for index in range(cuts + 3))}
+        script = make_short.quote_script(quote)
+        names = ["intro"] + ["body_%d" % index for index in range(1, cuts + 1)] \
+            + ["kill", "linger"]
+        self.assertEqual(script["beats"], names)
+        self.assertEqual([layer["name"] for layer in make_short.act_layers(script)], names)
+        self.assertEqual(len(script["queries"]), cuts + 3)
+        self.assertEqual(script["body_lines"], groups)
+        self.assertEqual(len(script["story_lines"]), cuts * 2)
 
     def test_unknown_quote_id_stops_with_a_clear_message(self):
         with self.assertRaises(SystemExit):
@@ -613,8 +613,8 @@ class FrameMathTests(unittest.TestCase):
             self.assertAlmostEqual(value, expected, places=3)
 
     def test_the_video_grows_with_the_cut_count(self):
-        """6컷 31초 · 7컷 36초 · 8컷 41초 — 쇼츠 60초 안에서 컷당 5초 안팍을 지킨다."""
-        for cuts, seconds in ((3, 31.0), (4, 36.0), (5, 41.0)):
+        """6컷 31초 · 7컷 36초 — 쇼츠 60초 안에서 컷당 5초 안팍을 지킨다."""
+        for cuts, seconds in ((3, 31.0), (4, 36.0)):
             beats = ("intro",) + tuple("body_%d" % index for index in range(1, cuts + 1)) \
                 + ("kill", "linger")
             weights = make_short.beat_weights(beats)
@@ -630,8 +630,8 @@ class FrameMathTests(unittest.TestCase):
             for start, end in windows:
                 self.assertAlmostEqual(end - start, seconds / len(beats), delta=0.6)
 
-    def test_seven_and_eight_cuts_keep_the_kill_and_linger_at_the_end(self):
-        for cuts in (3, 4, 5):
+    def test_six_and_seven_cuts_keep_the_kill_and_linger_at_the_end(self):
+        for cuts in (3, 4):
             groups = [["본론 %d컷 한 줄" % index, "본론 %d컷 두 줄" % index]
                       for index in range(1, cuts + 1)]
             script = make_short.quote_script({"id": "timeline-%d" % cuts, "ko": "가나다",
@@ -694,6 +694,15 @@ class CaptionTests(unittest.TestCase):
             {"credit": "사진: Pexels / A"}, {"credit": "사진: Pexels / A"}]))
         self.assertEqual(text.count("사진: Pexels / A"), 1)
 
+    def test_caption_lists_only_the_three_background_photos(self):
+        """배경은 세 장이라 크레딧도 세 줄만 붙는다."""
+        script = make_short.load_script(script_file(tempfile.mkdtemp()))
+        text = make_short.build_caption(dict(script, images=[
+            {"credit": "사진: Pexels / A"}, {"credit": "사진: Pexels / B"},
+            {"credit": "사진: Pexels / C"}]))
+        for credit in ("사진: Pexels / A", "사진: Pexels / B", "사진: Pexels / C"):
+            self.assertEqual(text.count(credit), 1)
+
     def test_reels_caption_puts_the_title_first_and_clips_to_the_limit(self):
         caption = make_short.reels_caption("결코 굴하지 마라", "요약\n\n#버팀")
         self.assertTrue(caption.startswith("결코 굴하지 마라\n\n"))
@@ -722,45 +731,69 @@ class PhotoSelectionTests(unittest.TestCase):
         self.assertEqual(len(photos), 1)
         self.assertEqual(asked, ["runner blocks"])
 
-    def test_prepare_act_photos_fills_one_photo_per_beat_in_order(self):
+    def test_prepare_act_photos_picks_three_photos_for_six_or_seven_cuts(self):
+        """자막 컷이 6~7개여도 배경 사진은 intro · 본론 전체 · kill/linger 세 장뿐이다."""
         def fake_search(query, count=4, timeout=15):
             return [self._photo("https://img/" + query.replace(" ", "-") + ".jpg",
-                                alt=query)]
+                                alt=query + " athlete training")]
 
-        queries = ["stadium tunnel empty", "athlete stair sprint",
-                   "runner track", "athlete gym bar",
-                   "boxing ring exchange", "stadium floodlights night"]
+        queries = ["baseball batter swing", "baseball pitcher throw",
+                   "baseball runner base", "baseball catcher gear",
+                   "baseball dugout bench", "baseball stadium night",
+                   "baseball coach talk"]
         with mock.patch.object(make_short, "search_stock_photos", side_effect=fake_search):
-            photos = make_short.prepare_act_photos({"queries": queries})
-        self.assertEqual(len(photos), 6)
-        for photo, query in zip(photos, queries):
-            self.assertIn(query.replace(" ", "-"), photo["url"])
-
-    def test_prepare_act_photos_covers_all_eight_cuts_of_a_five_cut_body(self):
-        queries = ["runner sprint %d" % index for index in range(1, 9)]
-
-        def fake_search(query, count=4, timeout=15):
-            return [self._photo("https://img/" + query.replace(" ", "-") + ".jpg",
-                                alt=query)]
-
-        script = {"body_lines": [["가", "나"]] * 5, "queries": queries}
-        with mock.patch.object(make_short, "search_stock_photos", side_effect=fake_search):
-            photos = make_short.prepare_act_photos(script)
-        self.assertEqual(len(photos), 8)
+            photos = make_short.prepare_act_photos(
+                {"body_lines": [["가", "나"]] * 4, "queries": queries})
+        self.assertEqual(len(photos), 3)
         self.assertTrue(all(photos))
-        self.assertEqual(len({photo["url"] for photo in photos}), 8)
+        # intro · 첫 본론(body_1) · kill 의 검색어가 그대로 그 자리 사진이 된다.
+        self.assertIn("baseball-batter-swing", photos[0]["url"])
+        self.assertIn("baseball-pitcher-throw", photos[1]["url"])
+        self.assertIn("baseball-stadium-night", photos[2]["url"])
+        self.assertEqual(len({photo["url"] for photo in photos}), 3)
 
-    def test_prepare_act_photos_fills_missing_queries_for_an_eight_cut_script(self):
+    def test_one_body_photo_covers_every_body_cut(self):
+        """본론 컷이 네 개여도 그 구간은 사진 한 장이 덮는다(바뀌는 것은 자막뿐)."""
         def fake_search(query, count=4, timeout=15):
             return [self._photo("https://img/" + query.replace(" ", "-") + ".jpg",
-                                alt=query)]
+                                alt=query + " athlete training")]
 
-        script = {"mood": "quiet_grit", "body_lines": [["가", "나"]] * 5,
+        beats = ("intro", "body_1", "body_2", "body_3", "body_4", "kill", "linger")
+        with mock.patch.object(make_short, "search_stock_photos", side_effect=fake_search):
+            photos = make_short.prepare_act_photos(
+                {"body_lines": [["가", "나"]] * 4,
+                 "queries": ["boxing gym %d" % index for index in range(1, 8)]})
+        self.assertEqual(len(photos), 3)
+        self.assertIs(make_short.beat_photo(photos, "body_1"), photos[1])
+        self.assertIs(make_short.beat_photo(photos, "body_4"), photos[1])
+        self.assertIs(make_short.beat_photo(photos, "linger"), photos[2])
+        segments = make_short.photo_segments(beats)
+        self.assertEqual([slot for slot, _, _ in segments], ["intro", "body", "outro"])
+        self.assertEqual(segments[1], ("body", 1, 4))
+
+    def test_the_three_photo_segments_still_cover_the_whole_timeline(self):
+        beats = ("intro", "body_1", "body_2", "body_3", "body_4", "kill", "linger")
+        total = make_short.scene_total(beats)
+        segments = make_short.photo_segments(beats)
+        seconds = make_short.act_seconds(total, make_short.beat_weights(beats))
+        lengths = make_short.segment_seconds(seconds, segments)
+        self.assertAlmostEqual(sum(lengths), total, places=3)
+        durations = make_short.clip_durations(lengths)
+        self.assertEqual(len(durations), 3)
+        covered = sum(durations) - make_short.ACT_GAP * (len(durations) - 1)
+        self.assertAlmostEqual(covered, total, places=3)
+
+    def test_prepare_act_photos_fills_missing_queries_for_a_seven_cut_script(self):
+        def fake_search(query, count=4, timeout=15):
+            return [self._photo("https://img/" + query.replace(" ", "-") + ".jpg",
+                                alt=query + " athlete training")]
+
+        script = {"mood": "quiet_grit", "body_lines": [["가", "나"]] * 4,
                   "queries": ["athlete sprint %d" % index for index in range(1, 5)]}
         with mock.patch.object(make_short, "search_stock_photos", side_effect=fake_search):
             photos = make_short.prepare_act_photos(script)
-        self.assertEqual(len(photos), 8)
-        self.assertTrue(all(photos), "빈 컷이 있습니다")
+        self.assertEqual(len(photos), 3)
+        self.assertTrue(all(photos), "빈 사진이 있습니다")
 
     def test_prepare_act_photos_never_uses_the_same_photo_twice(self):
         def fake_search(query, count=4, timeout=15):
@@ -786,13 +819,13 @@ class PhotoSelectionTests(unittest.TestCase):
         self.assertTrue(photos[0])
         self.assertIn("stadium", photos[0]["url"])
 
-    def test_prepare_act_photos_leaves_a_beat_empty_when_nothing_matches(self):
+    def test_prepare_act_photos_leaves_a_slot_empty_when_nothing_matches(self):
         with mock.patch.object(make_short, "search_stock_photos", return_value=[]):
             photos = make_short.prepare_act_photos({"queries": ["x"] * len(make_short.BEATS)})
-        self.assertEqual(photos, [None] * len(make_short.BEATS))
+        self.assertEqual(photos, [None, None, None])
 
-    def test_prepare_act_photos_puts_body_photos_in_their_cuts_for_legacy_four(self):
-        """네 개짜리 예전 검색어도 본론 두 컷에 운동 사진이 들어가고 kill이 밀리지 않는다."""
+    def test_prepare_act_photos_puts_body_and_kill_photos_in_their_slots_for_legacy_four(self):
+        """네 개짜리 예전 검색어도 본론·kill 사진이 제자리에 들어간다(kill이 밀리지 않는다)."""
         def fake_search(query, count=4, timeout=15):
             return [self._photo("https://img/" + query.replace(" ", "-") + ".jpg",
                                 alt=query + " training")]
@@ -801,9 +834,9 @@ class PhotoSelectionTests(unittest.TestCase):
             photos = make_short.prepare_act_photos({
                 "mood": "warm_piano",
                 "queries": ["intro runner", "build runner", "kill runner", "linger runner"]})
-        self.assertIn("runner-stretching-dawn", photos[2]["url"])
-        self.assertIn("kill-runner", photos[4]["url"])
-        self.assertIn("linger-runner", photos[5]["url"])
+        self.assertIn("intro-runner", photos[0]["url"])
+        self.assertIn("build-runner", photos[1]["url"])
+        self.assertIn("kill-runner", photos[2]["url"])
 
     def test_stock_query_chain_shortens_long_queries(self):
         self.assertEqual(make_short.stock_query_chain("person holding lower back"),
@@ -868,6 +901,56 @@ class PhotoSelectionTests(unittest.TestCase):
         self.assertTrue(make_short.image_matches_query(
             self._photo("https://x/boxer.jpg", alt="Boxer training in a gym"), "boxing gym"))
 
+    def test_image_matches_sport_drops_a_different_sport_photo(self):
+        """검색어가 잡은 종목과 사진 설명의 종목이 어긋나면 후보로 쓰지 않는다."""
+        self.assertFalse(make_short.image_matches_sport(
+            self._photo("https://x/golf.jpg", alt="Golfer teeing off on a fairway"),
+            "baseball batter swing"))
+        self.assertFalse(make_short.image_matches_sport(
+            self._photo("https://x/tennis.jpg", alt="Tennis player serving"),
+            "baseball pitcher throw"))
+        self.assertTrue(make_short.image_matches_sport(
+            self._photo("https://x/base.jpg", alt="Baseball batter swinging at a pitch"),
+            "baseball batter swing"))
+        # 사진 설명에 종목이 없으면 판단하지 않고 통과시키고, 검색어에 종목이 없으면 늘 통과시킨다.
+        self.assertTrue(make_short.image_matches_sport(
+            self._photo("https://x/dawn.jpg", alt="Stadium at dawn"), "baseball stadium"))
+        self.assertTrue(make_short.image_matches_sport(
+            self._photo("https://x/any.jpg", alt="Golfer putting"), "athlete training"))
+
+    def test_sports_in_text_reads_the_sport_that_is_named(self):
+        self.assertEqual(make_short.sports_in_text("Boxer wrapping hands"), {"boxing"})
+        self.assertEqual(make_short.sports_in_text("Swimmer flip turn in a pool lane"),
+                         {"swimming"})
+        self.assertEqual(make_short.sports_in_text("Runner at the stadium"), {"running"})
+        self.assertEqual(make_short.sports_in_text("Empty stadium at dawn"), set())
+
+    def test_prepare_act_photos_never_mixes_a_different_sport(self):
+        """야구 검색에 골프 사진이 섞여 오면 버리고 같은 종목 사진을 고른다."""
+        def fake_search(query, count=4, timeout=15):
+            golf = self._photo("https://img/golf.jpg", alt="Golfer teeing off at sunrise")
+            batter = self._photo("https://img/" + query.replace(" ", "-") + ".jpg",
+                                 alt=query + " baseball batter")
+            return [golf, batter]
+
+        with mock.patch.object(make_short, "search_stock_photos", side_effect=fake_search):
+            photos = make_short.prepare_act_photos(
+                {"queries": ["baseball batter swing"] * len(make_short.BEATS)})
+        self.assertEqual(len(photos), 3)
+        for photo in photos:
+            self.assertTrue(photo, photos)
+            self.assertNotIn("golf", photo["url"])
+
+    def test_prepare_act_photos_does_not_substitute_another_sport(self):
+        """후보가 전부 다른 종목이면 다른 종목을 끼워 넣지 않고 빈 배경으로 내려간다."""
+        def fake_search(query, count=4, timeout=15):
+            return [self._photo("https://img/golf.jpg", alt="Golfer teeing off")]
+
+        with mock.patch.object(make_short, "search_stock_photos", side_effect=fake_search):
+            photos = make_short.prepare_act_photos(
+                {"queries": ["baseball batter swing"] * len(make_short.BEATS)})
+        self.assertEqual(photos, [None, None, None])
+
     def test_image_is_sports_rejects_city_and_scenery_photos(self):
         self.assertFalse(make_short.image_is_sports(self._photo(
             "https://x/moscow.jpg",
@@ -887,7 +970,7 @@ class PhotoSelectionTests(unittest.TestCase):
             "https://x/street-run.jpg", alt="Marathon runner on a city street")))
 
     def test_prepare_act_photos_never_keeps_a_city_photo(self):
-        """무관한 도시 사진을 fallback으로라도 쓰지 않는다(빈 컷이 낫다)."""
+        """무관한 도시 사진을 fallback으로라도 쓰지 않는다(빈 배경이 낫다)."""
         city = self._photo("https://img/city.jpg",
                            alt="Moscow cityscape from a window")
 
@@ -896,7 +979,7 @@ class PhotoSelectionTests(unittest.TestCase):
 
         with mock.patch.object(make_short, "search_stock_photos", side_effect=fake_search):
             photos = make_short.prepare_act_photos({"queries": ["gym window dawn"] * len(make_short.BEATS)})
-        self.assertEqual(photos, [None] * len(make_short.BEATS))
+        self.assertEqual(photos, [None, None, None])
 
     def test_prepare_act_photos_picks_the_sports_photo_after_a_city_photo(self):
         city = self._photo("https://img/city.jpg", alt="City skyline at dusk")
@@ -1039,10 +1122,14 @@ class ClaudeScriptTests(unittest.TestCase):
         self.assertIn(str(make_short.STORY_LINE_CHARS), system)
         self.assertIn(str(make_short.KILL_LINE_CHARS), system)
 
-    def test_system_prompt_asks_for_three_to_five_body_cuts_and_a_self_review(self):
+    def test_system_prompt_asks_for_three_to_four_body_cuts_and_a_self_review(self):
         system = make_short.CLAUDE_SYSTEM_PROMPT
-        # 6~8컷 유연 구성과 자체 검수 지시가 프롬프트에 있다.
-        for word in ("6~8컷", "3~5컷", "자체 검수", "주어", "물 흐르"):
+        # 6~7컷 유연 구성과 자체 검수 지시가 프롬프트에 있다.
+        for word in ("6~7컷", "3~4컷", "자체 검수", "주어", "물 흐르"):
+            self.assertIn(word, system)
+        # 한 영상 한 종목 지시가 검색어 규칙과 자체 검수에 함께 들어 있다.
+        for word in ("한 영상은 한 종목", "같은 종목",
+                     "첫 컷(intro)부터 마지막 컷(linger)까지"):
             self.assertIn(word, system)
         # 옛 고정 6컷 문구는 남아 있지 않다.
         self.assertNotIn("'6 컷 구성", system)
@@ -1153,9 +1240,9 @@ class ClaudeScriptTests(unittest.TestCase):
         self.assertTrue(quote["kill"])
         self.assertTrue([problem for problem in problems if "kill" in problem])
 
-    # --- 3~5컷 유연화와 완화된 글자 수 --------------------------------------
-    def test_three_to_five_body_cuts_are_all_accepted(self):
-        for cuts in (3, 4, 5):
+    # --- 3~4컷 유연화와 완화된 글자 수 --------------------------------------
+    def test_three_or_four_body_cuts_are_all_accepted(self):
+        for cuts in (3, 4):
             payload = dict(CLAUDE_SCRIPT,
                            story=[["%d컷 첫 줄입니다." % index, "%d컷 둘째 줄입니다." % index]
                                   for index in range(1, cuts + 1)])
@@ -1169,8 +1256,8 @@ class ClaudeScriptTests(unittest.TestCase):
             script = make_short.quote_script(quote)
             self.assertEqual(len(make_short.act_layers(script)), cuts + 3)
 
-    def test_two_or_six_body_cuts_are_rejected(self):
-        for cuts in (2, 6):
+    def test_two_or_five_body_cuts_are_rejected(self):
+        for cuts in (2, 5):
             payload = dict(CLAUDE_SCRIPT,
                            story=[["%d컷 첫 줄입니다." % index, "%d컷 둘째 줄입니다." % index]
                                   for index in range(1, cuts + 1)])
@@ -1218,19 +1305,19 @@ class ClaudeScriptTests(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertEqual([len(group) for group in quote["body_lines"]], [2, 2, 2, 2])
 
-    def test_six_queries_are_padded_to_eight_and_kill_and_linger_stay_last(self):
+    def test_six_queries_are_padded_to_seven_and_kill_and_linger_stay_last(self):
         payload = dict(CLAUDE_SCRIPT,
                        story=[["%d컷 첫 줄입니다." % index, "%d컷 둘째 줄입니다." % index]
-                              for index in range(1, 6)])
+                              for index in range(1, 5)])
         quote, problems = make_short.ai_quote_from_payload(payload, day=self.DAY)
         self.assertEqual(problems, [])
         queries = list(quote["queries"])
-        self.assertEqual(len(queries), 8)
+        self.assertEqual(len(queries), 7)
         # 앞 네 장면은 그대로, 모자란 본론 자리는 새 장면으로, kill·linger 는 끝에 그대로.
         self.assertEqual(queries[:4], list(CLAUDE_SCRIPT["queries"][:4]))
         self.assertEqual(queries[-2:], list(CLAUDE_SCRIPT["queries"][4:]))
-        self.assertTrue(all(queries[4:6]))
-        self.assertEqual(len(set(queries)), 8)
+        self.assertTrue(queries[4])
+        self.assertEqual(len(set(queries)), 7)
 
     # --- 실패해도 영상은 나간다 -------------------------------------------
     def test_without_a_key_no_call_is_made(self):
@@ -1280,11 +1367,11 @@ class ClaudeMainTests(unittest.TestCase):
         self.assertEqual(payload["mood"], "quiet_grit")
         self.assertIn("[AI] 작성: 헤르만 헤세", output)
 
-    def test_dry_run_reports_the_eight_cut_timeline_for_a_five_cut_body(self):
+    def test_dry_run_reports_the_seven_cut_timeline_for_a_four_cut_body(self):
         generated = dict(CLAUDE_SCRIPT,
                          story=[["%d컷 첫 줄입니다." % index, "%d컷 둘째 줄입니다." % index]
-                                for index in range(1, 6)],
-                         queries=["running track %d" % index for index in range(1, 9)])
+                                for index in range(1, 5)],
+                         queries=["running track %d" % index for index in range(1, 8)])
         with mock.patch.dict(os.environ, self.ENV), \
                 mock.patch.object(make_short.requests, "post",
                                   return_value=self._response(claude_json(generated))):
@@ -1292,12 +1379,12 @@ class ClaudeMainTests(unittest.TestCase):
         self.assertEqual(code, 0)
         payload = json.loads(output[output.index("{"):])
         self.assertEqual(payload["beats"][0], "intro")
-        self.assertEqual(len(payload["beats"]), 8)
+        self.assertEqual(len(payload["beats"]), 7)
         self.assertEqual(payload["beats"][-2:], ["kill", "linger"])
-        self.assertEqual(len(payload["body_cuts"]), 5)
-        self.assertEqual(len(payload["beat_windows"]), 8)
-        self.assertAlmostEqual(payload["seconds"], 41.0, places=3)
-        self.assertAlmostEqual(payload["beat_windows"][-1][1], 41.0, places=3)
+        self.assertEqual(len(payload["body_cuts"]), 4)
+        self.assertEqual(len(payload["beat_windows"]), 7)
+        self.assertAlmostEqual(payload["seconds"], 36.0, places=3)
+        self.assertAlmostEqual(payload["beat_windows"][-1][1], 36.0, places=3)
 
     def test_a_failed_call_falls_back_to_the_pool(self):
         with mock.patch.object(make_short.requests, "post",
@@ -1736,7 +1823,41 @@ class ReelsUploadTests(unittest.TestCase):
         self.assertEqual(attempts["n"], 3)
         self.assertEqual(waits, [5, 10])
 
-    def test_main_publishes_the_same_file_to_reels_with_the_quote_caption(self):
+    def test_request_processing_failed_is_a_temporary_reels_error(self):
+        """오늘 09:40 실행의 HTTP 400 Request processing failed — 다시 보내니 통과했다."""
+        self.assertTrue(make_short.is_transient_reels_error(
+            "HTTP 400 Request processing failed"))
+        self.assertTrue(make_short.is_transient_reels_error(
+            "HTTP 400 request PROCESSING FAILED"))
+        # 권한·형식 오류는 그대로 올린다(다시 보내도 같다).
+        self.assertFalse(make_short.is_transient_reels_error(
+            "(9004) Unsupported video format"))
+        self.assertFalse(make_short.is_transient_reels_error(
+            "(10) Application does not have permission"))
+
+    def test_upload_reel_retries_a_request_processing_failure(self):
+        waits = []
+        calls = {"n": 0}
+
+        def flaky_upload(uri, token, path, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("HTTP 400 Request processing failed")
+            return 10
+
+        with tempfile.TemporaryDirectory() as workdir:
+            video = self._video(workdir)
+            with mock.patch.object(make_short, "create_reel_container",
+                                   return_value=("c-1", "https://rupload.facebook.com/ig-api-upload/v23.0/c-1")), \
+                    mock.patch.object(make_short, "upload_reel_bytes", side_effect=flaky_upload), \
+                    mock.patch.object(make_short, "wait_reel_container", return_value={}), \
+                    mock.patch.object(make_short, "publish_reel", return_value="m-2"):
+                media_id = make_short.upload_reel(video, "캡션", ig_user_id="1", token="t",
+                                                 sleep=waits.append)
+        self.assertEqual(media_id, "m-2")
+        self.assertEqual(calls["n"], 2)
+        self.assertEqual(waits, [5])
+
         with tempfile.TemporaryDirectory() as workdir:
             out = os.path.join(workdir, "short.mp4")
             state = os.path.join(workdir, "recent_quotes.txt")
