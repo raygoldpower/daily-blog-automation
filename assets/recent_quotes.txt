@@ -1,4 +1,5 @@
-# 최근 사용한 명언 (최신이 위) — 날짜 · id · 인물 · 분위기 · 영상 URL · 슬롯
+# 최근 사용한 명언 (최신이 위) — 날짜 · id · 인물 · 분위기 · 영상 URL · 슬롯 · 영문명 · 제목
+2026-12-11	ai-20261211-morning	테오도어 루스벨트	epic_orchestra	https://youtu.be/k8AxA_KcB2c	morning	Theodore Roosevelt	경기장 안에 서는 사람이 이긴다
 2026-12-11	ai-20261211-morning	베이브 루스	warm_piano	https://youtu.be/0ycbNn7YaPc	morning
 2026-12-10	ankle-prevention-20261210	유엠스포츠	warm_piano	https://youtu.be/Ie2CNQG-4rA	evening
 2026-12-10	ai-20261210-morning	어니스트 헤밍웨이	quiet_grit	https://youtu.be/mn66p7QSbTE	morning
