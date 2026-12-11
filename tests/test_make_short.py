@@ -1102,11 +1102,12 @@ class QuoteStateTests(unittest.TestCase):
     def test_record_and_read_round_trip(self):
         with tempfile.TemporaryDirectory() as workdir:
             state = self._state(workdir)
-            day = make_short.datetime.date(2026, 12, 8)
+            # 중복 검사가 '최근 30일' 창을 쓰므로 날짜는 오늘 기준으로 잡는다(테스트가 낡지 않게).
+            day = make_short._state_today()
             quote = make_short.find_quote("churchill-never-give-in")
             make_short.record_quote(quote, state, day=day, url="https://youtu.be/abc")
             rows = make_short.read_recent_quotes(state)
-            self.assertEqual(rows[0]["date"], "2026-12-08")
+            self.assertEqual(rows[0]["date"], day.isoformat())
             self.assertEqual(rows[0]["id"], "churchill-never-give-in")
             self.assertEqual(rows[0]["author"], "윈스턴 처칠")
             self.assertEqual(rows[0]["mood"], "epic_orchestra")
@@ -1203,7 +1204,7 @@ class QuoteStateTests(unittest.TestCase):
     def test_authors_and_moods_are_limited_windows(self):
         with tempfile.TemporaryDirectory() as workdir:
             state = self._state(workdir)
-            day = make_short.datetime.date(2026, 12, 8)
+            day = make_short._state_today()
             for index, quote_id in enumerate(["ali-suffer", "edison-perspiration",
                                               "hugo-night"]):
                 make_short.record_quote(make_short.find_quote(quote_id), state,
