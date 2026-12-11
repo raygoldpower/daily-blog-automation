@@ -10,6 +10,15 @@ from urllib.parse import urlparse
 
 import publish_gate
 
+# 러너(GitHub Actions)는 기본이 UTC다. 발행 날짜·시각 계산이 한국시간으로 되게 고정한다.
+import os as _os, time as _time
+_os.environ.setdefault("TZ", "Asia/Seoul")
+try:
+    _time.tzset()
+except AttributeError:
+    pass
+
+
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "")
 GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "")

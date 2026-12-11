@@ -11,6 +11,15 @@ from topics_daily import DAILY_TOPICS
 
 import publish_gate
 
+# 러너(GitHub Actions)는 기본이 UTC다. 발행 날짜·시각 계산이 한국시간으로 되게 고정한다.
+import os as _os, time as _time
+_os.environ.setdefault("TZ", "Asia/Seoul")
+try:
+    _time.tzset()
+except AttributeError:
+    pass
+
+
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
