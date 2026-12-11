@@ -795,15 +795,28 @@ class PhotoSelectionTests(unittest.TestCase):
         self.assertEqual(len(photos), 3)
         self.assertTrue(all(photos), "빈 사진이 있습니다")
 
-    def test_prepare_act_photos_never_uses_the_same_photo_twice(self):
+    def test_prepare_act_photos_prefers_a_new_photo_for_each_slot(self):
+        """새 사진이 있으면 자리마다 다른 사진을 쓴다(재사용은 마지막 수단)."""
         def fake_search(query, count=4, timeout=15):
-            return [self._photo("https://img/same.jpg", alt=query)]
+            return [self._photo("https://img/" + query.replace(" ", "-") + ".jpg",
+                                alt=query + " athlete training")]
 
         with mock.patch.object(make_short, "search_stock_photos", side_effect=fake_search):
             photos = make_short.prepare_act_photos(
-                {"queries": ["a bbb", "c ddd", "e fff", "g hhh"]})
+                {"queries": ["boxing aaa", "boxing bbb", "boxing ccc", "boxing ddd"]})
         urls = [photo["url"] for photo in photos if photo]
         self.assertEqual(len(urls), len(set(urls)))
+
+    def test_a_slot_without_a_new_photo_reuses_one_instead_of_going_black(self):
+        """새 사진을 못 찾은 자리는 다른 컷 사진을 그대로 쓴다(검정 배경 금지)."""
+        def fake_search(query, count=4, timeout=15):
+            return [self._photo("https://img/same.jpg", alt=query + " athlete training")]
+
+        with mock.patch.object(make_short, "search_stock_photos", side_effect=fake_search):
+            photos = make_short.prepare_act_photos(
+                {"queries": ["boxing aaa", "boxing bbb", "boxing ccc", "boxing ddd"]})
+        self.assertTrue(all(photos), photos)
+        self.assertEqual(len({photo["url"] for photo in photos}), 1)
 
     def test_prepare_act_photos_falls_back_when_a_beat_finds_nothing(self):
         def fake_search(query, count=4, timeout=15):
@@ -981,6 +994,82 @@ class PhotoSelectionTests(unittest.TestCase):
             photos = make_short.prepare_act_photos({"queries": ["gym window dawn"] * len(make_short.BEATS)})
         self.assertEqual(photos, [None, None, None])
 
+    def test_outro_keeps_a_photo_when_the_last_spare_query_is_another_sport(self):
+        """12-11 사고 재현: 야구 대본의 마지막 예비 검색어('runner track')가 육상 사진을
+        데려와 전부 종목 필터에서 떨어져도, 아웃트로가 검정 배경이 되지 않는다."""
+        def fake_search(query, count=4, timeout=15):
+            if "batter ready" in query or "stance" in query:
+                return [self._photo("https://img/intro.jpg",
+                                    alt="A baseball player ready to bat on a sunny field")]
+            if "swing" in query:
+                return [self._photo("https://img/body.jpg",
+                                    alt="Baseball player swinging a bat during a game")]
+            if "stadium crowd" in query or "night game" in query:
+                return [self._photo("https://img/crowd.jpg",
+                                    alt="Crowd of people in the stands at night")]
+            if "runner track" in query:
+                return [self._photo("https://img/track.jpg", alt="Athlete running on a track")]
+            return []
+
+        script = {"body_lines": [["가", "나"]] * 4,
+                  "queries": ["baseball batter ready stance plate",
+                              "baseball batter swing miss strikeout",
+                              "baseball player dugout steps sitting",
+                              "baseball player helmet walk back",
+                              "baseball batter powerful home run swing",
+                              "baseball stadium crowd night game",
+                              "baseball player standing alone field"]}
+        with mock.patch.object(make_short, "search_stock_photos", side_effect=fake_search):
+            photos = make_short.prepare_act_photos(script)
+        self.assertEqual(len(photos), 3)
+        self.assertTrue(all(photos), photos)
+        # 육상 사진(다른 종목)은 쓰지 않고, 야구 사진을 재사용한다.
+        for photo in photos:
+            self.assertNotIn("track", photo["url"])
+
+    def test_prepare_act_photos_uses_the_next_query_of_the_same_slot(self):
+        """한 자리에 검색어가 여럿이면 첫 검색어가 비었을 때 다음 검색어를 본다."""
+        def fake_search(query, count=4, timeout=15):
+            if "dugout" in query:
+                return []
+            return [self._photo("https://img/" + query.replace(" ", "-") + ".jpg",
+                                alt=query + " baseball player")]
+
+        script = {"body_lines": [["가", "나"]] * 3,
+                  "queries": ["baseball batter swing", "baseball dugout bench sitting",
+                              "baseball runner slide base", "baseball catcher gear",
+                              "baseball stadium floodlights"]}
+        with mock.patch.object(make_short, "search_stock_photos", side_effect=fake_search):
+            photos = make_short.prepare_act_photos(script)
+        self.assertTrue(all(photos), photos)
+        # 첫 검색어('dugout bench sitting')가 비어 그 자리의 다른 검색어 결과로 채워졌다.
+        self.assertIn("baseball", photos[1]["alt"])
+        self.assertNotIn("dugout", photos[1]["url"])
+
+    def test_a_shortened_query_still_respects_the_script_sport(self):
+        """짧게 다듬은 검색어('stadium crowd night')가 종목 낱말을 잃어도 대본 종목으로 지킨다."""
+        def fake_search(query, count=4, timeout=15):
+            if "golf" in query:
+                return [self._photo("https://img/golf.jpg", alt="Golfer teeing off at sunrise")]
+            if "batter" in query:
+                return [self._photo("https://img/batter.jpg", alt="Baseball batter at the plate")]
+            return []
+
+        script = {"queries": ["baseball batter swing", "baseball batter stand",
+                              "baseball stadium crowd night", "baseball pitcher set"]}
+        with mock.patch.object(make_short, "search_stock_photos", side_effect=fake_search):
+            photos = make_short.prepare_act_photos(script)
+        for photo in photos:
+            self.assertTrue(photo, photos)
+            self.assertNotIn("golf", photo["url"])
+
+    def test_fill_act_photos_fills_a_gap_and_refuses_an_empty_set(self):
+        photo = self._photo("https://img/a.jpg", alt="Boxer training in a gym")
+        self.assertEqual(make_short.fill_act_photos([photo, None, None])[1]["url"],
+                         "https://img/a.jpg")
+        with self.assertRaises(ValueError):
+            make_short.fill_act_photos([None, None, None])
+
     def test_prepare_act_photos_picks_the_sports_photo_after_a_city_photo(self):
         city = self._photo("https://img/city.jpg", alt="City skyline at dusk")
         boxer = self._photo("https://img/boxer.jpg", alt="Boxer training in a gym")
@@ -991,7 +1080,10 @@ class PhotoSelectionTests(unittest.TestCase):
         with mock.patch.object(make_short, "search_stock_photos", side_effect=fake_search):
             photos = make_short.prepare_act_photos({"queries": ["boxing gym"]})
         self.assertIn("boxer", photos[0]["url"])
-        self.assertIsNone(photos[1])
+        # 도시 사진은 어떤 자리에도 쓰지 않고, 사진이 빈 자리는 복서 사진을 재사용한다.
+        for photo in photos:
+            self.assertTrue(photo, photos)
+            self.assertNotIn("city", photo["url"])
 
 
 # ---------------------------------------------------------------------------
@@ -1046,6 +1138,67 @@ class QuoteStateTests(unittest.TestCase):
                                         day=day - make_short.datetime.timedelta(days=index))
             self.assertLessEqual(len(make_short.read_recent_quotes(state)),
                                  make_short.STATE_LINE_LIMIT)
+
+    def test_a_same_day_second_run_keeps_the_earlier_person(self):
+        """AI id 는 날짜·슬롯이라, 같은 날 같은 슬롯에 다른 인물이 나가도 앞 기록을 지우지 않는다.
+        (12-10 오전 베이브 루스 기록이 헤밍웨이 기록에 덮여, 다음 날 루스가 또 뽑힌 사고)"""
+        with tempfile.TemporaryDirectory() as workdir:
+            state = self._state(workdir)
+            day = make_short.datetime.date(2026, 12, 10)
+            morning = {"id": "ai-20261210-morning", "author": "베이브 루스",
+                       "author_en": "Babe Ruth", "title": "실패할 때마다 홈런에 가까워진다",
+                       "mood": "warm_piano"}
+            later = {"id": "ai-20261210-morning", "author": "어니스트 헤밍웨이",
+                     "author_en": "Ernest Hemingway", "title": "세상은 아름답다",
+                     "mood": "quiet_grit"}
+            make_short.record_quote(morning, state, day=day, url="https://youtu.be/a")
+            make_short.record_quote(later, state, day=day, url="https://youtu.be/b")
+            rows = make_short.read_recent_quotes(state)
+            self.assertEqual([row["author"] for row in rows],
+                             ["어니스트 헤밍웨이", "베이브 루스"])
+            self.assertEqual(rows[1]["author_en"], "Babe Ruth")
+            self.assertEqual(make_short.recent_authors(state),
+                             ["어니스트 헤밍웨이", "베이브 루스"])
+
+    def test_the_same_quote_published_again_does_not_add_a_row(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            state = self._state(workdir)
+            day = make_short.datetime.date(2026, 12, 10)
+            quote = {"id": "ai-20261210-morning", "author": "베이브 루스",
+                     "author_en": "Babe Ruth", "mood": "warm_piano"}
+            make_short.record_quote(quote, state, day=day, url="https://youtu.be/a")
+            make_short.record_quote(dict(quote), state, day=day, url="https://youtu.be/b")
+            rows = make_short.read_recent_quotes(state)
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["url"], "https://youtu.be/b")
+
+    def test_people_keys_cover_korean_and_english_spellings(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            state = self._state(workdir)
+            day = make_short.datetime.date(2026, 12, 10)
+            make_short.record_quote({"id": "ai-1", "author": "베이브 루스",
+                                     "author_en": "Babe Ruth"}, state, day=day)
+            keys = make_short.recent_people(state)
+            self.assertIn(make_short._person_key("베이브루스"), keys)
+            self.assertIn(make_short._person_key("babe ruth"), keys)
+            self.assertNotIn(make_short._person_key("Babe Ruth"), set())
+
+    def test_the_author_window_is_a_month_not_a_few_days(self):
+        """20일 전에 쓴 인물은 여전히 금지 목록에 남고, 40일 전 기록은 빠진다."""
+        with tempfile.TemporaryDirectory() as workdir:
+            state = self._state(workdir)
+            today = make_short._state_today()
+            make_short.record_quote({"id": "ai-old", "author": "베이브 루스",
+                                     "author_en": "Babe Ruth"}, state,
+                                    day=today - make_short.datetime.timedelta(days=20))
+            make_short.record_quote({"id": "ai-older", "author": "헬렌 켈러",
+                                     "author_en": "Helen Keller"}, state,
+                                    day=today - make_short.datetime.timedelta(days=40))
+            authors = make_short.recent_authors(state)
+            self.assertIn("베이브 루스", authors)
+            self.assertNotIn("헬렌 켈러", authors)
+            self.assertIn(make_short._person_key("babe ruth"),
+                          make_short.recent_people(state))
 
     def test_authors_and_moods_are_limited_windows(self):
         with tempfile.TemporaryDirectory() as workdir:
@@ -1133,6 +1286,19 @@ class ClaudeScriptTests(unittest.TestCase):
             self.assertIn(word, system)
         # 옛 고정 6컷 문구는 남아 있지 않다.
         self.assertNotIn("'6 컷 구성", system)
+
+    def test_the_system_prompt_keeps_the_ban_for_a_month_and_both_spellings(self):
+        system = make_short.CLAUDE_SYSTEM_PROMPT
+        self.assertIn("최근 30일", system)
+        self.assertIn("한글·영문", system)
+        self.assertIn("인물 자체를 새로 골라야 한다", system)
+
+    def test_the_user_prompt_shows_the_month_window_and_the_english_name(self):
+        prompt = make_short.claude_user_prompt(
+            [{"date": "2026-12-09", "author": "베이브 루스", "author_en": "Babe Ruth"}],
+            day=self.DAY)
+        self.assertIn("최근 30일", prompt)
+        self.assertIn("베이브 루스 (Babe Ruth)", prompt)
 
     def test_repair_prompt_also_asks_for_a_natural_reread(self):
         prompt = make_short.claude_repair_prompt(["본론 줄이 25자를 넘습니다"])
@@ -1232,6 +1398,16 @@ class ClaudeScriptTests(unittest.TestCase):
             self.assertIsNone(make_short.generate_quote_with_claude(recent, day=self.DAY))
         self.assertIn("최근에 쓴 인물",
                       post.call_args_list[1].kwargs["json"]["messages"][-1]["content"])
+
+    def test_an_english_spelling_of_a_recent_person_is_a_violation(self):
+        """기록에 '베이브 루스'로 남아 있어도 모델이 'Babe Ruth'로 내면 같은 사람이므로 거부한다."""
+        recent = [{"date": "2026-12-10", "author": "베이브 루스",
+                   "author_en": "Babe Ruth", "mood": "warm_piano"}]
+        payload = dict(CLAUDE_SCRIPT, author="Babe Ruth", author_en="Babe Ruth")
+        _, problems = make_short.ai_quote_from_payload(
+            payload, day=self.DAY, recent_people=make_short._entry_people(recent))
+        self.assertTrue([problem for problem in problems if "최근에 쓴 인물" in problem],
+                        problems)
 
     def test_a_kill_line_over_fourteen_characters_is_rejected(self):
         quote, problems = make_short.ai_quote_from_payload(

@@ -45,10 +45,15 @@ Usage
     python3 make_short.py --upload --reels --fb-reels --threads    # 유튜브 + 인스타·페북 릴스 + 스레드
 
 같은 날 같은 슬롯을 두 번 올리지 않는다: 업로드에 성공하면 assets/recent_quotes.txt에
-그날 날짜·슬롯(오전/저녁)과 명언 id·인물·분위기를 남긴다. --upload 실행에서 오늘 그
-슬롯 기록이 이미 있으면 영상을 만들지 않고 `[Skip] 쇼츠 | 오늘(...) 오전 편은 이미
-발행했습니다`를 출력한 뒤 exit 0으로 끝난다(--force 로 무시). 다음 실행은 이 기록을
-보고 다른 명언·다른 인물을 고른다.
+그날 날짜·슬롯(오전/저녁)과 명언 id·인물(한글·영문)·분위기·제목을 남긴다. --upload
+실행에서 오늘 그 슬롯 기록이 이미 있으면 영상을 만들지 않고 `[Skip] 쇼츠 | 오늘(...)
+오전 편은 이미 발행했습니다`를 출력한 뒤 exit 0으로 끝난다(--force 로 무시). 다음
+실행은 이 기록을 보고 다른 명언·다른 인물을 고른다 — 금지 창은 최근 30일(최대 40편)이고,
+한 사람이 같은 날 두 번 나가도 앞 기록을 덮어쓰지 않는다.
+
+배경 사진은 어느 컷도 비우지 않는다: 그 자리 검색어 → 일반 스포츠 예비 검색어 → 다른
+스톡 소스 → 이미 찾은 다른 컷 사진 재사용 순서로 채우고, 사진을 한 장도 못 구한 회차는
+검정 배경 영상을 만들지 않고 멈춘다(그 회차는 발행되지 않고 다음 실행이 다시 시도한다).
 
 발행 시각: - 워크플로는 매시간 돌고, 하루 두 슬롯(오전 SHORTS_TARGET 기본 08:30 KST,
 저녁 SHORTS_TARGET_EVENING 기본 20:00 KST) 가운데 지금 문을 연 가장 늦은 슬롯을 그날
@@ -155,8 +160,11 @@ SAFE_MARGIN_X = 140      # 좌우 안전 여백(px) — 우측 쇼츠 아이콘 
 EYEBROW_SIZE, SUB_SIZE = 30, 33
 WATERMARK_SIZE = 26      # @umsportskorea 작은 워터마크
 WATERMARK_MARGIN = 54    # 오른쪽·아래 여백(px)
-RECENT_QUOTE_HISTORY = 14    # 같은 명언이 다시 나오지 않는 기간(일)
-RECENT_AUTHOR_HISTORY = 8    # 같은 인물이 다시 나오지 않는 기간(일)
+# 최근 쓴 명언·인물은 넉넉히 피한다. 기록 한 줄이 한 편이므로 40줄은 하루 두 편 기준 20일치다.
+# (예전 14·8줄은 나흘치라, 같은 인물이 금세 다시 나왔다.)
+RECENT_QUOTE_HISTORY = 40    # 같은 명언이 다시 나오지 않는 기록 수
+RECENT_AUTHOR_HISTORY = 40   # 같은 인물이 다시 나오지 않는 기록 수
+RECENT_WINDOW_DAYS = 30      # 이보다 오래된 기록은 중복 검사에서 뺀다(최근 30일)
 # 저장소에 Pretendard ExtraBold(OFL)를 함께 두어 로컬·GitHub Actions가 같은 글자를 쓴다.
 FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "fonts")
 FONT_FILE_HINTS = (
@@ -1460,14 +1468,38 @@ def search_commons(query, count=6, timeout=25):
     return found[:count]
 
 
-def search_stock_photos(query, count=4, timeout=15):
-    """무료 스톡에서 세로 사진 후보를 찾는다(키가 없으면 Commons로 내려간다)."""
+def search_stock_photos(query, count=4, timeout=15, all_sources=False):
+    """무료 스톡에서 세로 사진 후보를 찾는다(키가 없으면 Commons로 내려간다).
+
+    all_sources=True 면 첫 소스가 답을 했더라도 나머지 소스까지 함께 본다. 한 소스의
+    후보가 모두 '한 종목'·'운동 장면' 필터에서 떨어졌을 때 다른 소스 후보를 얻으려는
+    것으로, 부르는 쪽(prepare_act_photos)이 결국 쓸 사진이 없을 때만 쓴다.
+    """
     query = str(query or "").strip()
     if not query:
         return []
-    for name, fetcher in (("Pexels", _pexels_portrait),
-                          ("Unsplash", _unsplash_portrait),
-                          ("Pixabay", _pixabay_portrait)):
+    keys = (("Pexels", _pexels_portrait),
+            ("Unsplash", _unsplash_portrait),
+            ("Pixabay", _pixabay_portrait))
+    if all_sources:
+        found = []
+        for name, fetcher in keys:
+            images = fetcher(query, count, timeout=timeout)
+            if images:
+                print("[Stock] %s '%s' %d장" % (name, query, len(images)))
+                found.extend(images)
+        if found:
+            return found
+        for name, fetcher in (("Openverse", _openverse_portrait),
+                              ("Commons", search_commons)):
+            images = fetcher(query, count, timeout=max(timeout + 10, 25))
+            if images:
+                print("[Stock] %s '%s' %d장" % (name, query, len(images)))
+                found.extend(images)
+        if not found:
+            print("[Stock] '%s' 사진 없음" % query)
+        return found
+    for name, fetcher in keys:
         images = fetcher(query, count, timeout=timeout)
         if images:
             print("[Stock] %s '%s' %d장" % (name, query, len(images)))
@@ -1652,53 +1684,169 @@ def image_matches_sport(image, query):
     return bool(wanted & shown) if shown else True
 
 
+def _script_sport(queries):
+    """대본 검색어들이 가리키는 종목 — 가장 많이 나온 종목 하나(동률이면 그 묶음).
+
+    'home run'처럼 한 검색어에만 스치는 낱말(run)이 종목을 흔들지 않게 다수결로 정한다.
+    """
+    counts = {}
+    for query in queries or ():
+        for sport in sports_in_text(query):
+            counts[sport] = counts.get(sport, 0) + 1
+    if not counts:
+        return set()
+    top = max(counts.values())
+    return {sport for sport, seen in counts.items() if seen == top}
+
+
+def _photo_sport(image):
+    """사진 설명(alt·url·태그)에 이름으로 나온 종목 집합."""
+    return sports_in_text(" ".join(str(image.get(key) or "") for key in ("alt", "url", "tags")))
+
+
+def _photo_fits_sport(image, wanted):
+    """사진이 그 대본의 종목과 어긋나지 않는지 본다.
+
+    대본이 종목을 정했으면(baseball) 사진이 '다른 종목'을 이름으로 달고 있을 때만 뺀다.
+    사진 설명에 종목이 없으면(스타디움·트랙처럼 종목을 말하지 않는 장면) 판단하지 않고 쓴다.
+    """
+    if not wanted:
+        return True
+    shown = _photo_sport(image)
+    return bool(wanted & shown) if shown else True
+
+
+def _sporty_candidate(images, candidate, used, wanted=()):
+    """후보 목록에서 그 자리에 쓸 사진을 고른다(검색어와 맞물리는 것 → 운동 장면).
+
+    (관련 사진, 예비 운동 사진) 두 값을 돌려준다. wanted 는 그 대본의 종목 집합으로,
+    다른 종목을 달고 있는 사진은 후보에서 뺀다.
+    """
+    fresh = [item for item in images
+             if item.get("url") and item["url"] not in used
+             and _photo_fits_sport(item, wanted)]
+    related = [item for item in fresh
+               if image_matches_query(item, candidate) and image_is_sports(item)]
+    sporty = [item for item in fresh if image_is_sports(item)]
+    return (related[0] if related else None), (sporty[0] if sporty else None)
+
+
+def _search_stock_more(query, count=4, timeout=15):
+    """다른 스톡 소스까지 함께 찾는다(첫 소스 후보가 모두 필터에서 떨어졌을 때).
+
+    테스트에서 search_stock_photos 를 세 인자짜리 가짜 함수로 바꿔도 그대로 돌도록
+    all_sources 인자를 못 받으면 조용히 빈 목록으로 물러난다.
+    """
+    try:
+        return search_stock_photos(query, count, timeout=timeout, all_sources=True)
+    except TypeError:
+        return []
+
+
+def _donor_photo(photos, index):
+    """빈 자리에 재사용할 사진 — 다른 자리에서 이미 찾은 사진 가운데 가장 가까운 것.
+
+    사진을 하나도 못 찾은 자리를 검정 배경으로 두지 않기 위한 안전장치다. 같은 대본의
+    사진이라 종목이 같고(한 영상 한 종목), 다른 소스에서 다시 찾는 것보다 확실하다.
+    """
+    order = sorted((other for other in range(len(photos))
+                    if photos[other]), key=lambda other: abs(other - index))
+    return photos[order[0]] if order else None
+
+
+def fill_act_photos(photos):
+    """사진이 빈 자리를 다른 컷 사진으로 채운다. 한 장도 없으면 만들지 않고 멈춘다.
+
+    검정 배경(사진 없는 컷)으로 영상을 내보내지 않기 위한 마지막 관문이다.
+    같은 대본의 사진을 그대로 쓰므로 종목이 섞이지 않는다.
+    """
+    filled = [dict(photo) if photo else None for photo in photos or ()]
+    for index in range(len(filled)):
+        if filled[index]:
+            continue
+        donor = _donor_photo(filled, index)
+        if donor:
+            filled[index] = dict(donor)
+            print("[Photo] %d번째 자리: 사진이 없어 다른 컷 사진으로 채웁니다 — %s"
+                  % (index + 1, donor.get("credit") or "-"), flush=True)
+    if not any(filled):
+        raise ValueError("배경 사진을 한 장도 구하지 못했습니다 — 검정 배경 영상은 만들지 않습니다")
+    return filled
+
+
 def prepare_act_photos(script, timeout=25, queries=None):
     """이 대본의 배경 사진 세 장(intro · 본론 전체 · kill/linger)을 고른다.
 
-    자막 컷이 6~7개여도 사진은 세 장만 바뀐다. 검색어(queries)는 컷마다 있으므로
-    사진 자리마다 그 자리의 첫 검색어를 쓴다. 후보 설명에 다른 종목이 찍혀 있으면
-    (baseball 검색 → golfer 사진) 후보에서 빼고, 남는 사진이 없으면 이름 없는 운동
-    장면으로, 그것도 없으면 빈 배경으로 안전하게 내려간다.
+    자막 컷이 6~7개여도 사진은 세 장만 바뀐다. 사진 자리마다 그 자리에 속한 자막 컷의
+    검색어를 차례로 쓴다(한 자리에 검색어가 여럿이면 첫 검색어가 비었을 때 다음 것을 본다).
+    후보 설명에 다른 종목이 찍혀 있으면(baseball 검색 → golfer 사진) 후보에서 빼고,
+    그래도 남는 사진이 없으면 ① 일반 스포츠 예비 검색어 ② 같은 검색어를 다른 스톡
+    소스에서 더 찾기 ③ 이미 찾은 다른 컷 사진 재사용 순서로 채운다.
+    어느 자리도 사진 없이(검정 배경으로) 남기지 않는 것이 원칙이다.
     """
     beats = beats_for(script)
     plan = list(queries or script.get("queries") or script.get("act_queries") or [])
     plan = align_beat_queries(plan, mood=script.get("mood"),
                               fallback=ACT_FALLBACK_QUERIES, beats=beats)
     slots = photo_slots(beats)
+    # 대본 전체가 고른 종목 — 짧게 다듬은 검색어가 종목 낱말을 잃어도 이 값으로 지킨다.
+    wanted = _script_sport(plan)
     slot_queries = {}
     for beat, query in zip(beats, plan):
-        slot_queries.setdefault(photo_slot(beat), query)
+        text = str(query or "").strip()
+        if text:
+            slot_queries.setdefault(photo_slot(beat), []).append(text)
     photos, used = [], set()
     for index, slot in enumerate(slots):
-        query = slot_queries.get(slot) or ""
+        own_queries = slot_queries.get(slot) or []
+        own_chain = []
+        for query in own_queries:
+            own_chain.extend(candidate for candidate in stock_query_chain(query)
+                             if candidate not in own_chain)
+        spare_chain = [candidate for candidate in stock_query_chain(
+            ACT_FALLBACK_QUERIES[index % len(ACT_FALLBACK_QUERIES)])
+            if candidate not in own_chain]
         image, fallback = None, None
-        for candidate in stock_query_chain(query) + stock_query_chain(
-                ACT_FALLBACK_QUERIES[index % len(ACT_FALLBACK_QUERIES)]):
-            images = search_stock_photos(candidate, 4, timeout=timeout)
-            # 같은 종목만 남긴다(검색어의 종목과 사진 설명의 종목이 다르면 뺀다).
-            fresh = [item for item in images
-                     if item.get("url") and item["url"] not in used
-                     and image_matches_sport(item, query)]
-            related = [item for item in fresh
-                       if image_matches_query(item, candidate) and image_is_sports(item)]
-            if related:
-                image = related[0]
+        for candidate in own_chain + spare_chain:
+            found, sporty = _sporty_candidate(
+                search_stock_photos(candidate, 4, timeout=timeout),
+                candidate, used, wanted=wanted)
+            if found:
+                image = found
                 break
-            if fallback is None:
-                sporty = [item for item in fresh if image_is_sports(item)]
-                if sporty:
-                    fallback = sporty[0]
+            if fallback is None and sporty:
+                fallback = sporty
+        if image is None:
+            # 1차 소스 후보가 전부 필터에서 떨어졌을 수 있다 — 다른 소스까지 함께 본다.
+            for candidate in own_chain + spare_chain:
+                found, sporty = _sporty_candidate(
+                    _search_stock_more(candidate, 4, timeout),
+                    candidate, used, wanted=wanted)
+                if found:
+                    image = found
+                    break
+                if fallback is None and sporty:
+                    fallback = sporty
         image = image or fallback
         if image:
             used.add(image["url"])
         photos.append(image)
+    # 그래도 빈 자리는 이 대본에서 이미 찾은 사진을 그대로 쓴다(검정 배경 금지).
+    for index, slot in enumerate(slots):
+        if photos[index]:
+            continue
+        donor = _donor_photo(photos, index)
+        if donor:
+            photos[index] = dict(donor)
+            print("[Photo] %s 사진: 새 사진을 못 찾아 다른 컷 사진을 그대로 씁니다 — %s"
+                  % (slot, donor.get("credit") or "-"), flush=True)
     found = sum(1 for photo in photos if photo)
     print("[Photo] %d/%d장 사진: %s" % (
         found, len(slots),
         ", ".join((photo or {}).get("credit", "-") for photo in photos)))
     for slot, photo in zip(slots, photos):
         if not photo:
-            print("[Photo] %s 사진: 운동 장면 사진을 찾지 못해 배경만 씁니다" % slot)
+            print("[Photo] %s 사진: 운동 장면 사진을 하나도 찾지 못했습니다" % slot)
     return photos
 
 
@@ -2656,7 +2804,8 @@ def download(url, out_path, timeout=60):
 # ---------------------------------------------------------------------------
 # 최근 명언 기록 (같은 명언·같은 인물이 연달아 나오지 않게 한다)
 # ---------------------------------------------------------------------------
-RECENT_HEADER = ("# 최근 사용한 명언 (최신이 위) — 날짜 · id · 인물 · 분위기 · 영상 URL · 슬롯")
+RECENT_HEADER = ("# 최근 사용한 명언 (최신이 위) — 날짜 · id · 인물 · 분위기 · 영상 URL · 슬롯"
+                 " · 영문명 · 제목")
 STATE_LINE_LIMIT = 80
 
 
@@ -2677,7 +2826,9 @@ def read_recent_quotes(state_file=None):
                 line = line.strip()
                 if not line or line.startswith("#"):
                     continue
-                parts = [part.strip() for part in re.split(r"\t+|\s{2,}", line)]
+                # 칸이 비어 있어도(		) 자리가 밀리지 않게 탭 하나를 한 칸으로 센다.
+                parts = [part.strip() for part in
+                         (line.split("\t") if "\t" in line else re.split(r"\s{2,}", line))]
                 if len(parts) < 2:
                     continue
                 rows.append({
@@ -2687,27 +2838,81 @@ def read_recent_quotes(state_file=None):
                     "mood": parts[3] if len(parts) > 3 else "",
                     "url": parts[4] if len(parts) > 4 else "",
                     "slot": parts[5] if len(parts) > 5 else "",
+                    "author_en": parts[6] if len(parts) > 6 else "",
+                    "title": parts[7] if len(parts) > 7 else "",
                 })
     except OSError:
         pass
     return rows
 
 
+def _row_day(row):
+    """기록 한 줄의 날짜(없거나 깨졌으면 None)."""
+    try:
+        return datetime.date.fromisoformat(str(row.get("date") or ""))
+    except ValueError:
+        return None
+
+
+def recent_rows(state_file=None, days=RECENT_WINDOW_DAYS, limit=None):
+    """최근 기록 — days 일 안의 줄만 최신 순으로. limit 이 있으면 그 수까지.
+
+    기록이 넓어도(최대 80줄) 중복 검사는 최근 30일만 본다. 날짜를 읽을 수 없는 줄은
+    남겨 둔다(모르는 기록을 무시해 같은 인물이 다시 나오는 편이 더 나쁘다).
+    """
+    today = _state_today()
+    rows = []
+    for row in read_recent_quotes(state_file):
+        day = _row_day(row)
+        if day is not None and (today - day).days > days:
+            continue
+        rows.append(row)
+        if limit and len(rows) >= limit:
+            break
+    return rows
+
+
 def recent_quote_ids(state_file=None, limit=RECENT_QUOTE_HISTORY):
-    return [row["id"] for row in read_recent_quotes(state_file) if row["id"]][:limit]
+    ids = []
+    for row in recent_rows(state_file, limit=limit):
+        if row["id"] and row["id"] not in ids:
+            ids.append(row["id"])
+    return ids
 
 
 def recent_authors(state_file=None, limit=RECENT_AUTHOR_HISTORY):
+    """최근에 쓴 인물 이름(한글 표기, 최신 순)."""
     authors = []
-    for row in read_recent_quotes(state_file)[:limit]:
+    for row in recent_rows(state_file, limit=limit):
         if row["author"] and row["author"] not in authors:
             authors.append(row["author"])
     return authors
 
 
+def _person_key(name):
+    """인물 이름 비교용 열쇠 — 띄어쓰기·가운뎃점·마침표·대소문자 차이를 없앤다.
+
+    같은 사람을 '베이브 루스'로도 'Babe Ruth'로도 쓸 수 있으므로 두 표기를 같은
+    열쇠로 맞춰 본다.
+    """
+    text = re.sub(r"[\s\.\-·,'’]+", "", str(name or "").lower())
+    return text
+
+
+def recent_people(state_file=None, limit=RECENT_AUTHOR_HISTORY):
+    """최근에 쓴 인물의 비교 열쇠 집합(한글 이름 + 영문 표기)."""
+    keys = set()
+    for row in recent_rows(state_file, limit=limit):
+        for name in (row.get("author"), row.get("author_en")):
+            key = _person_key(name)
+            if key:
+                keys.add(key)
+    return keys
+
+
 def recent_moods(state_file=None, limit=2):
     moods = []
-    for row in read_recent_quotes(state_file)[:limit]:
+    for row in recent_rows(state_file, limit=limit):
         if row["mood"] and row["mood"] not in moods:
             moods.append(row["mood"])
     return moods
@@ -2719,19 +2924,28 @@ def record_quote(quote, state_file=None, day=None, url="", slot=""):
     path = _state_path(state_file)
     rows = read_recent_quotes(state_file)
     quote_id = str(quote.get("id") or "")
-    rows = [row for row in rows if row["id"] != quote_id]
+    author = str(quote.get("author") or "")
+    # 같은 작품을 다시 올렸을 때만 앞 기록을 지운다. AI 대본의 id 는 날짜·슬롯이라
+    # 같은 날 같은 슬롯에 다른 인물이 나가면 id 가 같아진다 — 그때 앞 기록까지 지우면
+    # 다음 회차가 그 인물을 '처음 보는 사람'으로 알고 또 고른다(12-10 베이브 루스 사고).
+    rows = [row for row in rows
+            if not (row["id"] == quote_id
+                    and _person_key(row.get("author")) == _person_key(author))]
     rows.insert(0, {"date": day.isoformat(), "id": quote_id,
-                    "author": str(quote.get("author") or ""),
+                    "author": author,
                     "mood": mood_of(quote), "url": str(url or ""),
-                    "slot": str(slot or "")})
+                    "slot": str(slot or ""),
+                    "author_en": str(quote.get("author_en") or ""),
+                    "title": _normalize_space(quote.get("title") or "")})
     rows = rows[:STATE_LINE_LIMIT]
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with open(path, "w", encoding="utf-8") as handle:
         handle.write(RECENT_HEADER + "\n")
         for row in rows:
             handle.write("\t".join([row["date"], row["id"], row["author"],
-                                    row["mood"], row["url"],
-                                    row.get("slot") or ""]).rstrip("\t") + "\n")
+                                    row["mood"], row["url"], row.get("slot") or "",
+                                    row.get("author_en") or "",
+                                    row.get("title") or ""]).rstrip("\t") + "\n")
     return path
 
 
@@ -2803,7 +3017,9 @@ CLAUDE_SYSTEM_PROMPT = """당신은 유엠스포츠(@umsportskorea)의 세로형
 - 실존 인물이 실제로 남긴 말만 쓴다. 창작하거나 각색해서 새 말을 만들지 않는다.
 - 철학자, 작가, 과학자, 예술가, 지도자, 운동선수, 코치 등 분야를 가리지 않는다. 스포츠인만 고르지 않는다.
 - 뜻이 분명하고 오늘의 시청자에게 바로 와닿는 것. 지나치게 뻔한 것보다 진심이 느껴지는 것을 고른다.
-- 최근 영상에 쓴 인물·명언은 다시 쓰지 않는다. 아래 [최근 사용] 목록을 반드시 확인한다.
+- 최근 영상에 쓴 인물·명언은 다시 쓰지 않는다. 아래 [최근 사용] 목록(최근 30일)을 반드시 확인한다.
+  목록에 있는 사람은 이름 표기(한글·영문)가 달라도 같은 사람이므로 쓰지 않는다.
+  같은 사람의 다른 명언으로 바꾸는 것도 안 된다. 인물 자체를 새로 골라야 한다.
 - 인물 이름은 한국어 표기로 쓴다(예: 마르쿠스 아우렐리우스).
 
 [말투 — 이 대본에서 가장 중요하다]
@@ -2899,8 +3115,11 @@ def _recent_entry_line(row):
     """
     if isinstance(row, dict):
         name = str(row.get("author") or "")
+        english = str(row.get("author_en") or "").strip()
         quote_id = str(row.get("id") or "")
-        if name and quote_id and not quote_id.startswith("ai-"):
+        if english and english not in name:
+            name = "%s (%s)" % (name, english) if name else english
+        elif name and quote_id and not quote_id.startswith("ai-"):
             name = "%s (%s)" % (name, quote_id)
         parts = [str(row.get("date") or ""), name, str(row.get("mood") or "")]
         title = _normalize_space(row.get("title") or "")
@@ -2925,9 +3144,9 @@ def claude_user_prompt(recent_entries=(), day=None, slot=""):
     lines = lines[:CLAUDE_HISTORY_LINES]
     history = "\n".join(lines) if lines else "- (최근 기록 없음 — 어떤 인물이든 좋다)"
     return ("오늘은 %s이다.\n\n"
-            "[최근 사용 — 이 인물·명언은 다시 쓰지 않는다]\n%s\n\n"
+            "[최근 사용 — 최근 %d일 기록이다. 이 인물·명언은 다시 쓰지 않는다]\n%s\n\n"
             "위 규칙대로 새 명언 하나를 골라 JSON 하나만 출력한다."
-            % (when.strip(), history))
+            % (when.strip(), RECENT_WINDOW_DAYS, history))
 
 
 def claude_repair_prompt(problems):
@@ -3074,7 +3293,20 @@ def ai_quote_check(quote):
     return problems
 
 
-def ai_quote_from_payload(data, day=None, slot="", recent_authors=()):
+def _entry_people(entries):
+    """최근 기록 줄들에서 인물 비교 열쇠를 모은다(한글 이름 + 영문 표기)."""
+    keys = set()
+    for row in entries or ():
+        if not isinstance(row, dict):
+            continue
+        for name in (row.get("author"), row.get("author_en")):
+            key = _person_key(name)
+            if key:
+                keys.add(key)
+    return keys
+
+
+def ai_quote_from_payload(data, day=None, slot="", recent_authors=(), recent_people=None):
     """클로드가 준 JSON → 명언 풀(QUOTES)과 같은 모양의 항목 + 문제 목록.
 
     문제가 있어도 읽을 수 있는 값은 모두 채워 돌려준다(보정 요청에 쓰기 위해서).
@@ -3114,8 +3346,12 @@ def ai_quote_from_payload(data, day=None, slot="", recent_authors=()):
         "ai": True,
     }
     problems = ai_quote_check(quote)
-    authors = {str(name) for name in (recent_authors or ()) if str(name).strip()}
-    if author and author in authors:
+    # 인물 중복은 한글 이름만이 아니라 영문 표기까지 같은 사람으로 보고 막는다.
+    banned = {_person_key(name) for name in (recent_authors or ()) if str(name).strip()}
+    banned |= {key for key in (recent_people or ()) if key}
+    banned.discard("")
+    if banned and (_person_key(author) in banned
+                   or _person_key(quote.get("author_en")) in banned):
         problems.append("최근에 쓴 인물입니다: " + author)
     return quote, problems
 
@@ -3139,6 +3375,7 @@ def generate_quote_with_claude(recent_entries=(), day=None, slot="",
         name = row.get("author") if isinstance(row, dict) else ""
         if name and name not in authors:
             authors.append(name)
+    people = _entry_people(entries)
     messages = [{"role": "user", "content": claude_user_prompt(entries, day=day, slot=slot)}]
     try:
         draft = _claude_text(CLAUDE_SYSTEM_PROMPT, messages, timeout=timeout, api_key=key)
@@ -3151,7 +3388,7 @@ def generate_quote_with_claude(recent_entries=(), day=None, slot="",
         print("[AI] 실패: " + _short_error(exc), flush=True)
         return None
     quote, problems = ai_quote_from_payload(payload, day=day, slot=slot,
-                                            recent_authors=authors)
+                                            recent_authors=authors, recent_people=people)
     if problems:
         print("[AI] 보정 1회: " + " / ".join(problems), flush=True)
         messages = messages + [
@@ -3161,7 +3398,8 @@ def generate_quote_with_claude(recent_entries=(), day=None, slot="",
         try:
             fixed = _claude_text(CLAUDE_SYSTEM_PROMPT, messages, timeout=timeout, api_key=key)
             quote, problems = ai_quote_from_payload(parse_claude_json(fixed), day=day,
-                                                    slot=slot, recent_authors=authors)
+                                                    slot=slot, recent_authors=authors,
+                                                    recent_people=people)
         except Exception as exc:
             print("[AI] 보정 실패: " + _short_error(exc), flush=True)
             return None
@@ -3956,7 +4194,7 @@ def render(script, out_path, workdir, total=None, bgm=None,
         raise ValueError("화면 문구가 비어 있습니다")
 
     tone = dict(script.get("tone") or {})
-    photos = photos if photos is not None else prepare_act_photos(script)
+    photos = fill_act_photos(photos if photos is not None else prepare_act_photos(script))
     script["images"] = [photo for photo in photos if photo]
     seconds = act_seconds(total, weights)
     segments = photo_segments(beats)
@@ -4072,7 +4310,7 @@ def _chosen_script(args, slot=None):
             recent_authors=recent_authors(args.quote_state)))
     if not getattr(args, "no_ai", False):
         quote = generate_quote_with_claude(
-            read_recent_quotes(args.quote_state), slot=slot[0] if slot else "")
+            recent_rows(args.quote_state), slot=slot[0] if slot else "")
         if quote:
             return quote_script(quote)
         print("[AI] 폴백: 백업 명언 풀에서 고릅니다", flush=True)
