@@ -10,6 +10,7 @@ import re
 from topics_daily import DAILY_TOPICS
 
 import publish_gate
+from content_rules import BANNED_WORDS_RULE, find_banned_words
 
 # 러너(GitHub Actions)는 기본이 UTC다. 발행 날짜·시각 계산이 한국시간으로 되게 고정한다.
 import os as _os, time as _time
@@ -148,7 +149,7 @@ SERIES_KO = {
     "Breathing and Bracing": "호흡과 브레이싱",
     "Elbow and Grip": "팔꿈치와 그립",
     "Ankle Mobility": "발목 가동성",
-    "Single-Leg Balance": "한 발 균형",
+    "Single-Leg Balance": "한 발 서기",
     "Head and Neck": "머리와 목",
 }
 
@@ -662,7 +663,7 @@ def generate_topic_with_llm(existing_titles):
         "4) 식단과 회복 - 단백질·탄수화물·수분·수면을 운동 수행과 회복에 연결\n\n"
         "좋은 예: '같은 무게로 석 달을 들면 몸도 그대로일 때', '무게를 내리는 3초가 근육을 키울 때', "
         "'운동 전 탄수화물을 언제 먹어야 하는지'.\n"
-        "금지: 두 종목을 억지로 엮는 제목, 전문 용어 나열, 진단·완치 약속, 지어낸 논문·통계, "
+        "금지: 두 종목을 억지로 엮는 제목, 전문 용어 나열, 진단이나 낫는다는 약속, 지어낸 논문·통계, "
         "이미 있는 주제의 말 바꾸기.\n\n"
         "제목은 45자 이내의 자연스러운 한국어 한 문장, 검색어는 2~4단어 한국어.\n"
         "hook은 독자가 첫 문장에서 바로 얻을 한 줄 결론입니다.\n"
@@ -764,11 +765,11 @@ def generate_topic_with_llm(existing_titles):
 
 BODY_MIN_CHARS = 1800
 BODY_MAX_CHARS = 2800
-# The prompt asks for 1,800~2,800 chars. A finished piece inside this wider band
-# is already deep enough, so only a thin note or a textbook-long draft gets one
-# more pass.
-BODY_ACCEPT_MIN = 1500
-BODY_ACCEPT_MAX = 3300
+# The prompt asks for 1,800~2,800 chars (기준 v2). A finished piece inside this
+# slightly wider band is accepted; outside it the piece is rewritten once and,
+# if it still misses, regenerated once and then NOT published (see generate_post).
+BODY_ACCEPT_MIN = 1650
+BODY_ACCEPT_MAX = 3050
 BODY_MARKER_RE = re.compile(r"\[(?:/?)(?:KEY|TABLE_START|TABLE_END|SUMMARY_START|SUMMARY_END)\]")
 
 
@@ -899,9 +900,10 @@ def build_article_prompt(topic):
         "- 지어낸 환자·이름·클리닉 장면, 지어낸 연구·논문·통계 금지. '여러 연구를 보면'처럼 인용하는 척도 하지 않습니다.\n"
         "- 확인되지 않은 통설을 단정하지 않습니다. ('차가운 음료는 흡수가 느리다', '밤에 먹으면 살이 된다'처럼 "
         "널리 퍼졌지만 근거가 약한 말) 확실한 내용만 씁니다.\n"
-        "- 진단·완치 약속·가짜 경력 금지. 날카로운 통증·저림·점점 심해지는 붓기가 있으면 "
+        "- 진단이나 낫는다는 약속·가짜 경력 금지. 날카로운 통증·저림·점점 심해지는 붓기가 있으면 "
         "전문가에게 보라고 안내합니다.\n"
         "- 이모지, 번호 소제목, '[🦴 ...]' 같은 괄호 소제목 금지.\n"
+        "- " + BANNED_WORDS_RULE + "\n"
         "- 이미지에 대해 설명하거나 요청하지 않습니다. 이미지는 따로 1장 붙습니다.\n\n"
         "핵심 검색어('" + topic.get("keyword", "") + "')를 첫 두 문장 안에 한 번, "
         "소제목 한 곳에 한 번 자연스럽게 넣습니다.\n\n"
@@ -949,6 +951,7 @@ def enforce_length(body, topic):
         "'## 먹는 것과 회복' → '## 10초 자가 체크'('☐' 한 줄 + 1~2문장) → "
         "[SUMMARY_START]...[SUMMARY_END] 세 줄.\n"
         "괄호 안 영문 표기 금지, 같은 원리 반복 금지, 지어낸 인물·연구 금지, 이모지 금지. "
+        + BANNED_WORDS_RULE + " "
         "친근한 구어체 한국어로 쓰세요.\n"
         "제목 없이 본문만 출력하세요.\n\n"
         "ARTICLE:\n" + body
@@ -970,22 +973,105 @@ def enforce_length(body, topic):
     return rewritten
 
 
+# ---------------------------------------------------------------------------
+# 발행 전 검증 게이트 (기준 v2 [2][4])
+# 금지 단어·구조·분량을 발행 직전에 검사한다. 문제가 있으면 한 번 다시 생성하고,
+# 그래도 남으면 그 회차는 발행하지 않는다(다음 실행에서 다시 시도한다).
+# ---------------------------------------------------------------------------
+
+def validate_post(title, body, topic):
+    """발행물(제목·본문·라벨)의 문제 목록. 비어 있어야 발행할 수 있다."""
+    problems = []
+    labels = list((topic or {}).get("labels") or [])
+    for word in find_banned_words(title, body, labels):
+        problems.append("금지 단어가 들어 있습니다: " + word)
+    headings = re.findall(r"(?m)^#{2,3}\s+.+$", body or "")
+    if len(headings) < 5:
+        problems.append("소제목이 %d개뿐입니다(5개 이상 필요)" % len(headings))
+    if "[TABLE_START]" not in body or "[TABLE_END]" not in body:
+        problems.append("운동 표([TABLE_START]...[TABLE_END])가 없습니다")
+    if "☐" not in body:
+        problems.append("10초 자가 체크(☐)가 없습니다")
+    if "[SUMMARY_START]" not in body or "[SUMMARY_END]" not in body:
+        problems.append("3줄 요약([SUMMARY_START]...[SUMMARY_END])이 없습니다")
+    count = body_char_count(body)
+    if not (BODY_ACCEPT_MIN <= count <= BODY_ACCEPT_MAX):
+        problems.append("본문이 %d자입니다(허용 %d~%d자)"
+                        % (count, BODY_ACCEPT_MIN, BODY_ACCEPT_MAX))
+    return problems
+
+
+# 글 끝 관련 제품 연결 (기준 v2 [2]): 주제와 관련된 제품이 있을 때만,
+# 광고 문구 없이 제품명과 자사몰 링크만 담백하게 적는다.
+# 상품번호는 Cafe24 스토어(reviewrotalk001) 기준. URL 패턴은 카페24 표준
+# /product/detail.html?product_no=N 이며, 스토어프론트는 크롤러를 막아
+# 이 환경에서는 직접 열어 확인하지 못했다. 상품이 바뀌면 여기만 고친다.
+STORE_BASE_URL = "https://reviewrotalk001.cafe24.com"
+RELATED_PRODUCTS = (
+    # (주제에서 찾을 낱말, 제품명, 상품번호)
+    (("발목",), "유엠스포츠 프로 테이핑 발목보호대 UM-100/110", 153),
+    (("무릎",), "유엠스포츠 Triple-Lock PRO 무릎보호대", 115),
+    (("발바닥", "족저", "아치", "뒤꿈치", "인솔"),
+     "유엠스포츠 맞춤 3D 인솔", 51),
+)
+
+
+def related_product(topic):
+    """주제 부위·제목·검색어에 맞는 자사 제품 하나(없으면 None)."""
+    topic = topic or {}
+    haystack = " ".join(str(topic.get(key) or "") for key in
+                        ("area", "title", "keyword", "signal"))
+    for words, name, product_no in RELATED_PRODUCTS:
+        if any(word in haystack for word in words):
+            return {"name": name,
+                    "url": STORE_BASE_URL + "/product/detail.html?product_no="
+                           + str(product_no)}
+    return None
+
+
+def related_product_html(topic):
+    product = related_product(topic)
+    if not product:
+        return ""
+    return (
+        '<div style="background:#f8f9ff;border:1px solid #dde3f0;border-radius:10px;'
+        'padding:16px 20px;margin:32px 0;">'
+        '<p style="margin:0;font-size:15px;line-height:1.7;color:#333;">'
+        '이 글의 주제와 관련된 제품: '
+        '<a href="' + html_lib.escape(product["url"], quote=True) + '" '
+        'style="color:#1565c0;font-weight:600;text-decoration:none;">'
+        + html_lib.escape(product["name"]) + '</a></p></div>\n'
+    )
+
+
 def generate_post(existing_titles=None, existing_topic_ids=None):
     topic = choose_topic(existing_titles, existing_topic_ids)
     print("[Generate] Topic: " + topic["title"])
 
     prompt = build_article_prompt(topic)
-    full_text = generate_text(prompt, max_tokens=7000, temperature=0.7)
+    problems = []
+    for attempt in (1, 2):
+        ask = prompt
+        if problems:
+            ask = (prompt + "\n\n[다시 쓰기] 방금 쓴 글은 아래 규격을 어겼습니다:\n"
+                   + "\n".join("- " + problem for problem in problems)
+                   + "\n규격을 지켜 처음부터 다시 쓰세요.\n")
+        full_text = generate_text(ask, max_tokens=7000, temperature=0.7)
+        title, body = parse_generated_post(full_text, topic)
+        body = enforce_length(body, topic)
+        if len(title) > 110:
+            title = title[:107].rstrip() + "..."
+        problems = validate_post(title, body, topic)
+        if not problems:
+            print("[Done] Title: " + title)
+            print("[Done] Length: " + str(len(body)) + " chars")
+            return {"title": title, "body": body, "topic": topic}
+        print("[Gate] 발행 전 검증 실패(%d회차): %s"
+              % (attempt, " / ".join(problems)))
+    # 두 번 다 규격을 어기면 이번 회차는 발행하지 않는다. 다음 실행이 다시 만든다.
+    raise RuntimeError("발행 전 검증을 통과하지 못해 이번 회차 발행을 중단합니다: "
+                       + " / ".join(problems))
 
-    title, body = parse_generated_post(full_text, topic)
-    body = enforce_length(body, topic)
-
-    if len(title) > 110:
-        title = title[:107].rstrip() + "..."
-
-    print("[Done] Title: " + title)
-    print("[Done] Length: " + str(len(body)) + " chars")
-    return {"title": title, "body": body, "topic": topic}
 
 
 IMAGE_POOL_SIZE = 8
@@ -1298,18 +1384,19 @@ def make_key_html(key_text):
 
 
 def make_image_html(img, margin_top="0"):
-    """Image block with a clean alt attribute and no visible credit line.
+    """Image block with a clean alt attribute and a small visible credit line.
 
-    Attribution stays in an HTML comment only, so the credit is recorded without
-    a 'Photo by ...' line breaking up the article.
+    Free-stock licences (Unsplash/Pexels/Pixabay) ask for attribution, so the
+    credit is shown in small grey text under the photo, not hidden in a comment.
     """
     alt = clean_image_alt(img)
     html = '<div style="margin:28px 0;margin-top:' + margin_top + ';">'
     html += ('<img src="' + html_lib.escape(img["url"], quote=True) + '" alt="' + alt + '"'
              ' loading="lazy" style="width:100%;height:auto;border-radius:10px;display:block;"/>')
-    credit = " ".join(x for x in [img.get("source", ""), img.get("author", ""), img.get("author_url", "")] if x)
+    credit = " · ".join(x for x in [img.get("source", ""), img.get("author", "")] if x)
     if credit:
-        html += "<!-- image credit: " + credit.replace("--", "-") + " -->"
+        html += ('<p style="margin:6px 0 0 0;font-size:12px;color:#888;">사진: '
+                 + html_lib.escape(credit) + "</p>")
     html += "</div>\n"
     return html
 
@@ -1467,6 +1554,7 @@ def body_to_html(body, images, topic):
         out.append(make_image_html(rehab_image))
 
     html += "".join(out)
+    html += related_product_html(topic)
     html += get_series_nav_html(topic)
     return html
 
@@ -1538,9 +1626,9 @@ def send_telegram(title, post_url, topic):
         if response.status_code == 200:
             print("[Telegram] Sent!")
         else:
-            print("[Telegram] Failed: " + response.text[:200])
+            print("[ShareFailed][Telegram] " + response.text[:200])
     except Exception as e:
-        print("[Telegram error] " + str(e))
+        print("[ShareFailed][Telegram] " + str(e))
 
 
 def send_facebook(title, post_url, topic):
@@ -1557,9 +1645,9 @@ def send_facebook(title, post_url, topic):
         if response.status_code == 200:
             print("[Facebook] Shared!")
         else:
-            print("[Facebook] Failed: " + response.text[:200])
+            print("[ShareFailed][Facebook] " + response.text[:200])
     except Exception as e:
-        print("[Facebook error] " + str(e))
+        print("[ShareFailed][Facebook] " + str(e))
 
 
 GRAPH_API = "https://graph.facebook.com/v19.0/"
@@ -1673,7 +1761,7 @@ def send_instagram(title, post_url, image_url, topic):
         if attempt == 1:
             print("[Instagram] Retrying with a fresh container")
             time.sleep(3)
-    print("[Instagram] Gave up on this post")
+    print("[ShareFailed][Instagram] Gave up on this post")
 
 
 def post_to_blogger(post_data, images, retry=2):

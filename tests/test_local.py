@@ -36,7 +36,7 @@ SAMPLE_BODY = """무릎 안쪽 통증은 무릎이 약해서가 아니라 착지
 [TABLE_START]
 운동|세트·횟수|목표 부위|왜 효과가 있나
 옆으로 누워 다리 들기|3세트 12회, 2초 유지|엉덩이 옆|골반이 처지지 않게 잡는 힘
-한 발 균형 잡기|3세트 30초|발목·엉덩이|흔들리는 골반을 버티는 감각
+한 발 서기|3세트 30초|발목·엉덩이|흔들리는 골반을 버티는 감각
 스텝 다운|3세트 8회, 3초 내리기|앞허벅지·엉덩이|착지할 때 무릎 정렬
 [TABLE_END]
 옆으로 누워 다리를 들 때는 골반이 뒤로 돌아가지 않게 배에 힘을 살짝 주세요. 스텝 다운은 낮은 박스에서 시작해 무릎이 안쪽으로 들지 않는 범위까지만 내려갑니다.
@@ -44,7 +44,7 @@ SAMPLE_BODY = """무릎 안쪽 통증은 무릎이 약해서가 아니라 착지
 ## 자주 하는 실수
 • 무릎에 테이프만 붙이고 엉덩이 운동은 건너뛰는 것, 원인은 그대로 남습니다.
 • 아픈 날에도 거리를 그대로 채우는 것, 다음 날 붓기가 늘어납니다.
-• 한 발 균형을 벽에 기대어 대충 넘기는 것, 감각이 남지 않습니다.
+• 한 발 서기를 벽에 기대어 대충 넘기는 것, 감각이 남지 않습니다.
 • 스트레칭만 하고 힘을 기르는 운동을 빼먹는 것, 통증은 그대로 돌아옵니다.
 
 ## 먹는 것과 회복
@@ -58,7 +58,7 @@ SAMPLE_BODY = """무릎 안쪽 통증은 무릎이 약해서가 아니라 착지
 
 [SUMMARY_START]
 무릎 안쪽 통증은 골반을 잡는 엉덩이 근육이 지쳐 생기는 경우가 많습니다.
-한 발 균형과 스텝 다운으로 골반을 버티는 힘부터 되살리세요.
+한 발 서기와 스텝 다운으로 골반을 버티는 힘부터 되살리세요.
 단백질 하루 총량과 7시간 수면이 회복의 바탕입니다.
 [SUMMARY_END]"""
 
@@ -499,11 +499,11 @@ class HtmlTests(TempFileMixin):
     def images(self):
         return [make_image("http://img/intro.jpg", "runner knee pain outdoors")]
 
-    def test_make_image_html_has_no_visible_credit(self):
+    def test_make_image_html_shows_small_visible_credit(self):
+        # 기준 v2: 무료 스톡 크레딧은 작은 글씨로 화면에 노출한다.
         html = main.make_image_html(self.images()[0])
-        self.assertNotIn("Photo by", html)
         self.assertIn('alt="runner knee pain outdoors"', html)
-        self.assertIn("<!-- image credit:", html)
+        self.assertIn("사진:", html)
 
     def test_body_to_html_structure(self):
         topic = main.TOPICS[0]
@@ -587,7 +587,7 @@ class GeneratePostTests(TempFileMixin):
             "reason": "발가락이 모이면 사이 신경이 눌립니다.",
             "fix": ["발가락 벌리기 10번", "넓은 신발로 10분 걷기"],
             "exercises": ["발가락 벌리기|10회|발가락|신경 통로 확보",
-                          "한 발 균형|30초|발목|안정",
+                          "한 발 서기|30초|발목|안정",
                           "발 아치 롤|20초|발바닥|근막 이완"],
             "nutrition": "단백질 25~40g과 수면 7시간이 회복을 돕습니다.",
             "mistake": ["좁은 신발 계속 신기", "발만 주무르기"],
@@ -787,7 +787,7 @@ class LengthConstantTests(unittest.TestCase):
         self.assertGreater(main.BODY_ACCEPT_MAX, main.BODY_MAX_CHARS)
 
     def test_body_inside_the_accept_band_is_not_rewritten(self):
-        between = "가" * 1600
+        between = "가" * 1700
         with mock.patch.object(main, "generate_text") as patched:
             self.assertEqual(main.enforce_length(between, main.TOPICS[0]), between)
         patched.assert_not_called()

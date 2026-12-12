@@ -96,6 +96,8 @@ import urllib.parse
 import requests
 
 import publish_gate
+from content_rules import (BANNED_WORDS_RULE, banned_word_problems,
+                           find_banned_words)
 
 DEFAULT_QUOTE_STATE = os.environ.get("SHORTS_QUOTE_STATE", "assets/recent_quotes.txt")
 # 워크플로는 매시간 돌고, 슬롯마다 그 시각(한국시간)이 지난 뒤 그날 처음 도는 실행만 만든다.
@@ -735,18 +737,18 @@ QUOTES = [
         "mood": "warm_piano",
         "original": "It is the same with people as it is with riding a bike. Only "
                     "when moving can one comfortably maintain one's balance.",
-        "ko": "자전거처럼, 계속 움직여야 균형을 잡는다.",
+        "ko": "자전거처럼, 계속 움직여야 넘어지지 않는다.",
         "story": ("몸이 무거운 날 하루를 쉬면", "다시 타기가 두 배 힘들다.",
                   "짧게라도 페달을 밟으면", "리듬은 살아난다.",
-                  "균형은 서 있을 때가 아니라", "움직일 때 잡힌다."),
-        "kill": ("멈추는 순간", "균형부터 잃는다."),
+                  "중심은 서 있을 때가 아니라", "움직일 때 잡힌다."),
+        "kill": ("멈추는 순간", "중심부터 잃는다."),
         "context": "아인슈타인이 1930년 아들 에두아르에게 보낸 편지.",
         "themes": ["action", "perseverance", "habit"],
         "queries": ("cycling road sunrise", "cyclist climbing hill",
                     "cyclist pedaling road", "cyclist cornering road",
                     "cyclist sprint finish", "cyclist group ride"),
-        "title": "움직여야 균형을 잡는다",
-        "keywords": ["계속", "균형", "전진"],
+        "title": "움직여야 넘어지지 않는다",
+        "keywords": ["계속", "중심", "전진"],
     },
     {
         "id": "goethe-apply",
@@ -1373,6 +1375,19 @@ def _looks_synthetic(*hints):
     return any(word in text for word in banned)
 
 
+PRESS_PORTRAIT_HINTS = (
+    "press conference", "press photo", "news agency", "getty", "reuters",
+    "associated press", "afp", "epa images", "portrait of", "headshot",
+    "official portrait", "press release",
+)
+
+
+def _looks_press_or_portrait(*hints):
+    """언론사·인물 초상 사진으로 보이는 후보를 거른다(기준 v2 [4] 이미지 규칙)."""
+    text = " ".join(str(hint or "") for hint in hints).lower()
+    return any(hint in text for hint in PRESS_PORTRAIT_HINTS)
+
+
 def _openverse_portrait(query, count, timeout=25):
     """키 없이 쓸 수 있는 Openverse(CC0·BY·BY-SA) 실사 사진. 세로 사진만 받는다."""
     try:
@@ -1396,6 +1411,8 @@ def _openverse_portrait(query, count, timeout=25):
             version = item.get("license_version") or ""
             if _looks_synthetic(title, creator, " ".join(
                     tag.get("name", "") for tag in item.get("tags") or [])):
+                continue
+            if _looks_press_or_portrait(title, creator):
                 continue
             credit = stock_credit("Openverse", creator)
             if licence:
@@ -1444,6 +1461,10 @@ def search_commons(query, count=6, timeout=25):
         if not licence or "NC" in tokens or "ND" in tokens:
             continue
         if _looks_synthetic(page.get("title", ""), meta.get("Artist", {}).get("value", "")):
+            continue
+        if _looks_press_or_portrait(
+                page.get("title", ""),
+                re.sub(r"<[^>]+>", " ", meta.get("Categories", {}).get("value", ""))):
             continue
         width, height = info.get("width", 0), info.get("height", 0)
         if min(width, height) < 700 or width * height < 1000000:
@@ -1959,8 +1980,11 @@ def quote_for(day=None, recent=(), recent_authors=(), recent_moods=()):
             yield QUOTES[(start + offset) % total]
 
     # (인물 피하기, 분위기 피하기)를 엄격한 쪽부터 푼다.
+    # 금지 단어가 든 백업 항목은 어떤 경우에도 고르지 않는다(기준 v2 [4]).
     for avoid_authors, avoid_moods in ((True, True), (True, False), (False, False)):
         for quote in rotated():
+            if script_banned_words(quote):
+                continue
             if quote["id"] in recent:
                 continue
             if avoid_authors and quote["author"] in authors:
@@ -1969,7 +1993,10 @@ def quote_for(day=None, recent=(), recent_authors=(), recent_moods=()):
                 continue
             return quote
     for quote in rotated():      # 최근 것만 남았다면 회전 순서대로 하나
-        if quote["id"] not in recent:
+        if quote["id"] not in recent and not script_banned_words(quote):
+            return quote
+    for quote in rotated():
+        if not script_banned_words(quote):
             return quote
     return QUOTES[start]
 
@@ -1978,7 +2005,8 @@ def quote_for_mood(mood, day=None, recent=(), recent_authors=()):
     """지정한 분위기 안에서 그날 쓸 명언 하나."""
     if mood not in MOODS:
         raise SystemExit("알 수 없는 mood: " + str(mood))
-    pool = [quote for quote in QUOTES if mood_of(quote) == mood]
+    pool = [quote for quote in QUOTES
+            if mood_of(quote) == mood and not script_banned_words(quote)]
     if not pool:
         raise SystemExit("그 분위기의 명언이 없습니다: " + mood)
     day = day or today_kst()
@@ -2006,6 +2034,23 @@ def quote_tags(quote, limit=6):
         if tag and tag not in tags:
             tags.append(tag)
     return tags[:limit]
+
+
+def script_banned_words(source):
+    """대본에서 발행물로 나가는 텍스트만 모아 금지 단어를 찾는다(기준 v2 [4]).
+
+    제목·자막(intro/body/kill)·설명란 재료(답 블록·배경·키워드·태그)를 본다.
+    프롬프트 지시문이나 내부 메모는 발행물이 아니므로 보지 않는다.
+    """
+    source = source or {}
+    return find_banned_words(
+        source.get("title"), source.get("ko"), source.get("screen"),
+        source.get("quote"), source.get("story"), source.get("body_lines"),
+        source.get("story_lines"), source.get("kill"), source.get("kill_lines"),
+        source.get("answer"), source.get("pose"), source.get("muscles"),
+        source.get("context"), source.get("keywords"), source.get("tags"),
+        source.get("author"), source.get("role"),
+    )
 
 
 def quote_screen(quote):
@@ -2116,6 +2161,10 @@ def quote_script(quote):
                                  beats=beats)
     script = {
         "id": quote.get("id", ""),
+        "format": quote.get("format") or "A",
+        "answer": quote.get("answer", ""),
+        "pose": quote.get("pose", ""),
+        "muscles": quote.get("muscles", ""),
         "quote": quote.get("ko", ""),
         "screen": build,
         "build": build,
@@ -2202,6 +2251,7 @@ def load_script(path):
     data["quote_lines"] = data["build_lines"]
     data["part1_lines"] = data["build_lines"]
     data["part2_lines"] = data["kill_lines"]
+    data.setdefault("format", "B" if str(data.get("answer") or "").strip() else "A")
     data.setdefault("quote", data["screen"])
     data.setdefault("title", _normalize_space(data["kill"] or data["screen"]))
     data.setdefault("tags", [])
@@ -2233,7 +2283,9 @@ def youtube_title(script, limit=95):
     return re.sub(r"\s+", " ", title)[:limit]
 
 
-DISCLAIMER = "※ 일반적인 운동 정보이며 진단·치료를 대신하지 않습니다."
+DISCLAIMER = "※ 일반적인 운동 정보이며 의학적 판단을 대신하지 않습니다."
+# 설명란 마지막 조용한 연결 한 줄 (기준 v2 [3]). 노골적인 링크 노출은 하지 않는다.
+PROFILE_LINK_LINE = "자세한 제품 정보는 프로필 링크에서 확인해 주세요."
 
 
 def caption_answer_block(script):
@@ -2299,6 +2351,7 @@ def build_caption(script):
         blocks.append(" | ".join(credits))
     if answer:
         blocks.append(DISCLAIMER)
+    blocks.append(PROFILE_LINK_LINE)
     return "\n\n".join(block for block in blocks if block).strip()
 
 
@@ -2805,7 +2858,7 @@ def download(url, out_path, timeout=60):
 # 최근 명언 기록 (같은 명언·같은 인물이 연달아 나오지 않게 한다)
 # ---------------------------------------------------------------------------
 RECENT_HEADER = ("# 최근 사용한 명언 (최신이 위) — 날짜 · id · 인물 · 분위기 · 영상 URL · 슬롯"
-                 " · 영문명 · 제목")
+                 " · 영문명 · 제목 · 형식(A 명언/B 실용 정보)")
 STATE_LINE_LIMIT = 80
 
 
@@ -2840,6 +2893,7 @@ def read_recent_quotes(state_file=None):
                     "slot": parts[5] if len(parts) > 5 else "",
                     "author_en": parts[6] if len(parts) > 6 else "",
                     "title": parts[7] if len(parts) > 7 else "",
+                    "format": parts[8] if len(parts) > 8 else "",
                 })
     except OSError:
         pass
@@ -2936,7 +2990,8 @@ def record_quote(quote, state_file=None, day=None, url="", slot=""):
                     "mood": mood_of(quote), "url": str(url or ""),
                     "slot": str(slot or ""),
                     "author_en": str(quote.get("author_en") or ""),
-                    "title": _normalize_space(quote.get("title") or "")})
+                    "title": _normalize_space(quote.get("title") or ""),
+                    "format": str(quote.get("format") or "A")})
     rows = rows[:STATE_LINE_LIMIT]
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with open(path, "w", encoding="utf-8") as handle:
@@ -2945,7 +3000,8 @@ def record_quote(quote, state_file=None, day=None, url="", slot=""):
             handle.write("\t".join([row["date"], row["id"], row["author"],
                                     row["mood"], row["url"], row.get("slot") or "",
                                     row.get("author_en") or "",
-                                    row.get("title") or ""]).rstrip("\t") + "\n")
+                                    row.get("title") or "",
+                                    row.get("format") or ""]).rstrip("\t") + "\n")
     return path
 
 
@@ -3007,7 +3063,7 @@ CLAUDE_TEMPERATURE = 0.7
 CLAUDE_HISTORY_LINES = 40      # 프롬프트에 넣는 최근 기록 줄 수(중복 회피)
 CLAUDE_KO_CHARS = MAX_LINE_CHARS * MAX_BUILD_LINES      # 1컷 명언 번역 85자
 CLAUDE_SYSTEM_PROMPT = """당신은 유엠스포츠(@umsportskorea)의 세로형 쇼츠(6~7컷, 31~36초) 대본 작가다.
-실존 인물이 실제로 남긴 명언 하나를 골라, 스포츠 장면과 이어 한 편의 이야기로 쓴다.
+이 영상은 A 형식(명언)이다. 실존 인물이 실제로 남긴 명언 하나를 골라, 스포츠 장면과 이어 한 편의 이야기로 쓴다.
 
 [이 영상의 목적]
 명언과 대입해서 영상을 보는 이들에게 힘을 주고, 격려하고, 힘이 되어주는 응원의 글귀를 선물한다.
@@ -3100,7 +3156,12 @@ JSON 을 쓰기 전에 대본을 처음부터 소리 내어 읽어 보고, 아�
 4. 화면에 올렸을 때(24자·22자) 뜻이 잘리지 않는가?
 5. 마지막 kill 이 시청자에게 하는 응원으로 자연스럽게 맺히는가?
 6. 검색어 6~7개가 모두 같은 종목 낱말을 갖고 있는가(다른 종목이 섞이지 않았는가)?
+7. 아래 절대 금지 단어가 제목·자막·키워드 어디에도 없는가? 명언 원문에 그 단어가 있어도
+   번역·연출 문구에서는 다른 말로 풀어 쓴다. 그런 명언은 아예 고르지 않는 편이 좋다.
 검수를 마친 최종 JSON 하나만 출력한다.
+
+[절대 금지 단어]
+""" + BANNED_WORDS_RULE + """
 """
 
 
@@ -3290,6 +3351,11 @@ def ai_quote_check(quote):
                             % (KILL_LINE_CHARS, line, len(line)))
     if len(kill) > MAX_KILL_LINES:
         problems.append("kill 은 %d줄까지만 됩니다(지금 %d줄)" % (MAX_KILL_LINES, len(kill)))
+    problems.extend(banned_word_problems(
+        quote.get("title"), quote.get("ko"), quote.get("story"),
+        quote.get("body_lines"), quote.get("kill"), quote.get("context"),
+        quote.get("keywords"), quote.get("answer"), quote.get("pose"),
+        quote.get("muscles")))
     return problems
 
 
@@ -3328,6 +3394,7 @@ def ai_quote_from_payload(data, day=None, slot="", recent_authors=(), recent_peo
     beats = beats_for({"body_lines": body_groups})
     quote = {
         "id": "ai-%s-%s" % (day.strftime("%Y%m%d"), slot or "auto"),
+        "format": "A",
         "author": author,
         "author_en": _normalize_space(data.get("author_en") or ""),
         "role": role,
@@ -3409,6 +3476,195 @@ def generate_quote_with_claude(recent_entries=(), day=None, slot="",
     print("[AI] 작성: %s — %s" % (quote.get("author") or "", quote.get("title") or ""),
           flush=True)
     return quote
+
+
+# ---------------------------------------------------------------------------
+# B 형식(실용 정보 훅) — 기준 v2 [3]
+# 오전 A(명언) · 저녁 B(실용 정보)로 1:1 교대한다. B는 첫 2초에 시청자의 실제
+# 고민을 훅으로 걸고 원인 → 대처로 이어 가는, 브랜드 자기 목소리의 영상이다.
+# 화면 규칙(사진 3장, 자막 6~8컷, 31~36초)과 금지 단어 규칙은 A와 같다.
+# ---------------------------------------------------------------------------
+CLAUDE_PRACTICAL_SYSTEM_PROMPT = """당신은 유엠스포츠(@umsportskorea)의 세로형 쇼츠(6~7컷, 31~36초) 대본 작가다.
+이 영상은 B 형식(실용 정보)이다. 명언을 빌리지 않고 브랜드 자기 목소리로,
+운동하는 사람이 실제로 겪는 고민 하나를 골라 바로 쓸 수 있는 정보를 준다.
+
+[이 영상의 목적]
+첫 2초(intro 훅)에 시청자가 "내 얘기다" 하고 멈추게 하고, 원인 한 가지와
+오늘 바로 해볼 대처 한 가지를 또렷하게 남긴다. 정보를 전하는 영상이 맞다.
+다만 가르치려 들지 말고, 옆에서 담백하게 알려 주는 말투로 쓴다.
+
+[주제 고르기]
+- 발목·무릎·종아리·어깨·허리·발바닥처럼 운동하다 자주 불편해지는 부위와 상황.
+- 한 영상에 고민 하나만. 원인은 하나로 좁히고, 대처도 하나로 좁힌다.
+- 최근 영상 제목 목록을 보고 같은 주제를 반복하지 않는다.
+- 제품 광고로 만들지 않는다. 제품 이름·가격·구매 유도는 넣지 않는다.
+- 진단이나 낫는다는 약속을 하지 않는다. 날카로운 통증·저림이 있으면
+  전문가에게 보라는 안내를 kill이나 본론에 한 줄 넣는다.
+
+[말투 — A 형식과 같은 규칙]
+- 자연스러운 한국어 구어체. 소리 내어 읽어 어색하면 다시 쓴다.
+- 영어 직역투, 주어가 빠진 문장, 일기장 말투, 뻔한 응원 문구 금지.
+- intro 훅은 문제 제기로 시작한다. 예: "발목 한 번 삐면 계속 삡니다."
+  질문으로 돌려 말하지 말고 결론부터 던진다.
+- 본론은 원인 → 대처 순서로 한 편의 이야기로 이어진다. "~다. ~다." 단문만
+  늘어놓지 않는다.
+
+[컷 구성 — 6~7컷]
+1컷 intro: 훅 한 문장(ko 필드). 화면에는 브랜드 이름과 훅만 올라간다.
+본론(3~4컷): 왜 그런지(원인) → 어떻게 하면 되는지(대처). 컷당 두 줄 내외,
+  전체 6~8줄. 대처는 횟수·초·각도 같은 구체적인 수치로 쓴다.
+kill: 핵심 한 마디(2~3줄). 오늘 해볼 행동 하나로 맺는다.
+linger: 자막 없음(대본에 쓰지 않는다).
+
+[출력 형식]
+아래 키를 가진 JSON 객체 하나만 출력한다. 설명·인사말·코드블록 표시를 붙이지 않는다.
+{
+  "topic": "주제 한 줄 (예: 발목 접질림 반복)",
+  "ko": "intro 훅 한 문장 — 공백 포함 85자 이내",
+  "story": [["본론 1컷 1줄", "본론 1컷 2줄"], ["본론 2컷 1줄", "본론 2컷 2줄"], ["본론 3컷 1줄", "본론 3컷 2줄"]],
+  "kill": ["kill 1줄", "kill 2줄"],
+  "title": "유튜브·릴스 제목 (한국어, 30자 이내)",
+  "answer": "설명란 핵심 답 한 줄 (원인과 대처를 한 문장으로)",
+  "pose": "대처 동작의 공인 명칭 (검색되는 이름, 예: 싱글 레그 스탠스)",
+  "muscles": "관련 근육·부위 해부학 명칭 (예: 비골근·전경골근)",
+  "mood": "warm_piano | epic_orchestra | quiet_grit",
+  "keywords": ["핵심 낱말", "핵심 낱말", "핵심 낱말"],
+  "queries": ["영문 검색어 1", "영문 검색어 2", "영문 검색어 3", "영문 검색어 4", "영문 검색어 5", "영문 검색어 6"]
+}
+
+[길이 규칙 — 화면에 그대로 올라간다]
+- ko: 공백 포함 85자 이내.
+- story: 3~4묶음, 묶음마다 2줄(필요한 컷만 3줄), 전체 6~8줄, 한 줄 24자 이내.
+- kill: 2~3줄, 한 줄 22자 이내, 온전한 문장으로 끝난다.
+- title: 30자 이내.
+
+[queries — 사진 검색어]
+- 개수는 컷 수와 같다(6~7개). 한 영상은 한 종목·한 장면 계열로 통일하고,
+  모든 검색어에 그 종목 낱말을 넣는다. 영문 3~5단어, 실제 스톡 사진에서
+  검색되는 흔한 표현. 도시·풍경·건물 사진이 나올 검색어는 쓰지 않는다.
+
+[내보내기 전 자체 검수 — 반드시 한다]
+1. 첫 문장이 시청자의 실제 고민을 바로 찌르는가?
+2. 원인과 대처가 각각 하나로 좁혀졌는가? 대처에 구체적인 수치가 있는가?
+3. 직역투·주어 빠진 줄·단문 나열이 없는가?
+4. 아래 절대 금지 단어가 제목·자막·키워드·답 블록 어디에도 없는가?
+검수를 마친 최종 JSON 하나만 출력한다.
+
+[절대 금지 단어]
+""" + BANNED_WORDS_RULE + """
+"""
+
+
+def practical_from_payload(data, day=None, slot=""):
+    """클로드 B 형식 JSON → 명언 항목과 같은 모양의 dict + 문제 목록."""
+    day = day or today_kst()
+    data = data if isinstance(data, dict) else {}
+    ko = _normalize_space(data.get("ko") or data.get("hook") or "")
+    body_groups = _claude_groups(data.get("story") or data.get("body"))
+    story = [line for group in body_groups for line in group]
+    kill = _claude_lines(data.get("kill"))
+    mood = data.get("mood") if data.get("mood") in MOODS else DEFAULT_MOOD
+    title = _normalize_space(data.get("title") or "")
+    queries = [query for query in _claude_lines(data.get("queries")) if query]
+    keywords = [word for word in _claude_lines(data.get("keywords")) if word][:4]
+    beats = beats_for({"body_lines": body_groups})
+    quote = {
+        "id": "ai-practical-%s-%s" % (day.strftime("%Y%m%d"), slot or "auto"),
+        "format": "B",
+        "author": "유엠스포츠",
+        "author_en": "",
+        "role": "",
+        "original": "",
+        "ko": ko,
+        "story": tuple(story),
+        "body_lines": [list(group) for group in body_groups],
+        "kill": tuple(kill),
+        "context": "",
+        "answer": _normalize_space(data.get("answer") or ""),
+        "pose": _normalize_space(data.get("pose") or ""),
+        "muscles": _normalize_space(data.get("muscles") or ""),
+        "mood": mood,
+        "title": title or _normalize_space(" ".join(kill or story[:2])),
+        "keywords": keywords,
+        "themes": [],
+        "queries": tuple(align_beat_queries(queries, mood=mood, beats=beats)),
+        "ai": True,
+    }
+    problems = ai_quote_check(quote)
+    for field, label in (("answer", "answer(핵심 답)"), ("pose", "pose(동작 이름)"),
+                         ("muscles", "muscles(관련 근육)")):
+        if not quote[field]:
+            problems.append(label + "가 비었습니다")
+    return quote, problems
+
+
+def practical_user_prompt(recent_entries=(), day=None, slot=""):
+    day = day or today_kst()
+    weekday = "월화수목금토일"[day.weekday()]
+    label = dict((key, name) for key, name, _ in PUBLISH_SLOTS).get(slot or "")
+    titles = []
+    for row in recent_entries or ():
+        title = _normalize_space(row.get("title") or "") if isinstance(row, dict) else ""
+        if title and title not in titles:
+            titles.append(title)
+    history = "\n".join("- " + title for title in titles[:CLAUDE_HISTORY_LINES]) \
+        or "- (최근 기록 없음)"
+    return ("오늘은 %s(%s) %s 편이다.\n\n"
+            "[최근 영상 제목 — 같은 주제를 반복하지 않는다]\n%s\n\n"
+            "위 규칙대로 실용 정보 주제 하나를 골라 JSON 하나만 출력한다."
+            % (day.isoformat(), weekday, label or "자동", history))
+
+
+def generate_practical_with_claude(recent_entries=(), day=None, slot="",
+                                   timeout=CLAUDE_TIMEOUT):
+    """B 형식 대본을 클로드에게 받는다. 실패하면 None(부르는 쪽이 A 백업으로 간다)."""
+    key = claude_api_key()
+    if not key:
+        print("[AI-B] Skip (no ANTHROPIC_API_KEY)", flush=True)
+        return None
+    day = day or today_kst()
+    entries = list(recent_entries or ())[:CLAUDE_HISTORY_LINES]
+    messages = [{"role": "user",
+                 "content": practical_user_prompt(entries, day=day, slot=slot)}]
+    try:
+        draft = _claude_text(CLAUDE_PRACTICAL_SYSTEM_PROMPT, messages,
+                             timeout=timeout, api_key=key)
+        quote, problems = practical_from_payload(
+            parse_claude_json(draft), day=day, slot=slot)
+    except Exception as exc:
+        print("[AI-B] 실패: " + _short_error(exc), flush=True)
+        return None
+    if problems:
+        print("[AI-B] 보정 1회: " + " / ".join(problems), flush=True)
+        messages = messages + [
+            {"role": "assistant", "content": draft},
+            {"role": "user", "content": claude_repair_prompt(problems)},
+        ]
+        try:
+            fixed = _claude_text(CLAUDE_PRACTICAL_SYSTEM_PROMPT, messages,
+                                 timeout=timeout, api_key=key)
+            quote, problems = practical_from_payload(
+                parse_claude_json(fixed), day=day, slot=slot)
+        except Exception as exc:
+            print("[AI-B] 보정 실패: " + _short_error(exc), flush=True)
+            return None
+        if problems:
+            print("[AI-B] 보정 뒤에도 규격 위반: " + " / ".join(problems),
+                  flush=True)
+            return None
+    print("[AI-B] 작성: %s" % (quote.get("title") or ""), flush=True)
+    return quote
+
+
+def slot_format(slot_key):
+    """슬롯별 형식(기준 v2: 오전 A 명언 · 저녁 B 실용 정보, 1:1 교대).
+
+    SHORTS_FORMAT 환경변수(A/B)로 강제할 수 있다(수동 실행·점검용).
+    """
+    forced = str(os.environ.get("SHORTS_FORMAT") or "").strip().upper()
+    if forced in ("A", "B"):
+        return forced
+    return "B" if slot_key == "evening" else "A"
 
 
 # ---------------------------------------------------------------------------
@@ -4279,6 +4535,8 @@ def build_parser():
                         help="오늘 이미 올렸어도 다시 만들고 올린다")
     parser.add_argument("--slot", choices=[slot[0] for slot in PUBLISH_SLOTS],
                         help="수동 실행에서 기록할 슬롯을 직접 고른다 (기본: 지금 문을 연 슬롯)")
+    parser.add_argument("--format", choices=["auto", "A", "B"], default="auto",
+                        help="대본 형식: auto=슬롯 교대(오전 A 명언·저녁 B 실용 정보)")
     parser.add_argument("--no-ai", action="store_true",
                         help="클로드 API 로 새로 쓰지 않고 백업 명언 풀에서 고른다")
     parser.add_argument("--reels", action="store_true",
@@ -4308,12 +4566,24 @@ def _chosen_script(args, slot=None):
             args.mood,
             recent=recent_quote_ids(args.quote_state),
             recent_authors=recent_authors(args.quote_state)))
+    fmt = getattr(args, "format", "auto") or "auto"
+    if fmt == "auto":
+        fmt = slot_format(slot[0] if slot else "")
+    print("[Format] %s 형식 (%s)" % (fmt, "실용 정보" if fmt == "B" else "명언"),
+          flush=True)
     if not getattr(args, "no_ai", False):
-        quote = generate_quote_with_claude(
-            recent_rows(args.quote_state), slot=slot[0] if slot else "")
-        if quote:
-            return quote_script(quote)
-        print("[AI] 폴백: 백업 명언 풀에서 고릅니다", flush=True)
+        if fmt == "B":
+            quote = generate_practical_with_claude(
+                recent_rows(args.quote_state), slot=slot[0] if slot else "")
+            if quote:
+                return quote_script(quote)
+            print("[AI-B] 폴백: 백업 명언 풀(A 형식)에서 고릅니다", flush=True)
+        else:
+            quote = generate_quote_with_claude(
+                recent_rows(args.quote_state), slot=slot[0] if slot else "")
+            if quote:
+                return quote_script(quote)
+            print("[AI] 폴백: 백업 명언 풀에서 고릅니다", flush=True)
     return quote_script(quote_for(
         recent=recent_quote_ids(args.quote_state),
         recent_authors=recent_authors(args.quote_state),
@@ -4348,6 +4618,12 @@ def main(argv=None):
         print("[Slot] %s %s KST" % (slot[1], slot[2]), flush=True)
 
     script = _chosen_script(args, slot=slot)
+    # 발행 직전 마지막 관문(기준 v2 [4]): 금지 단어가 있으면 만들지도 올리지도 않는다.
+    banned = script_banned_words(script)
+    if banned:
+        print("[Gate] 금지 단어가 있어 이번 회차 발행을 중단합니다: "
+              + ", ".join(banned), flush=True)
+        return 1
     beats = beats_for(script)
     weights = beat_weights(beats)
     # --seconds 나 SHORTS_SECONDS 가 있으면 그 길이를, 없으면 컷 수에 맞는 길이(31·36·41초).
@@ -4362,7 +4638,8 @@ def main(argv=None):
         print("[BGM] not found - rendering a silent bed: " + str(args.bgm or script.get("bgm")))
 
     if args.dry_run:
-        print(json.dumps({"title": title, "quote": script.get("quote_lines", []),
+        print(json.dumps({"title": title, "format": script.get("format") or "A",
+                          "quote": script.get("quote_lines", []),
                           "quote_id": script.get("id", ""),
                           "screen": script.get("screen", ""),
                           "build": script.get("build", ""),
@@ -4401,6 +4678,7 @@ def main(argv=None):
     meta_path = os.path.splitext(out_path)[0] + ".json"
     with open(meta_path, "w", encoding="utf-8") as handle:
         json.dump({"title": title, "caption": caption,
+                   "format": script.get("format") or "A",
                    "quote_id": script.get("id", ""),
                    "quote": script.get("quote_lines", []),
                    "screen": script.get("screen", ""),
@@ -4439,7 +4717,5 @@ def main(argv=None):
     return 0
 
 
-if __name__ == "__main__":
-    sys.exit(main())
 if __name__ == "__main__":
     sys.exit(main())
