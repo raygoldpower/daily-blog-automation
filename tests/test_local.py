@@ -783,14 +783,21 @@ class LengthConstantTests(unittest.TestCase):
     def test_deep_format_bounds(self):
         self.assertEqual(main.BODY_MIN_CHARS, 1800)
         self.assertEqual(main.BODY_MAX_CHARS, 2800)
-        self.assertLess(main.BODY_ACCEPT_MIN, main.BODY_MIN_CHARS)
+        # 하한은 v2 밴드 그대로 — 하한에 딱 맞춘 짧은 글을 막는다(REPORT 3-3 (c)).
+        self.assertEqual(main.BODY_ACCEPT_MIN, main.BODY_MIN_CHARS)
         self.assertGreater(main.BODY_ACCEPT_MAX, main.BODY_MAX_CHARS)
 
     def test_body_inside_the_accept_band_is_not_rewritten(self):
-        between = "가" * 1700
+        between = "가" * (main.BODY_ACCEPT_MIN + 100)
         with mock.patch.object(main, "generate_text") as patched:
             self.assertEqual(main.enforce_length(between, main.TOPICS[0]), between)
         patched.assert_not_called()
+
+    def test_body_below_the_floor_asks_for_a_rewrite(self):
+        short = "가" * (main.BODY_MIN_CHARS - 100)
+        with mock.patch.object(main, "generate_text", return_value="가" * 2000) as patched:
+            main.enforce_length(short, main.TOPICS[0])
+        patched.assert_called_once()
 
 
 if __name__ == "__main__":

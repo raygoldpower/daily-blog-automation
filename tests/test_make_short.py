@@ -752,8 +752,43 @@ class PhotoSelectionTests(unittest.TestCase):
         self.assertIn("baseball-stadium-night", photos[2]["url"])
         self.assertEqual(len({photo["url"] for photo in photos}), 3)
 
-    def test_one_body_photo_covers_every_body_cut(self):
-        """본론 컷이 네 개여도 그 구간은 사진 한 장이 덮는다(바뀌는 것은 자막뿐)."""
+    def test_kill_photo_skips_equipment_shelves_brands_and_still_life(self):
+        """kill·linger 는 동작이 보이는 사진만 — 장비 진열·상표·정물은 후보에서 뺔다.
+
+        2026-12-13 킬 컷에 Wilson·HEAD·Babolat 라켓 진열 클로즈업이 깔린 문제(REPORT 3-1 (d)).
+        """
+        def fake_search(query, count=4, timeout=15):
+            return [
+                self._photo("https://img/shelf.jpg",
+                            alt="A close-up of various tennis rackets stacked closely together indoors."),
+                self._photo("https://img/brand.jpg",
+                            alt="tennis player serving with a Wilson racket on court"),
+                self._photo("https://img/hold.jpg",
+                            alt="tennis player gripping a racket before serving, training"),
+            ]
+
+        script = {"body_lines": [["가", "나"], ["다", "라"], ["마", "바"]],
+                  "queries": ["tennis court player", "tennis player moving",
+                              "tennis player training", "tennis match",
+                              "tennis player gripping racket", "tennis court empty"]}
+        with mock.patch.object(make_short, "search_stock_photos", side_effect=fake_search):
+            photos = make_short.prepare_act_photos(script)
+        self.assertIn("hold.jpg", photos[2]["url"])
+        self.assertNotIn("shelf.jpg", [photo["url"] for photo in photos])
+        self.assertNotIn("brand.jpg", [photo["url"] for photo in photos])
+
+    def test_brand_words_match_whole_words_only(self):
+        self.assertTrue(make_short._has_brand_word({"alt": "HEAD tennis racket on court"}))
+        self.assertFalse(make_short._has_brand_word({"alt": "athlete with a headband running"}))
+        self.assertTrue(make_short._is_object_only({"alt": "rackets stacked in a shop"}))
+        self.assertTrue(make_short._has_action_word({"alt": "player serving on court"}))
+        self.assertFalse(make_short._has_action_word({"alt": "empty court at dawn"}))
+
+    def test_body_cuts_alternate_between_two_photos(self):
+        """본론 컷은 사진 두 장을 번갈아 쓴다(5초마다 한 번 전환, 사진은 세 장).
+
+        2026-12-13 본론 15초가 같은 사진 위에서 떨춰 보이던 문제(REPORT 3-1 (c)).
+        """
         def fake_search(query, count=4, timeout=15):
             return [self._photo("https://img/" + query.replace(" ", "-") + ".jpg",
                                 alt=query + " athlete training")]
@@ -765,13 +800,22 @@ class PhotoSelectionTests(unittest.TestCase):
                  "queries": ["boxing gym %d" % index for index in range(1, 8)]})
         self.assertEqual(len(photos), 3)
         self.assertIs(make_short.beat_photo(photos, "body_1"), photos[1])
-        self.assertIs(make_short.beat_photo(photos, "body_4"), photos[1])
+        self.assertIs(make_short.beat_photo(photos, "body_2"), photos[2])
+        self.assertIs(make_short.beat_photo(photos, "body_3"), photos[1])
+        self.assertIs(make_short.beat_photo(photos, "body_4"), photos[2])
+        self.assertIs(make_short.beat_photo(photos, "kill"), photos[2])
         self.assertIs(make_short.beat_photo(photos, "linger"), photos[2])
+        self.assertEqual(
+            [make_short.photo_index(beat) for beat in ("body_1", "body_2", "body_3")],
+            [1, 2, 1])
         segments = make_short.photo_segments(beats)
-        self.assertEqual([slot for slot, _, _ in segments], ["intro", "body", "outro"])
-        self.assertEqual(segments[1], ("body", 1, 4))
+        self.assertEqual([name for name, _, _ in segments],
+                         ["intro", "body#2", "body#3", "body#2", "body#3"])
+        self.assertEqual(segments[1], ("body#2", 1, 1))
+        # 같은 사진이 이어지는 kill·linger 는 본론 마지막 구간에 묶인다.
+        self.assertEqual(segments[-1], ("body#3", 4, 6))
 
-    def test_the_three_photo_segments_still_cover_the_whole_timeline(self):
+    def test_the_photo_segments_still_cover_the_whole_timeline(self):
         beats = ("intro", "body_1", "body_2", "body_3", "body_4", "kill", "linger")
         total = make_short.scene_total(beats)
         segments = make_short.photo_segments(beats)
@@ -779,7 +823,7 @@ class PhotoSelectionTests(unittest.TestCase):
         lengths = make_short.segment_seconds(seconds, segments)
         self.assertAlmostEqual(sum(lengths), total, places=3)
         durations = make_short.clip_durations(lengths)
-        self.assertEqual(len(durations), 3)
+        self.assertEqual(len(durations), len(segments))
         covered = sum(durations) - make_short.ACT_GAP * (len(durations) - 1)
         self.assertAlmostEqual(covered, total, places=3)
 
@@ -1287,6 +1331,17 @@ class ClaudeScriptTests(unittest.TestCase):
             self.assertIn(word, system)
         # 옛 고정 6컷 문구는 남아 있지 않다.
         self.assertNotIn("'6 컷 구성", system)
+
+    def test_system_prompt_bans_english_word_order_and_flat_cliches(self):
+        """영어 어순 직역('제대로 되다')과 상투 문장을 자체 검수에서 막는다(REPORT 3-1 (a)(b))."""
+        system = make_short.CLAUDE_SYSTEM_PROMPT
+        self.assertIn("영어 어순을 옮기지 않는다", system)
+        self.assertIn("제대로 해낼 때까지", system)
+        self.assertIn("가장 강한 사람이 아니라", system)
+        self.assertIn("포기할 이유가 백 가지여도", system)
+        # 새 7번 항목과 기존 금지 단어 검사(8번)가 함께 남아 있다.
+        self.assertIn("7. 아래 상투 문장으로 맺지 않았는가", system)
+        self.assertIn("8. 아래 절대 금지 단어가", system)
 
     def test_the_system_prompt_keeps_the_ban_for_a_month_and_both_spellings(self):
         system = make_short.CLAUDE_SYSTEM_PROMPT
