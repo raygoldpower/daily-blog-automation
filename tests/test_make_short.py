@@ -1342,6 +1342,8 @@ class ClaudeScriptTests(unittest.TestCase):
         # 새 7번 항목과 기존 금지 단어 검사(8번)가 함께 남아 있다.
         self.assertIn("7. 아래 상투 문장으로 맺지 않았는가", system)
         self.assertIn("8. 아래 절대 금지 단어가", system)
+        # 종목 말이 자막에 섞이는 것도 막는다(2026-12-13 NFL 편 kill 의 '허들').
+        self.assertIn("9. 자막에도 그 종목 말만", system)
 
     def test_the_system_prompt_keeps_the_ban_for_a_month_and_both_spellings(self):
         system = make_short.CLAUDE_SYSTEM_PROMPT
