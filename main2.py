@@ -66,6 +66,11 @@ MAX_IMAGES_PER_POST = 2
 # 무료 스톡 사진: 상업적 이용이 가능한 소스만, 글당 1~2장
 MAX_STOCK_IMAGES_PER_POST = 2
 
+# 본문 목표 분량(공백 포함, 해설 2단락 포함) — 679자 사실 요약으로 끝나던 문제(REPORT 3-4).
+# 미달은 발행을 막지 않고 [경고] 로그만 남긴다.
+MAIN2_MIN_CHARS = 900
+MAIN2_MAX_CHARS = 1200
+
 # 네이버 기사 본문에서 로고·아이콘·QR 등 본문과 무관한 이미지 제외
 IMAGE_SKIP_TOKENS = ("logo", "/icon", "QRCODE", "type=nf", "type=m", "spacer", "blank.gif", "btn_")
 
@@ -811,7 +816,11 @@ def build_story_prompt(facts, label, publisher="", emphasize_attribution=False):
         "6. 제목도 자극적·단정적 표현 없이 중립적으로 쓰고, 비공인 실명을 넣지 마세요.\n"
         "7. 글 중간에 자연스럽게 내용이 전환되는 지점에 [IMAGE_2] 태그를 한 줄로 넣으세요. (사진이 1장이면 생략)\n"
         "8. 이모티콘, 특수기호(###, ***, [ ]), 날짜 텍스트는 쓰지 마세요.\n"
-        "9. 2~3문장 단위로 단락을 나누고, 자연스러운 구어체 존댓말(~했습니다, ~입니다)을 쓰세요.\n\n"
+        "9. 2~3문장 단위로 단락을 나누고, 자연스러운 구어체 존댓말(~했습니다, ~입니다)을 쓰세요.\n"
+        "10. 본문은 공백 포함 900~1,200자로 씁니다. 사실을 한 줄씩 나열하는 요약문으로 끝내지 말고,\n"
+        "    마지막에 해설 두 단락을 반드시 넣으세요. 한 단락은 '맥락'(이 일이 나오게 된 배경과 지금까지의 흐름),\n"
+        "    다른 한 단락은 '앞으로 볼 점'(무엇을 지켜봐야 하는지)입니다. 두 단락은 각각 3문장 이상으로 쓰고,\n"
+        "    사실 목록에 없는 수치나 전망을 단정하지 마세요.\n\n"
     )
     if emphasize_attribution or facts.get("allegations"):
         prompt += (
@@ -969,6 +978,10 @@ def generate_post():
     save_used_title(title)
     print("[완료] 제목: " + title)
     print("[완료] 글자수: " + str(len(body)) + "자")
+    # 최소 분량(900~1,200자) 미달은 발행을 막지 않고 로그로만 남긴다(REPORT 3-4).
+    if len(body) < MAIN2_MIN_CHARS:
+        print("[경고] 본문이 " + str(len(body)) + "자입니다 — 목표 " + str(MAIN2_MIN_CHARS)
+              + "~" + str(MAIN2_MAX_CHARS) + "자(해설 2단락 포함)")
 
     # 4단계: 상업적 이용 가능 무료 스톡 사진 1~2장 (실패하면 본문에 자체 제작 요약 카드만)
     queries = stock_query_chain(label, facts.get("stock_query", ""))
@@ -1340,7 +1353,9 @@ def post_to_blogger(post_data, retry=2):
                 "title": post_data["title"],
                 "content": body_html,
                 "labels": labels,
-                "status": "LIVE"
+                "status": "LIVE",
+                # 발행 시각을 한국시간으로 명시한다(API 기본값은 러너 UTC 기준 — 날짜가 하루 전으로 보였다).
+                "published": publish_gate.now_kst().isoformat(timespec="seconds"),
             }
             print("[라벨] " + ", ".join(labels))
             print("[시도 " + str(attempt) + "] " + post_data["title"])
