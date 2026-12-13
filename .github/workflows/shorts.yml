@@ -128,7 +128,7 @@ jobs:
             --quote-state assets/recent_quotes.txt \
             --privacy "$PRIVACY" --upload --reels --fb-reels --threads $FORCE_FLAG $DRY_FLAG 2>&1 | tee "$LOG"
           echo "## 쇼츠 결과" >> "$GITHUB_STEP_SUMMARY"
-          grep -E '^\[(AI|Slot|Quote|Upload|Reels|Facebook Reels|Threads|Done|Meta|BGM|Skip|State|Photo)\]' "$LOG" >> "$GITHUB_STEP_SUMMARY" || true
+          grep -E '^\[(AI|AI-B|Slot|Quote|Format|Script|Link|Upload|Reels|Facebook Reels|Threads|Done|Meta|BGM|Skip|State|Photo|Check)\]' "$LOG" >> "$GITHUB_STEP_SUMMARY" || true
           cat "downloads/short-${DAY}.json" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
           if [ -n "$DRY_FLAG" ]; then
             echo "" >> "$GITHUB_STEP_SUMMARY"
