@@ -1,7 +1,7 @@
 {
- "index_run": "2026-12-11",
+ "index_run": "2026-12-13",
  "result": "batch",
- "inspected": 1,
+ "inspected": 2,
  "failed": 0,
- "batch_size": 1
+ "batch_size": 2
 }
