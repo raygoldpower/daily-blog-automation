@@ -232,6 +232,20 @@ ACTION_WORDS = (
     "dribble", "dunk", "punch", "racing", "competing", "competition", "match",
     "practice", "warmup", "warm-up", "runner", "swimmer", "boxer", "cyclist",
     "sprinter", "rower", "climber", "goalie", "weightlifter", "player",
+    # 킬 컷(라켓을 쥔다·서브를 넣는다)처럼 '쥐고·던지고·휘두르는' 동작도 운동 장면이다.
+    "grip", "gripping", "holds", "holding", "serving", "serve", "swing",
+    "swinging", "throwing", "throw",
+)
+# 장비 진열 사진(라켓이 쌓인 매장, 운동화 선반)은 동작이 없어 배경으로 쓰지 않는다.
+# 2026-12-13 킬 컷에 Wilson·HEAD·Babolat 라켓 진열 사진이 깔린 문제(REPORT 3-1 (d)).
+OBJECT_ONLY_PHRASES = (
+    "rackets stacked", "rackets in a row", "rackets hanging", "equipment", "gear",
+    "shoes shelf", "balls basket", "trophy shelf",
+)
+# 상표가 크게 잡히는 사진은 쓰지 않는다(기준 v2 [4]). 낱말 단위로만 본다('headband' 는 통과).
+BRAND_WORDS = (
+    "wilson", "head", "babolat", "yonex", "nike", "adidas", "asics",
+    "prince", "dunlop",
 )
 # 배경 사진은 세 장만 쓴다 — intro 한 장 · 본론 전체 한 장 · kill/linger 한 장.
 # 자막 컷이 6~7개로 나뉘어도 배경이 계속 바뀌지 않아 차분하고, 스톡 크레딧도 세 줄이다.
@@ -1621,8 +1635,35 @@ def image_is_sports(image):
     return any(word in haystack for word in SPORT_WORDS)
 
 
+def _photo_haystack(image):
+    """사진 설명(alt·태그)을 낱말 단위 문자열로 — ' head ' 처럼 경계를 붙여 비교한다."""
+    return _words(str(image.get("alt") or "") + " " + str(image.get("tags") or ""))
+
+
+def _has_action_word(image):
+    """사진 설명에 운동 동작 낱말이 있는가(kill·linger 컷 필수 조건)."""
+    haystack = _photo_haystack(image)
+    return any((" " + word + " ") in haystack for word in ACTION_WORDS)
+
+
+def _is_object_only(image):
+    """장비만 늘어선 사진인가 — 라켓이 쌓인 매장, 운동화 선반, 트로피 진열 등."""
+    haystack = _photo_haystack(image)
+    return any((" " + phrase + " ") in haystack for phrase in OBJECT_ONLY_PHRASES)
+
+
+def _has_brand_word(image):
+    """상표가 설명에 찍혀 있는가(Wilson·HEAD·Babolat …). 낱말 단위로만 본다."""
+    haystack = _photo_haystack(image)
+    return any((" " + word + " ") in haystack for word in BRAND_WORDS)
+
+
 def photo_slot(beat):
-    """그 컷에 깔릴 배경 사진 자리 — intro · body(본론 전체) · outro(kill·linger)."""
+    """그 컷이 사진을 받아 오는 자리 — intro · body(본론) · outro(kill·linger).
+
+    사진은 이 세 자리에서 한 장씩, 모두 세 장을 찾는다(photo_slots).
+    화면에 어느 사진을 깔지는 photo_index 가 정한다.
+    """
     name = str(beat or "")
     if name == "intro":
         return "intro"
@@ -1631,8 +1672,28 @@ def photo_slot(beat):
     return "outro"
 
 
+def photo_index(beat):
+    """그 컷에 깔 사진 번호(photos 목록의 자리) — 본론 안에서 두 장을 번갈아 쓴다.
+
+    intro → 1번째(intro 사진) · body_1 → 2번째 · body_2 → 3번째 · body_3 → 2번째 ·
+    body_4 → 3번째 · kill·linger → 3번째. 본론 컷은 5초 안팎이라 사진도 5초에 한 번만
+    바뀌고, 한 영상에 쓰는 사진은 여전히 세 장이다.
+    2026-12-13 본론 15초가 같은 사진 위에서 멈춰 보이던 문제(REPORT 3-1 (c)).
+    """
+    name = str(beat or "")
+    if name == "intro":
+        return 0
+    if name.startswith("body_"):
+        try:
+            number = int(name.split("_", 1)[1])
+        except (IndexError, ValueError):
+            number = 1
+        return 1 if number % 2 else 2
+    return 2
+
+
 def photo_slots(beats):
-    """그 대본이 쓰는 사진 자리 목록(중복 없이, 컷 순서대로)."""
+    """그 대본이 사진을 찾아야 할 자리 목록(중복 없이, 컷 순서대로)."""
     slots = []
     for beat in beats or ():
         slot = photo_slot(beat)
@@ -1642,25 +1703,28 @@ def photo_slots(beats):
 
 
 def beat_photo(photos, beat):
-    """컷 하나에 깔 사진 — 세 장을 intro · 본론 전체 · kill/linger 에 나눠 쓴다."""
-    index = PHOTO_SLOT_ORDER.index(photo_slot(beat))
+    """컷 하나에 깔 사진 — photo_index 가 고른 자리의 사진."""
+    index = photo_index(beat)
     return photos[index] if 0 <= index < len(photos) else None
 
 
 def photo_segments(beats):
-    """[(사진 자리, 시작 컷, 끝 컷), ...] — 사진 한 장이 덮는 자막 컷 구간.
+    """[(사진 이름, 시작 컷, 끝 컷), ...] — 사진 한 장이 덮는 자막 컷 구간.
 
-    자막은 6~7컷으로 나뉘지만 이 구간은 셋이다. 구간마다 클립을 한 번만 만들어
-    같은 사진 위에서 줌이 끊기지 않고 이어지고(바뀌는 것은 자막뿐), 구간 사이에만
-    크로스페이드가 들어간다.
+    같은 사진이 이어지는 컷은 한 구간으로 묶어 클립을 한 번만 만든다(그 안에서는
+    줌이 끊기지 않고 바뀌는 것은 자막뿐). 본론에서 사진이 번갈아 바뀌므로 구간은
+    intro · 본론 컷 수만큼 · outro 로 늘어난다.
     """
     segments = []
+    keys = []
     for index, beat in enumerate(beats or ()):
-        slot = photo_slot(beat)
-        if segments and segments[-1][0] == slot:
-            segments[-1] = (slot, segments[-1][1], index)
+        key = photo_index(beat)
+        if segments and keys[-1] == key:
+            segments[-1] = (segments[-1][0], segments[-1][1], index)
         else:
-            segments.append((slot, index, index))
+            label = photo_slot(beat) + ("#%d" % (key + 1) if key else "")
+            segments.append((label, index, index))
+            keys.append(key)
     return segments
 
 
@@ -1737,15 +1801,20 @@ def _photo_fits_sport(image, wanted):
     return bool(wanted & shown) if shown else True
 
 
-def _sporty_candidate(images, candidate, used, wanted=()):
+def _sporty_candidate(images, candidate, used, wanted=(), require_action=False):
     """후보 목록에서 그 자리에 쓸 사진을 고른다(검색어와 맞물리는 것 → 운동 장면).
 
     (관련 사진, 예비 운동 사진) 두 값을 돌려준다. wanted 는 그 대본의 종목 집합으로,
-    다른 종목을 달고 있는 사진은 후보에서 뺀다.
+    다른 종목을 달고 있는 사진은 후보에서 뺀다. 장비 진열 사진·상표 노출 사진은
+    어느 자리에도 쓰지 않고, require_action 이면 운동 동작 낱말이 있는 사진만 쓴다
+    (kill·linger 컷).
     """
     fresh = [item for item in images
              if item.get("url") and item["url"] not in used
-             and _photo_fits_sport(item, wanted)]
+             and not _is_object_only(item)
+             and not _has_brand_word(item)
+             and _photo_fits_sport(item, wanted)
+             and (not require_action or _has_action_word(item))]
     related = [item for item in fresh
                if image_matches_query(item, candidate) and image_is_sports(item)]
     sporty = [item for item in fresh if image_is_sports(item)]
@@ -1828,10 +1897,12 @@ def prepare_act_photos(script, timeout=25, queries=None):
             ACT_FALLBACK_QUERIES[index % len(ACT_FALLBACK_QUERIES)])
             if candidate not in own_chain]
         image, fallback = None, None
+        # kill·linger 컷은 '동작하는' 사진만 깐다(장비 진열·상표 사진 금지).
+        need_action = slot == "outro"
         for candidate in own_chain + spare_chain:
             found, sporty = _sporty_candidate(
                 search_stock_photos(candidate, 4, timeout=timeout),
-                candidate, used, wanted=wanted)
+                candidate, used, wanted=wanted, require_action=need_action)
             if found:
                 image = found
                 break
@@ -1842,7 +1913,7 @@ def prepare_act_photos(script, timeout=25, queries=None):
             for candidate in own_chain + spare_chain:
                 found, sporty = _sporty_candidate(
                     _search_stock_more(candidate, 4, timeout),
-                    candidate, used, wanted=wanted)
+                    candidate, used, wanted=wanted, require_action=need_action)
                 if found:
                     image = found
                     break
@@ -2286,6 +2357,22 @@ def youtube_title(script, limit=95):
 DISCLAIMER = "※ 일반적인 운동 정보이며 의학적 판단을 대신하지 않습니다."
 # 설명란 마지막 조용한 연결 한 줄 (기준 v2 [3]). 노골적인 링크 노출은 하지 않는다.
 PROFILE_LINK_LINE = "자세한 제품 정보는 프로필 링크에서 확인해 주세요."
+# 숏폼 유입을 블로그·자사몰과 구분해 재기 위한 추적값(기준 v2 [5]).
+# 채널·인스타 프로필의 대표 링크 주소에 이 값을 붙인다(설명란에 링크를 늘어놓지는 않는다).
+PROFILE_LINK_UTM = "utm_source=shorts&utm_medium=social&utm_campaign=shorts-profile"
+
+
+def tracked_profile_url(base=None):
+    """프로필 대표 링크 주소에 숏폼 UTM 을 붙인다. 기준 주소가 없으면 빈 문자열.
+
+    주소는 저장소 환경변수 SHORTS_PROFILE_URL 로 넣는다
+    (예: https://reviewrotalk001.cafe24.com).
+    """
+    base = str(base or os.environ.get("SHORTS_PROFILE_URL") or "").strip()
+    if not base:
+        return ""
+    joiner = "&" if "?" in base else "?"
+    return base + joiner + PROFILE_LINK_UTM
 
 
 def caption_answer_block(script):
@@ -3124,6 +3211,9 @@ story 는 본론 컷을 묶은 목록이다. 컷 수만큼 묶어 낸다(아래 
 
 [길이 규칙 — 화면에 그대로 올라간다. 넘기면 다시 써야 한다]
 - ko: 공백 포함 85자 이내. 17자 안팎에서 끊어 읽어도 자연스러운 문장.
+- ko 는 영어 어순을 옮기지 않는다. 'get it right'를 '제대로 되다'로 옮기면 뜻이 흐려진다
+  → '제대로 해낼 때까지'. 동사구는 한국인이 실제로 쓰는 말로 다시 쓴다.
+  (예: "Champions keep playing until they get it right." → "챔피언은 제대로 해낼 때까지 계속 친다.")
 - story: 컷 묶음 목록. 3~4묶음, 묶음마다 2줄(필요한 컷만 3줄), 전체 6~8줄.
   한 줄 공백 포함 24자 이내. 글자 수를 맞추려고 문장을 토막 내지 말고, 길면 컷을 하나 더 만든다.
 - kill: 2~3줄. 한 줄 공백 포함 22자 이내. 온전한 문장으로 끝난다("~합니다." "~됩니다.").
@@ -3156,7 +3246,11 @@ JSON 을 쓰기 전에 대본을 처음부터 소리 내어 읽어 보고, 아�
 4. 화면에 올렸을 때(24자·22자) 뜻이 잘리지 않는가?
 5. 마지막 kill 이 시청자에게 하는 응원으로 자연스럽게 맺히는가?
 6. 검색어 6~7개가 모두 같은 종목 낱말을 갖고 있는가(다른 종목이 섞이지 않았는가)?
-7. 아래 절대 금지 단어가 제목·자막·키워드 어디에도 없는가? 명언 원문에 그 단어가 있어도
+7. 아래 상투 문장으로 맺지 않았는가? — '가장 강한 사람이 아니라 가장 오래 버틴 사람',
+   '포기할 이유가 백 가지여도', '최선을 다하자', '끝이 아니라 시작이다'.
+   뜻은 살리되 그 종목·그 장면에만 있는 구체적 동작(예: '타이브레이크 5-5에서 첫 서브를 다시 넣는다')으로
+   다시 쓴다. 이런 문장이 kill 에 올라오면 그 컷을 처음부터 새로 쓴다.
+8. 아래 절대 금지 단어가 제목·자막·키워드 어디에도 없는가? 명언 원문에 그 단어가 있어도
    번역·연출 문구에서는 다른 말로 풀어 쓴다. 그런 명언은 아예 고르지 않는 편이 좋다.
 검수를 마친 최종 JSON 하나만 출력한다.
 
@@ -4434,6 +4528,51 @@ def _try_threads_video(video_path, caption):
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
+def log_script_cuts(script, total=None):
+    """대본 6~7컷 문구를 로그에 남긴다(검사기 check_short.py --script 가 읽을 수 있게).
+
+    2026-12-13 meta json 에 본론·킬 문구가 없어 발행 뒤 검수가 불가능했던 문제(REPORT 3-1 (e)).
+    """
+    for layer in act_layers(script, total):
+        lines = layer.get("quote_lines") or layer.get("lines") or []
+        text = " / ".join(str(line).strip() for line in lines if str(line).strip())
+        if text:
+            print("[Script] %s: %s" % (layer["name"], text), flush=True)
+
+
+def publish_check(video_path, script_path, timeout=300):
+    """발행 직전 검사기(check_short.py)를 경고 모드로 돌린다(기준 v2 [4], REPORT 3-2).
+
+    저장소 scripts/check_short.py 가 있으면 만든 영상·대본 json 을 검사한다.
+    불합격이어도 이번 발행을 막지 않는다 — 2주 로그로 오탐을 본 뒤 차단(종료코드 1)으로 바꾼다.
+    검사기가 없거나 실행에 실패하면 로그만 남기고 그대로 진행한다.
+    """
+    if os.environ.get("SHORTS_SKIP_PUBLISH_CHECK", "").strip().lower() in ("1", "true", "yes"):
+        print("[Check] 건너뜀 (SHORTS_SKIP_PUBLISH_CHECK=1)", flush=True)
+        return None
+    here = os.path.dirname(os.path.abspath(__file__))
+    checker = os.path.join(here, "scripts", "check_short.py")
+    if not (os.path.isfile(checker) and os.path.isfile(video_path)):
+        print("[Check] 검사기(scripts/check_short.py) 또는 영상 파일이 없어 검사를 건너뜁니다",
+              flush=True)
+        return None
+    report = os.path.splitext(video_path)[0] + "-report.txt"
+    command = [sys.executable, checker, video_path, "--out", report]
+    if script_path and os.path.isfile(script_path):
+        command += ["--script", script_path]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    except Exception as exc:  # noqa: BLE001 - 검사 실패로 발행을 막지 않는다
+        print("[Check] 검사기 실행 실패(발행은 계속합니다): " + _short_error(exc), flush=True)
+        return None
+    lines = [line for line in (result.stdout or "").splitlines() if line.strip()]
+    for line in lines[-12:]:
+        print("[Check] " + line, flush=True)
+    print("[Check] 종료 코드 %d · 리포트 %s (경고 모드 — 이번 발행을 막지 않습니다)"
+          % (result.returncode, report), flush=True)
+    return report
+
+
 def render(script, out_path, workdir, total=None, bgm=None,
            bgm_volume=DEFAULT_BGM_VOLUME, photos=None, preview=None):
     """명언 하나를 이 대본의 컷 수(6~7컷) 세로 영상으로 만든다(나레이션 없음, BGM만).
@@ -4632,6 +4771,11 @@ def main(argv=None):
     print("[Quote] %s — %s (%s)" % (script.get("title") or "",
                                     script.get("author") or "",
                                     script.get("mood_label") or ""))
+    # 컷문을 로그·meta 에 남긴다 — 발행 뒤에 검사기가 같은 문구로 검수할 수 있게.
+    log_script_cuts(script, total)
+    profile_url = tracked_profile_url()
+    if profile_url:
+        print("[Link] 프로필 대표 링크: " + profile_url, flush=True)
 
     bgm = None if args.no_bgm else resolve_local_image(args.bgm or script.get("bgm") or "")
     if not args.no_bgm and not bgm:
@@ -4690,6 +4834,9 @@ def main(argv=None):
                    "bgm": script.get("bgm", ""),
                    "keywords": script.get("keywords", []),
                    "tags": script.get("tags", []), "queries": script.get("queries", []),
+                   "body_lines": script.get("body_lines", []),
+                   "kill": script.get("kill_lines", []),
+                   "screen_lines": script.get("quote_lines", []),
                    "seconds": total, "beats": list(beats),
                    "beat_seconds": act_seconds(total, weights),
                    "beat_windows": act_windows(total, weights),
@@ -4698,6 +4845,8 @@ def main(argv=None):
     print("[Meta] " + meta_path)
 
     if args.upload:
+        # 발행 직전 기계 검사(경고 모드) — 기준 v2 [4]. 실패해도 발행은 막지 않는다.
+        publish_check(out_path, meta_path)
         url, data = upload_video(out_path, title, caption,
                                  script.get("tags", []), privacy=args.privacy)
         print("[Upload] " + url + " (" + data["status"]["privacyStatus"] + ")")

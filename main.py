@@ -765,10 +765,11 @@ def generate_topic_with_llm(existing_titles):
 
 BODY_MIN_CHARS = 1800
 BODY_MAX_CHARS = 2800
-# The prompt asks for 1,800~2,800 chars (기준 v2). A finished piece inside this
-# slightly wider band is accepted; outside it the piece is rewritten once and,
-# if it still misses, regenerated once and then NOT published (see generate_post).
-BODY_ACCEPT_MIN = 1650
+# The prompt asks for 2,300~2,600 chars with 1,800~2,800 allowed (기준 v2).
+# A finished piece inside this slightly wider band is accepted; outside it the piece
+# is rewritten once and, if it still misses, regenerated once and then NOT published.
+# 허용 하한은 v2 밴드 그대로 1,800자 — 하한에 딱 맞춘 짧은 글을 막는다(REPORT 3-3 (c)).
+BODY_ACCEPT_MIN = 1800
 BODY_ACCEPT_MAX = 3050
 BODY_MARKER_RE = re.compile(r"\[(?:/?)(?:KEY|TABLE_START|TABLE_END|SUMMARY_START|SUMMARY_END)\]")
 
@@ -882,9 +883,9 @@ def build_article_prompt(topic):
         "숫자를 넣되 널리 알려진 범위만 '보통', '대략'으로 쓰고 연구 이름·논문·통계 수치를 지어내지 않습니다.\n"
         "7) ## 10초 자가 체크\n"
         "   '☐ '로 시작하는 한 줄과, 그 체크가 왜 의미 있는지 1~2문장.\n"
-        "8) [SUMMARY_START] 세 줄(각 60자 이내) [SUMMARY_END]\n\n"
+        "8) [SUMMARY_START] 세 줄(각 60자 이내, 마지막 줄은 '내일 무엇을 하면 되는지' 한 줄) [SUMMARY_END]\n\n"
         "## 분량(반드시 지킬 것)\n"
-        "- 본문 전체(소제목·표·체크 포함): 공백 포함 1,800~2,800자.\n"
+        "- 본문 전체: 목표 2,300~2,600자(허용 1,800~2,800자). 하한에 맞춘 짧은 글은 반려됩니다.\n"
         "- 문단은 2~3문장. 네 문장 넘게 이어 붙이지 않습니다.\n"
         "- 도입부 채우기, 하려는 말 미리 요약하기, '오늘날 ~한 시대에' 같은 상투구 금지.\n\n"
         "## 말투\n"
@@ -893,6 +894,10 @@ def build_article_prompt(topic):
         "- 괄호 안 영문 표기 금지. '어깨 외회전(external rotation)' 대신 '어깨 바깥 돌림'처럼 한국어 일상어로 씁니다.\n"
         "- 같은 원리를 다른 문장으로 두 번 설명하지 않습니다. 각 소제목은 새 정보만 담고, "
         "요약은 본문을 다시 옮겨 적지 않습니다.\n"
+        "- 도입의 결론 팩트와 [KEY] 문장은 서로 다른 내용이어야 합니다([KEY]는 원리를 한 문장으로 "
+        "압축한 것이고, 도입 팩트를 다시 쓰는 자리가 아닙니다).\n"
+        "- '자주 하는 실수'는 원리 설명을 되풀이하지 말고, 오늘 바로 고칠 수 있는 행동(각도·횟수·순서)만 씁니다.\n"
+        "- 3줄 요약의 마지막 줄은 요약이 아니라 '내일 무엇을 하면 되는지' 한 줄로 맺습니다.\n"
         "- '~입니다'로 끝나는 문장을 세 번 연달아 쓰지 말고 문장 길이를 섞습니다.\n"
         "- 광고 문구 금지: '지금 끝낼게요', '알려드립니다', '하나로 정리해 드립니다' 같은 말로 독자를 끌지 않습니다.\n"
         "- 영어를 그대로 옮긴 말('근단백질')보다 풀어 쓴 말('근육 단백질')을 씁니다.\n\n"
@@ -905,8 +910,9 @@ def build_article_prompt(topic):
         "- 이모지, 번호 소제목, '[🦴 ...]' 같은 괄호 소제목 금지.\n"
         "- " + BANNED_WORDS_RULE + "\n"
         "- 이미지에 대해 설명하거나 요청하지 않습니다. 이미지는 따로 1장 붙습니다.\n\n"
-        "핵심 검색어('" + topic.get("keyword", "") + "')를 첫 두 문장 안에 한 번, "
-        "소제목 한 곳에 한 번 자연스럽게 넣습니다.\n\n"
+        "핵심 검색어('" + topic.get("keyword", "") + "')는 첫 두 문장 안에 한 번, "
+        "'이론이 운동이 되는 지점' 문단의 첫 문장에 한 번 넣습니다. "
+        "소제목 문구는 위에 적힌 그대로 쓰고 검색어를 소제목에 끼워 넣지 않습니다.\n\n"
         "카테고리: " + topic.get("sport", "생활 통증") + "\n\n"
         "출력 형식(정확히 이대로):\n"
         "Title: (검색에 잘 걸리는 한국어 제목, 45자 이내, 핵심 검색어 포함)\n"
@@ -1003,6 +1009,7 @@ def validate_post(title, body, topic):
 
 # 글 끝 관련 제품 연결 (기준 v2 [2]): 주제와 관련된 제품이 있을 때만,
 # 광고 문구 없이 제품명과 자사몰 링크만 담백하게 적는다.
+# 850원 인솔(51)은 뺐다 — 발바닥·아치 같은 전문 글 끝에 붙으면 글의 신뢰도를 깎는다(REPORT 3-3 (e)).
 # 상품번호는 Cafe24 스토어(reviewrotalk001) 기준. URL 패턴은 카페24 표준
 # /product/detail.html?product_no=N 이며, 스토어프론트는 크롤러를 막아
 # 이 환경에서는 직접 열어 확인하지 못했다. 상품이 바뀌면 여기만 고친다.
@@ -1011,9 +1018,19 @@ RELATED_PRODUCTS = (
     # (주제에서 찾을 낱말, 제품명, 상품번호)
     (("발목",), "유엠스포츠 프로 테이핑 발목보호대 UM-100/110", 153),
     (("무릎",), "유엠스포츠 Triple-Lock PRO 무릎보호대", 115),
-    (("발바닥", "족저", "아치", "뒤꿈치", "인솔"),
-     "유엠스포츠 맞춤 3D 인솔", 51),
 )
+
+
+def related_product_url(product_no, day=None):
+    """자사몰 상품 링크 + UTM — 글별 유입·자사몰 클릭을 재기 위한 표식(기준 v2 [5]).
+
+    utm_campaign 은 상품번호와 발행일로 만든다(예: blog1-153-20261213).
+    한 달 뒤 Search Console·카페24 유입 통계에서 어느 글이 클릭을 만들었는지 가린다.
+    """
+    day = day or publish_gate.now_kst().date()
+    return (STORE_BASE_URL + "/product/detail.html?product_no=" + str(product_no)
+            + "&utm_source=blog1&utm_medium=post&utm_campaign=blog1-"
+            + str(product_no) + "-" + day.strftime("%Y%m%d"))
 
 
 def related_product(topic):
@@ -1023,9 +1040,7 @@ def related_product(topic):
                         ("area", "title", "keyword", "signal"))
     for words, name, product_no in RELATED_PRODUCTS:
         if any(word in haystack for word in words):
-            return {"name": name,
-                    "url": STORE_BASE_URL + "/product/detail.html?product_no="
-                           + str(product_no)}
+            return {"name": name, "url": related_product_url(product_no)}
     return None
 
 
@@ -1790,7 +1805,10 @@ def post_to_blogger(post_data, images, retry=2):
                 "title": post_data["title"],
                 "content": body_html,
                 "labels": labels,
-                "status": "LIVE"
+                "status": "LIVE",
+                # 발행 시각을 한국시간으로 명시한다. API 기본값은 러너(UTC) 기준이라
+                # 날짜가 하루 전으로 보이는 일이 있었다(REPORT 3-5).
+                "published": publish_gate.now_kst().isoformat(timespec="seconds"),
             }
             print("[Attempt " + str(attempt) + "] Title: " + post_data["title"])
             response = requests.post(url, headers=headers, json=payload, timeout=30)
