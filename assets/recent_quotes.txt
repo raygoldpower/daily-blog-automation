@@ -1,4 +1,5 @@
 # 최근 사용한 명언 (최신이 위) — 날짜 · id · 인물 · 분위기 · 영상 URL · 슬롯 · 영문명 · 제목 · 형식(A 명언/B 실용 정보)
+2026-12-13	ai-practical-20261213-evening	유엠스포츠	quiet_grit	https://youtu.be/5HneWLzNAq8	evening		달리기 후 종아리 뭉침, 순서 문제였습니다	B
 2026-12-13	ai-20261213-morning	빌리 진 킹	quiet_grit	https://youtu.be/RNl3nzVCRyI	morning	Billie Jean King	될 때까지 멈추지 않는 사람	A
 2026-12-12	ai-20261212-morning	알베르트 카뮈	quiet_grit	https://youtu.be/Rm_egjzRkF4	morning	Albert Camus	한겨울에도 꺾이지 않는 여름
 2026-12-11	ai-20261211-morning	테오도어 루스벨트	epic_orchestra	https://youtu.be/k8AxA_KcB2c	morning	Theodore Roosevelt	경기장 안에 서는 사람이 이긴다
