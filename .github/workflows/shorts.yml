@@ -85,7 +85,10 @@ jobs:
           sudo apt-get install -y -qq ffmpeg fonts-noto-cjk
 
       - name: Install Python packages
-        run: pip install --quiet requests pillow
+        run: |
+          pip install --quiet requests pillow
+          # 검사기(check_short.py)의 단색 배경 검사에 numpy가 필요하다. 없어도 검사는 돌지만 그 항목만 빠진다.
+          pip install --quiet numpy || echo "numpy 설치 실패 — 단색 배경 검사는 확인불가로 남습니다"
 
       - name: Render short and upload (public)
         env:
