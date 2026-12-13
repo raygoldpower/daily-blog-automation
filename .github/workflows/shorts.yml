@@ -136,6 +136,28 @@ jobs:
             sed -n '/^{/,$p' "$LOG" >> "$GITHUB_STEP_SUMMARY" || true
           fi
 
+      # 발행 전 기계 검사(경고 모드) — 기준 v2 [4]. make_short.py 가 업로드 직전에
+      # scripts/check_short.py 를 돌려 리포트를 남긴다. 여기서는 그 리포트를 실행 요약에 붙이고,
+      # 리포트가 없을 때(예전 코드 경로)한 번 더 돌린다. 불합격이어도 발행을 막지 않는다(|| true).
+      - name: 쇼츠 발행 전 검사(경고만)
+        if: always()
+        run: |
+          DAY="$(TZ=Asia/Seoul date +%F)"
+          VIDEO="downloads/short-${DAY}.mp4"
+          REPORT="downloads/short-${DAY}-report.txt"
+          if [ ! -f "$VIDEO" ]; then
+            echo "검사할 영상이 없습니다(대본만 뽑은 실행이거나 렌더 실패) — 검사를 건너뜁니다"
+            exit 0
+          fi
+          if [ ! -f "$REPORT" ]; then
+            python3 scripts/check_short.py "$VIDEO" --script "downloads/short-${DAY}.json" \
+              --out "$REPORT" || true
+          fi
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "## 쇼츠 발행 전 검사 (경고 모드 — 발행을 막지 않음)" >> "$GITHUB_STEP_SUMMARY"
+          cat "$REPORT" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo "리포트 파일이 없습니다" >> "$GITHUB_STEP_SUMMARY"
+          grep -E '^\[(Check|Script)\]' "downloads/short-${DAY}.log" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+
       # 업로드 성공으로 최근 명언 기록(날짜·슬롯)이 바뀌었으면 저장소에 남긴다.
       - name: Commit the quote history (state file)
         run: |
