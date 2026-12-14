@@ -153,10 +153,20 @@ BUILD_MAX_FONT, BUILD_MIN_FONT = 74, 42
 # 긴 줄도 좌우 여백 안에서 잘리지 않도록 최소 크기의 여유를 둔다.
 KILL_MAX_FONT, KILL_MIN_FONT = 96, 34
 BODY_MAX_FONT, BODY_MIN_FONT = 54, 32   # 본론 한 줄 24자까지 여백 안에 들어간다
-SCREEN_CENTER_Y = 0.50   # 모든 컷 자막 블록 중심(화면 높이 비율) — 쇼츠 하단 UI 위
+# 상단 고정 제목(2026-12-13 레퍼런스: '불평만 하던 내가 / 생각을 바꾼 영상')이 화면 위를
+# 차지하므로 본문 자막 중심은 50% → 54%로 내려 두 블록이 겹치지 않게 한다.
+SCREEN_CENTER_Y = 0.54   # 모든 컷 자막 블록 중심(화면 높이 비율) — 쇼츠 하단 UI 위
 QUOTE_CENTER_Y = SCREEN_CENTER_Y   # intro 명언 블록 중심
 KILL_CENTER_Y = SCREEN_CENTER_Y    # kill 자막 블록 중심
 INTRO_CENTER_Y = SCREEN_CENTER_Y   # intro: 인물 소개 자막 블록 중심
+# 영상 끝까지 붙어 있는 2줄 훅 제목(상단 안전 영역). 1줄 흰색 + 2줄 밝은 시안, 각 줄 8~12자.
+PINNED_TITLE_CENTER_Y = 0.155       # 상단 제목 블록 중심(화면 높이 비율)
+PINNED_TITLE_MAX_LINES = 2
+PINNED_TITLE_LINE_CHARS = 12        # 한 줄 공백 포함 12자 — 이보다 길면 두 줄이 넘친다
+PINNED_TITLE_MIN_CHARS = 5          # 한 줄 5자 미만이면 제목으로 읽히지 않는다
+PINNED_TITLE_MAX_FONT, PINNED_TITLE_MIN_FONT = 64, 40
+PINNED_TITLE_ACCENT = (92, 219, 255, 255)   # 밝은 시안 — 둘째 줄 강조
+PINNED_TITLE_FADE = (0.30, 0.5)             # (인트로 뒤 시작 초, 페이드 길이)
 INTRO_QUOTE_MAX_FONT, INTRO_QUOTE_MIN_FONT = 48, 34   # intro 명언 줄 크기
 SAFE_MARGIN_X = 140      # 좌우 안전 여백(px) — 우측 쇼츠 아이콘 영역을 침범하지 않는다
 EYEBROW_SIZE, SUB_SIZE = 30, 33
@@ -1223,7 +1233,7 @@ def _partition(units, lines, max_chars):
                 cost = (current - target) ** 2
                 # "시작하지 / 못하는", "할 수 / 있다"처럼 말이 끊기는 자리를 피한다.
                 next_unit = units[end] if end < count else ""
-                if next_unit.startswith(("못하", "않", "것이", "것은", "줄", "듯", "데",
+                if next_unit.startswith(("못하", "않", "아니", "것이", "것은", "줄", "듯", "데",
                                          "이상", "대한", "위한", "관한", "같은", "통한")) \
                         or units[end - 1].endswith(("할", "될", "인", "ㄹ")):
                     cost += 2500
@@ -2121,6 +2131,7 @@ def script_banned_words(source):
         source.get("answer"), source.get("pose"), source.get("muscles"),
         source.get("context"), source.get("keywords"), source.get("tags"),
         source.get("author"), source.get("role"),
+        source.get("hook_lines"), source.get("hook"),
     )
 
 
@@ -2239,6 +2250,8 @@ def quote_script(quote):
         "quote": quote.get("ko", ""),
         "screen": build,
         "build": build,
+        # 상단 고정 제목(AI가 쓴 두 줄 훅). 없으면 그릴 때 이미 있는 문구에서 뽑는다.
+        "hook_lines": _pinned_given(quote),
         "story": _normalize_space(" ".join(story_lines)),
         "kill": kill,
         "build_lines": list(build_lines),
@@ -2322,6 +2335,8 @@ def load_script(path):
     data["quote_lines"] = data["build_lines"]
     data["part1_lines"] = data["build_lines"]
     data["part2_lines"] = data["kill_lines"]
+    # --script 로 직접 적은 훅(hook / hook_lines)이 있으면 그대로 쓴다.
+    data["hook_lines"] = _pinned_given(data)
     data.setdefault("format", "B" if str(data.get("answer") or "").strip() else "A")
     data.setdefault("quote", data["screen"])
     data.setdefault("title", _normalize_space(data["kill"] or data["screen"]))
@@ -2490,20 +2505,47 @@ def _load_font(size):
     return ImageFont.truetype(path, size)
 
 
-def _draw_tracked(draw, center_x, center_y, text, font, fill, tracking=0.0):
+def _draw_tracked(draw, center_x, center_y, text, font, fill, tracking=0.0,
+                  stroke_width=0, stroke_fill=None):
     """자간(tracking)을 직접 적용해 가운데 정렬로 한 줄을 그린다."""
     widths = [draw.textlength(char, font=font) for char in text]
     total = sum(widths) + tracking * max(len(text) - 1, 0)
     x = center_x - total / 2
     for char, width in zip(text, widths):
-        draw.text((x, center_y), char, font=font, fill=fill, anchor="lm")
+        draw.text((x, center_y), char, font=font, fill=fill, anchor="lm",
+                  stroke_width=stroke_width, stroke_fill=stroke_fill)
         x += width + tracking
     return total
+
+
+def _line_color(value, default=(255, 255, 255, 255)):
+    """줄별 글자 색 — (r, g, b[, a]) 튜플 또는 '#RRGGBB'/'#RRGGBBAA' 문자열."""
+    if not value:
+        return default
+    if isinstance(value, str):
+        text = value.strip().lstrip("#")
+        if len(text) not in (6, 8):
+            return default
+        try:
+            parts = [int(text[index:index + 2], 16) for index in range(0, len(text), 2)]
+        except ValueError:
+            return default
+    else:
+        try:
+            parts = [int(part) for part in value]
+        except (TypeError, ValueError):
+            return default
+    if len(parts) == 3:
+        parts.append(255)
+    if len(parts) < 3:
+        return default
+    return tuple(max(0, min(255, part)) for part in parts[:4])
 
 
 def render_overlay(layer, out_path, width=WIDTH, height=HEIGHT):
     """자막 한 장(투명 PNG). layer = lines · eyebrow · sub · watermark · center · 크기 범위.
 
+    line_colors 로 줄마다 색을 따로 줄 수 있다(상단 고정 제목: 1줄 흰색, 2줄 시안).
     저장소에 동봉한 Pretendard ExtraBold로 그리므로 로컬과 GitHub Actions가 같은
     글자를 쓰고, 그림자는 PIL 가우시안 블러로 부드럽게 깐다.
     watermark(@umsportskorea)는 글자 블록과 무관하게 오른쪽 아래에 작게 그린다.
@@ -2511,6 +2553,7 @@ def render_overlay(layer, out_path, width=WIDTH, height=HEIGHT):
     from PIL import Image, ImageDraw, ImageFilter
 
     lines = [str(line).strip() for line in layer.get("lines") or [] if str(line).strip()]
+    line_colors = [_line_color(value) for value in (layer.get("line_colors") or [])]
     quote_lines = [str(line).strip() for line in layer.get("quote_lines") or []
                    if str(line).strip()]
     eyebrow = str(layer.get("eyebrow") or "").strip()
@@ -2535,7 +2578,8 @@ def render_overlay(layer, out_path, width=WIDTH, height=HEIGHT):
                      (255, 255, 255, 205), 7.0, 0, EYEBROW_SIZE))
     for index, line in enumerate(lines):
         gap = (26 if eyebrow else 0) if index == 0 else leading - size
-        rows.append((line, font, (255, 255, 255, 255), tracking, gap, size))
+        color = line_colors[index] if index < len(line_colors) else (255, 255, 255, 255)
+        rows.append((line, font, color, tracking, gap, size))
     if quote_lines:
         quote_size = fit_font_size(
             quote_lines, width=width - 2 * SAFE_MARGIN_X,
@@ -2559,6 +2603,9 @@ def render_overlay(layer, out_path, width=WIDTH, height=HEIGHT):
     shadow = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(layer_image)
     shadow_draw = ImageDraw.Draw(shadow)
+    # 밝은 사진 위에서도 읽히도록 글자 테두리를 두를 수 있다(상단 고정 제목).
+    stroke = max(0, int(layer.get("stroke") or 0))
+    stroke_fill = _line_color(layer.get("stroke_color"), (0, 0, 0, 130)) if stroke else None
 
     # 글자 뒤에 옅고 부드러운 어둠막을 깐다(밝은 사진 위에서도 읽히게).
     if layer.get("scrim") and rows:
@@ -2571,7 +2618,9 @@ def render_overlay(layer, out_path, width=WIDTH, height=HEIGHT):
                (width + block_width) / 2, height * center + block_height / 2)
         scrim = Image.new("RGBA", (width, height), (0, 0, 0, 0))
         scrim_draw = ImageDraw.Draw(scrim)
-        scrim_draw.rounded_rectangle(box, radius=34, fill=(0, 0, 0, 125))
+        scrim_alpha = int(layer.get("scrim_alpha") or 125)
+        scrim_draw.rounded_rectangle(box, radius=34,
+                                     fill=(0, 0, 0, max(0, min(255, scrim_alpha))))
         scrim = scrim.filter(ImageFilter.GaussianBlur(34))
         layer_image = Image.alpha_composite(scrim, layer_image)
         draw = ImageDraw.Draw(layer_image)
@@ -2581,7 +2630,8 @@ def render_overlay(layer, out_path, width=WIDTH, height=HEIGHT):
         # 자간은 한 글자씩 그려서 넣는다(픽셀 단위로 동일하게 재현된다).
         _draw_tracked(shadow_draw, width / 2, baseline + 7, text, row_font,
                       (0, 0, 0, 170), row_tracking)
-        _draw_tracked(draw, width / 2, baseline, text, row_font, color, row_tracking)
+        _draw_tracked(draw, width / 2, baseline, text, row_font, color, row_tracking,
+                      stroke_width=stroke, stroke_fill=stroke_fill)
         cursor += row_height
 
     if watermark:
@@ -2689,13 +2739,132 @@ def act_layers(script, total=None):
             or layer.get("eyebrow") or layer.get("watermark")]
 
 
+# ---------------------------------------------------------------------------
+# 상단 고정 제목 (2026-12-13 레퍼런스: '불평만 하던 내가 / 생각을 바꾼 영상')
+# 첫 화면에서 사람이 머물게 하는 2줄 훅을 화면 맨 위에 붙여 영상 끝까지 둔다.
+# 본문 자막은 54%로 내려 두 블록이 절대 겹치지 않는다.
+# ---------------------------------------------------------------------------
+def _pinned_given(source):
+    """대본이 직접 가진 훅 줄(hook_lines / hook). 없으면 빈 목록."""
+    source = source or {}
+    value = source.get("hook_lines") or source.get("hook") or []
+    if isinstance(value, str):
+        value = re.split(r"\r?\n+|\s+/\s+", value)
+    lines = []
+    for item in value or ():
+        if isinstance(item, (list, tuple)):
+            continue
+        text = _normalize_space(str(item or "")).strip(" -·")
+        if text:
+            lines.append(text)
+    return lines[:PINNED_TITLE_MAX_LINES]
+
+
+def _pinned_fit(text):
+    """문구를 훅 제목 2줄(각 12자)로 나눈다. 한 글자도 잃지 않고 들어갈 때만 돌려준다."""
+    text = re.sub(r"[.!?。]+$", "", _normalize_space(text)).strip(" -·")
+    if not text:
+        return []
+    lines = [line for line in wrap_balanced(text, PINNED_TITLE_LINE_CHARS,
+                                            PINNED_TITLE_MAX_LINES) if line]
+    if not lines or len(lines) > PINNED_TITLE_MAX_LINES:
+        return []
+    if _normalize_space(" ".join(lines)) != text:
+        return []
+    if any(len(line) > PINNED_TITLE_LINE_CHARS for line in lines):
+        return []
+    return lines
+
+
+def _pinned_author_line(script):
+    """A 형식 훅의 둘째 줄로 쓸 '처칠의 한마디' 같은 짧은 귀속 문구."""
+    author = _normalize_space(script.get("author") or "")
+    if not author or author.replace(" ", "") == KO_WORDMARK:
+        return ""
+    short = author.split()[-1]
+    for suffix in ("의 한마디", "이 남긴 말"):
+        line = short + suffix
+        if PINNED_TITLE_MIN_CHARS <= len(line) <= PINNED_TITLE_LINE_CHARS:
+            return line
+    return ""
+
+
+def pinned_title_lines(script):
+    """상단에 영상 끝까지 붙는 2줄 훅 제목을 정한다.
+
+    AI 가 쓴 대본은 hook 두 줄을 그대로 쓴다. AI 없이 백업 풀·--script 로 만든 대본은
+    이미 있는 문구(제목 → 제목+kill → 제목+인물 → kill → 명언)에서 잃는 글자 없이 두 줄을 뽑는다.
+    """
+    given = _pinned_given(script)
+    if len(given) >= PINNED_TITLE_MAX_LINES:
+        return given[:PINNED_TITLE_MAX_LINES]
+    if given:      # 한 줄만 직접 적어 둔 대본은 그 문구를 그대로 존중한다
+        return given
+    title = _normalize_space(script.get("title") or "")
+    kill = " ".join(str(line) for line in (script.get("kill_lines") or [])
+                    if str(line).strip())
+    quote = _normalize_space(script.get("screen") or script.get("quote") or "")
+    title_lines = _pinned_fit(title)
+    if len(title_lines) == PINNED_TITLE_MAX_LINES:
+        return title_lines
+    if title_lines:
+        combined = _pinned_fit(" ".join(part for part in (title, kill) if part))
+        if len(combined) == PINNED_TITLE_MAX_LINES:
+            return combined
+        author_line = _pinned_author_line(script)
+        if author_line:
+            return [title_lines[0], author_line]
+    for text in (kill, quote):
+        lines = _pinned_fit(text)
+        if len(lines) == PINNED_TITLE_MAX_LINES:
+            return lines
+    return title_lines or _pinned_fit(kill) or _pinned_fit(quote)
+
+
+def pinned_title_layer(script, total=None):
+    """상단 고정 제목 한 장(0초부터 영상 끝까지). 붙일 문구가 없으면 None.
+
+    1줄은 흰색, 2줄은 밝은 시안 — 레퍼런스가 둘째 줄로 시선을 잡는 방식을 따른다.
+    """
+    lines = pinned_title_lines(script)
+    if not lines:
+        return None
+    total = float(total or scene_total(beats_for(script)))
+    start_after, fade = PINNED_TITLE_FADE
+    colors = [(255, 255, 255, 255)] + [PINNED_TITLE_ACCENT] * (len(lines) - 1)
+    return {
+        "name": "title_hook",
+        "lines": list(lines),
+        "line_colors": colors,
+        "center": PINNED_TITLE_CENTER_Y,
+        "max_size": PINNED_TITLE_MAX_FONT,
+        "min_size": PINNED_TITLE_MIN_FONT,
+        "scrim": False,
+        # 밝은 사진(하늘·흰 유니폼) 위에서도 읽히도록 얇은 검정 테두리를 두른다(3px, 2026-12-14 확인).
+        "stroke": 3,
+        "stroke_color": (0, 0, 0, 130),
+        "start": 0.0,
+        "end": total,
+        "fade_in_at": start_after,
+        "fade_in": fade,
+        "fade_out_at": round(max(start_after + fade, total - 0.05), 3),
+        "fade_out": 0.0,
+    }
+
+
 def render_text_layers(script, workdir, total=None):
-    """여섯 컷의 자막을 각각 투명 PNG로 그리고, 파일 경로를 붙여 돌려준다."""
+    """컷 자막 + 상단 고정 제목을 각각 투명 PNG로 그리고, 파일 경로를 붙여 돌려준다."""
     rendered = []
     for layer in act_layers(script, total):
         path = os.path.join(workdir, "text_%s.png" % layer["name"])
         render_overlay(layer, path)
         rendered.append({**layer, "path": path})
+    pinned = pinned_title_layer(script, total)
+    if pinned:      # 항상 맨 마지막에 굽는다 — 어떤 컷 위에서도 제목이 가장 위에 온다
+        path = os.path.join(workdir, "text_%s.png" % pinned["name"])
+        render_overlay(pinned, path)
+        rendered.append({**pinned, "path": path})
+        print("      상단 고정 제목: " + " / ".join(pinned["lines"]))
     if not rendered:
         raise ValueError("자막이 비어 있습니다")
     return rendered
@@ -3190,6 +3359,16 @@ CLAUDE_SYSTEM_PROMPT = """당신은 유엠스포츠(@umsportskorea)의 세로형
 kill: 앞 이야기를 받아 꽂히는 핵심 한 마디(2~3줄). 시청자를 응원하며 맺는다.
 linger: 자막 없음. "당신의 도전을 응원합니다."만 나온다(대본에 쓰지 않는다).
 
+[상단 고정 제목 — hook]
+영상 맨 위에 처음부터 끝까지 붙어 있는 2줄 제목이다. 스크롤을 멈추게 하는 문구다.
+- 두 줄 모두 8~12자(공백 포함). 첫 줄은 흰색, 둘째 줄은 시안색으로 강조된다.
+- 첫 줄: 시청자가 지금 겪는 상황·마음을 그대로 짚는다. 예: "불평만 하던 내가"
+- 둘째 줄: 이 영상이 건네는 것을 한마디로 맺는다. 예: "생각을 바꾼 영상"
+- 두 줄을 이어 읽으면 한 문장처럼 자연스러워야 한다. 따로 놀면 다시 쓴다.
+- 명언 원문을 그대로 옮기지 않는다(원문은 1컷에 이미 올라간다). 인물 이름을 넣지 않는다.
+- 낚시성 과장, 물음표·느낌표, 숫자 나열, AI 번역투, 주어가 빠진 문장을 쓰지 않는다.
+- 금지 단어는 여기에도 쓰지 않는다.
+
 [출력 형식]
 아래 키를 가진 JSON 객체 하나만 출력한다. 설명·인사말·코드블록 표시를 붙이지 않는다.
 story 는 본론 컷을 묶은 목록이다. 컷 수만큼 묶어 낸다(아래 예는 3묶음, 본론이 네 컷이면 묶음을 하나 더한다).
@@ -3200,6 +3379,7 @@ story 는 본론 컷을 묶은 목록이다. 컷 수만큼 묶어 낸다(아래 
   "context": "인물 직함·시대 한 줄 (예: 로마 철학자 · 스토아)",
   "original": "명언 원문 (원어, 아는 경우)",
   "ko": "명언의 한국어 번역 — 1컷용, 공백 포함 85자 이내, 화면에서 최대 5줄",
+  "hook": ["상단 고정 제목 첫 줄 (8~12자)", "상단 고정 제목 둘째 줄 (8~12자)"],
   "story": [["본론 1컷 1줄", "본론 1컷 2줄"], ["본론 2컷 1줄", "본론 2컷 2줄"], ["본론 3컷 1줄", "본론 3컷 2줄"]],
   "kill": ["kill 1줄", "kill 2줄"],
   "title": "유튜브·릴스 제목 (한국어, 30자 이내)",
@@ -3217,6 +3397,7 @@ story 는 본론 컷을 묶은 목록이다. 컷 수만큼 묶어 낸다(아래 
 - story: 컷 묶음 목록. 3~4묶음, 묶음마다 2줄(필요한 컷만 3줄), 전체 6~8줄.
   한 줄 공백 포함 24자 이내. 글자 수를 맞추려고 문장을 토막 내지 말고, 길면 컷을 하나 더 만든다.
 - kill: 2~3줄. 한 줄 공백 포함 22자 이내. 온전한 문장으로 끝난다("~합니다." "~됩니다.").
+- hook: 정확히 2줄, 각 줄 8~12자(공백 포함).
 - title: 30자 이내. 인물 이름은 넣지 않는다(영상 제목이 "제목 — 인물"로 붙는다).
 
 [mood 고르기]
@@ -3246,13 +3427,14 @@ JSON 을 쓰기 전에 대본을 처음부터 소리 내어 읽어 보고, 아�
 4. 화면에 올렸을 때(24자·22자) 뜻이 잘리지 않는가?
 5. 마지막 kill 이 시청자에게 하는 응원으로 자연스럽게 맺히는가?
 6. 검색어 6~7개가 모두 같은 종목 낱말을 갖고 있는가(다른 종목이 섞이지 않았는가)?
-7. 아래 상투 문장으로 맺지 않았는가? — '가장 강한 사람이 아니라 가장 오래 버틴 사람',
+7. hook 두 줄이 이어서 한 문장처럼 읽히고, 각각 8~12자인가? 둘째 줄만 읽어도 무슨 영상인지 잡히는가?
+8. 아래 상투 문장으로 맺지 않았는가? — '가장 강한 사람이 아니라 가장 오래 버틴 사람',
    '포기할 이유가 백 가지여도', '최선을 다하자', '끝이 아니라 시작이다'.
    뜻은 살리되 그 종목·그 장면에만 있는 구체적 동작(예: '타이브레이크 5-5에서 첫 서브를 다시 넣는다')으로
    다시 쓴다. 이런 문장이 kill 에 올라오면 그 컷을 처음부터 새로 쓴다.
-8. 아래 절대 금지 단어가 제목·자막·키워드 어디에도 없는가? 명언 원문에 그 단어가 있어도
+9. 아래 절대 금지 단어가 제목·자막·키워드 어디에도 없는가? 명언 원문에 그 단어가 있어도
    번역·연출 문구에서는 다른 말로 풀어 쓴다. 그런 명언은 아예 고르지 않는 편이 좋다.
-9. 자막에도 그 종목 말만 썼는가? 미식축구 이야기에 '허들'(육상)을 끼워 넣지 않는다.
+10. 자막에도 그 종목 말만 썼는가? 미식축구 이야기에 '허들'(육상)을 끼워 넣지 않는다.
    2026-12-13 실제 발행: NFL 빈스 롬바르디 편의 kill 이 "다시 허들 안으로 걸어 들어가세요"였다.
    다른 종목의 장면 말이 나왔으면 그 종목의 장면(스냅·하이크·킥오프)으로 바꾼다.
 검수를 마친 최종 JSON 하나만 출력한다.
@@ -3448,11 +3630,25 @@ def ai_quote_check(quote):
                             % (KILL_LINE_CHARS, line, len(line)))
     if len(kill) > MAX_KILL_LINES:
         problems.append("kill 은 %d줄까지만 됩니다(지금 %d줄)" % (MAX_KILL_LINES, len(kill)))
+    # 상단 고정 제목(2줄 훅): AI 가 쓴 대본은 반드시 두 줄이 있어야 화면 위가 비지 않는다.
+    hook = [str(line).strip() for line in (quote.get("hook_lines") or ()) if str(line).strip()]
+    if quote.get("ai") and not hook:
+        problems.append("hook(상단 고정 제목 2줄)이 비었습니다")
+    if hook and len(hook) != PINNED_TITLE_MAX_LINES:
+        problems.append("hook(상단 고정 제목)은 %d줄이어야 합니다(지금 %d줄)"
+                        % (PINNED_TITLE_MAX_LINES, len(hook)))
+    for line in hook:
+        if len(line) > PINNED_TITLE_LINE_CHARS:
+            problems.append("hook 줄이 %d자를 넘습니다: '%s' (%d자)"
+                            % (PINNED_TITLE_LINE_CHARS, line, len(line)))
+        elif len(line) < PINNED_TITLE_MIN_CHARS:
+            problems.append("hook 줄이 %d자보다 짧습니다: '%s'"
+                            % (PINNED_TITLE_MIN_CHARS, line))
     problems.extend(banned_word_problems(
         quote.get("title"), quote.get("ko"), quote.get("story"),
         quote.get("body_lines"), quote.get("kill"), quote.get("context"),
         quote.get("keywords"), quote.get("answer"), quote.get("pose"),
-        quote.get("muscles")))
+        quote.get("muscles"), quote.get("hook_lines")))
     return problems
 
 
@@ -3488,6 +3684,9 @@ def ai_quote_from_payload(data, day=None, slot="", recent_authors=(), recent_peo
     title = _normalize_space(data.get("title") or "")
     queries = [query for query in _claude_lines(data.get("queries")) if query]
     keywords = [word for word in _claude_lines(data.get("keywords")) if word][:4]
+    # 상단 고정 제목(2줄 훅). 필드 이름은 hook — 예전 응답의 hook_lines 도 받아 준다.
+    hook = _claude_lines(data.get("hook") or data.get("hook_lines")
+                         or data.get("pinned_title"))[:PINNED_TITLE_MAX_LINES]
     beats = beats_for({"body_lines": body_groups})
     quote = {
         "id": "ai-%s-%s" % (day.strftime("%Y%m%d"), slot or "auto"),
@@ -3502,6 +3701,7 @@ def ai_quote_from_payload(data, day=None, slot="", recent_authors=(), recent_peo
         "kill": tuple(kill),
         # 캡션의 배경 한 줄은 출전(source). 없으면 비워 둔다.
         "context": _normalize_space(data.get("source") or ""),
+        "hook_lines": list(hook),
         "mood": mood,
         "title": title or _normalize_space(" ".join(kill or story[:2])),
         "keywords": keywords,
@@ -3613,11 +3813,21 @@ CLAUDE_PRACTICAL_SYSTEM_PROMPT = """당신은 유엠스포츠(@umsportskorea)의
 kill: 핵심 한 마디(2~3줄). 오늘 해볼 행동 하나로 맺는다.
 linger: 자막 없음(대본에 쓰지 않는다).
 
+[상단 고정 제목 — hook]
+영상 맨 위에 처음부터 끝까지 붙어 있는 2줄 제목이다. 스크롤을 멈추게 하는 문구다.
+- 두 줄 모두 8~12자(공백 포함). 첫 줄은 흰색, 둘째 줄은 시안색으로 강조된다.
+- 첫 줄: 시청자가 겪는 고민을 그대로 짚는다. 예: "발목을 자꾸 삐는 이유"
+- 둘째 줄: 이 영상이 주는 답을 한마디로. 예: "한 발로 20초면 됩니다"
+- 두 줄을 이어 읽으면 한 문장처럼 자연스러워야 한다. 훅(ko)을 그대로 베끼지 않는다.
+- 낚시성 과장, 물음표·느낌표, 숫자 나열, AI 번역투, 주어가 빠진 문장을 쓰지 않는다.
+- 금지 단어·진단·치료 표현은 여기에도 쓰지 않는다.
+
 [출력 형식]
 아래 키를 가진 JSON 객체 하나만 출력한다. 설명·인사말·코드블록 표시를 붙이지 않는다.
 {
   "topic": "주제 한 줄 (예: 발목 접질림 반복)",
   "ko": "intro 훅 한 문장 — 공백 포함 85자 이내",
+  "hook": ["상단 고정 제목 첫 줄 (8~12자)", "상단 고정 제목 둘째 줄 (8~12자)"],
   "story": [["본론 1컷 1줄", "본론 1컷 2줄"], ["본론 2컷 1줄", "본론 2컷 2줄"], ["본론 3컷 1줄", "본론 3컷 2줄"]],
   "kill": ["kill 1줄", "kill 2줄"],
   "title": "유튜브·릴스 제목 (한국어, 30자 이내)",
@@ -3633,6 +3843,7 @@ linger: 자막 없음(대본에 쓰지 않는다).
 - ko: 공백 포함 85자 이내.
 - story: 3~4묶음, 묶음마다 2줄(필요한 컷만 3줄), 전체 6~8줄, 한 줄 24자 이내.
 - kill: 2~3줄, 한 줄 22자 이내, 온전한 문장으로 끝난다.
+- hook: 정확히 2줄, 각 줄 8~12자(공백 포함).
 - title: 30자 이내.
 
 [queries — 사진 검색어]
@@ -3644,7 +3855,8 @@ linger: 자막 없음(대본에 쓰지 않는다).
 1. 첫 문장이 시청자의 실제 고민을 바로 찌르는가?
 2. 원인과 대처가 각각 하나로 좁혀졌는가? 대처에 구체적인 수치가 있는가?
 3. 직역투·주어 빠진 줄·단문 나열이 없는가?
-4. 아래 절대 금지 단어가 제목·자막·키워드·답 블록 어디에도 없는가?
+4. hook 두 줄이 이어서 한 문장처럼 읽히고, 각각 8~12자인가? 훅(ko)을 그대로 베끼지 않았는가?
+5. 아래 절대 금지 단어가 제목·자막·키워드·답 블록 어디에도 없는가?
 검수를 마친 최종 JSON 하나만 출력한다.
 
 [절대 금지 단어]
@@ -3664,6 +3876,8 @@ def practical_from_payload(data, day=None, slot=""):
     title = _normalize_space(data.get("title") or "")
     queries = [query for query in _claude_lines(data.get("queries")) if query]
     keywords = [word for word in _claude_lines(data.get("keywords")) if word][:4]
+    hook = _claude_lines(data.get("hook") or data.get("hook_lines")
+                         or data.get("pinned_title"))[:PINNED_TITLE_MAX_LINES]
     beats = beats_for({"body_lines": body_groups})
     quote = {
         "id": "ai-practical-%s-%s" % (day.strftime("%Y%m%d"), slot or "auto"),
@@ -3677,6 +3891,7 @@ def practical_from_payload(data, day=None, slot=""):
         "body_lines": [list(group) for group in body_groups],
         "kill": tuple(kill),
         "context": "",
+        "hook_lines": list(hook),
         "answer": _normalize_space(data.get("answer") or ""),
         "pose": _normalize_space(data.get("pose") or ""),
         "muscles": _normalize_space(data.get("muscles") or ""),
@@ -4776,6 +4991,9 @@ def main(argv=None):
                                     script.get("mood_label") or ""))
     # 컷문을 로그·meta 에 남긴다 — 발행 뒤에 검사기가 같은 문구로 검수할 수 있게.
     log_script_cuts(script, total)
+    pinned_lines = pinned_title_lines(script)
+    if pinned_lines:
+        print("[Title] 상단 고정: " + " / ".join(pinned_lines), flush=True)
     profile_url = tracked_profile_url()
     if profile_url:
         print("[Link] 프로필 대표 링크: " + profile_url, flush=True)
@@ -4787,6 +5005,7 @@ def main(argv=None):
     if args.dry_run:
         print(json.dumps({"title": title, "format": script.get("format") or "A",
                           "quote": script.get("quote_lines", []),
+                          "hook": pinned_lines,
                           "quote_id": script.get("id", ""),
                           "screen": script.get("screen", ""),
                           "build": script.get("build", ""),
@@ -4828,6 +5047,7 @@ def main(argv=None):
                    "format": script.get("format") or "A",
                    "quote_id": script.get("id", ""),
                    "quote": script.get("quote_lines", []),
+                   "hook_lines": pinned_lines,
                    "screen": script.get("screen", ""),
                    "author": script.get("author", ""),
                    "role": script.get("role", ""),
