@@ -536,13 +536,13 @@ class TypographyTests(unittest.TestCase):
         layers = {layer["name"]: layer for layer in make_short.act_layers(script)}
         self.assertEqual(layers["linger"]["lines"], ["당신의 도전을 응원합니다."])
 
-    def test_every_beat_sits_on_the_vertical_centre(self):
-        """여섯 컷 자막 모두 화면 세로 중앙(50%)에 올라가야 쇼츠 하단 UI를 비긴다."""
+    def test_every_beat_sits_low_enough_to_clear_the_pinned_title(self):
+        """컷 자막은 54%(세로 중앙보다 살짝 아래)에 올라가 상단 고정 제목과 떨어진다."""
         script = make_short.quote_script(make_short.find_quote("aurelius-mind"))
         layers = make_short.act_layers(script)
         self.assertEqual(len(layers), len(make_short.BEATS))
         for layer in layers:
-            self.assertAlmostEqual(layer["center"], 0.50, places=3)
+            self.assertAlmostEqual(layer["center"], 0.54, places=3)
 
     def test_rendered_text_keeps_clear_of_both_edges(self):
         """좌우 안전 여백 밖으로 글자가 나가면 우측 쇼츠 아이콘과 겹친다."""
@@ -563,15 +563,123 @@ class TypographyTests(unittest.TestCase):
                                      make_short.WIDTH - make_short.SAFE_MARGIN_X,
                                      layer["name"] + " 오른쪽으로 넘쳤습니다")
 
-    def test_render_text_layers_writes_one_png_per_beat(self):
+    def test_render_text_layers_writes_one_png_per_beat_and_the_pinned_title(self):
         script = make_short.quote_script(make_short.find_quote("hugo-night"))
         with tempfile.TemporaryDirectory() as workdir:
             layers = make_short.render_text_layers(script, workdir)
             paths = [layer["path"] for layer in layers]
-            self.assertEqual(len(paths), len(make_short.BEATS))
+            self.assertEqual(len(paths), len(make_short.BEATS) + 1)
             for path in paths:
                 self.assertTrue(os.path.isfile(path))
                 self.assertTrue(os.path.basename(path).startswith("text_"))
+            # 상단 고정 제목은 맨 마지막에 그려 어떤 컷 위에서도 가장 위에 온다.
+            self.assertEqual(layers[-1]["name"], "title_hook")
+            self.assertTrue(os.path.basename(layers[-1]["path"]).startswith("text_title_hook"))
+
+
+# ---------------------------------------------------------------------------
+# 상단 고정 제목 (2줄 훅)
+# ---------------------------------------------------------------------------
+class PinnedTitleTests(unittest.TestCase):
+    """2026-12-13 레퍼런스: 영상 위에 끝까지 붙는 2줄 제목 — 1줄 흰색, 2줄 시안."""
+
+    DAY = make_short.today_kst()
+
+    def test_pinned_title_spans_the_whole_video_at_the_top(self):
+        script = make_short.quote_script(make_short.find_quote("churchill-never-give-in"))
+        layer = make_short.pinned_title_layer(script, total=31)
+        self.assertEqual(layer["name"], "title_hook")
+        self.assertEqual((layer["start"], layer["end"]), (0.0, 31.0))
+        self.assertAlmostEqual(layer["center"], make_short.PINNED_TITLE_CENTER_Y, places=3)
+        self.assertEqual(layer["line_colors"][0], (255, 255, 255, 255))
+        self.assertEqual(layer["line_colors"][1], make_short.PINNED_TITLE_ACCENT)
+        self.assertLessEqual(layer["fade_out_at"], layer["end"])
+        self.assertLess(layer["fade_in_at"], layer["end"])
+        for line in layer["lines"]:
+            self.assertLessEqual(len(line), make_short.PINNED_TITLE_LINE_CHARS, line)
+
+    def test_a_pool_quote_gets_a_two_line_hook_from_its_own_words(self):
+        script = make_short.quote_script(make_short.find_quote("churchill-never-give-in"))
+        self.assertEqual(make_short.pinned_title_lines(script), ["결코 굴하지 마라", "처칠의 한마디"])
+
+    def test_every_pool_quote_yields_a_readable_hook(self):
+        for quote in make_short.QUOTES:
+            lines = make_short.pinned_title_lines(make_short.quote_script(quote))
+            self.assertTrue(lines, quote["id"])
+            self.assertLessEqual(len(lines), make_short.PINNED_TITLE_MAX_LINES, quote["id"])
+            for line in lines:
+                self.assertLessEqual(len(line), make_short.PINNED_TITLE_LINE_CHARS,
+                                     quote["id"] + ": " + line)
+
+    def test_ai_hook_becomes_the_pinned_title(self):
+        quote, problems = make_short.ai_quote_from_payload(dict(CLAUDE_SCRIPT), day=self.DAY)
+        self.assertEqual(problems, [])
+        script = make_short.quote_script(quote)
+        self.assertEqual(make_short.pinned_title_lines(script),
+                         CLAUDE_SCRIPT["hook"])
+
+    def test_a_hand_written_script_can_pin_its_own_hook(self):
+        hook = ["굴하지 않는 하루", "다시 걷는 법"]
+        with tempfile.TemporaryDirectory() as workdir:
+            script = make_short.load_script(script_file(workdir, {"hook": hook}))
+        self.assertEqual(script["hook_lines"], hook)
+        self.assertEqual(make_short.pinned_title_lines(script), hook)
+
+    def test_a_hook_line_that_breaks_the_rule_is_rejected(self):
+        payload = dict(CLAUDE_SCRIPT, hook=["이 줄은 열세 자를 넘기는 아주 긴 제목 줄입니다", "둘째 줄"])
+        _quote, problems = make_short.ai_quote_from_payload(payload, day=self.DAY)
+        self.assertTrue([problem for problem in problems if "hook 줄" in problem], problems)
+
+    def test_an_ai_payload_without_a_hook_asks_for_a_repair(self):
+        payload = dict(CLAUDE_SCRIPT)
+        payload.pop("hook")
+        _quote, problems = make_short.ai_quote_from_payload(payload, day=self.DAY)
+        self.assertTrue([problem for problem in problems if "hook" in problem], problems)
+
+    def test_second_hook_line_is_drawn_in_the_accent_colour(self):
+        import numpy as np
+        from PIL import Image
+
+        layer = {"lines": ["불평만 하던 내가", "생각을 바꾼 영상"],
+                 "line_colors": [(255, 255, 255, 255), make_short.PINNED_TITLE_ACCENT],
+                 "center": make_short.PINNED_TITLE_CENTER_Y,
+                 "max_size": make_short.PINNED_TITLE_MAX_FONT,
+                 "min_size": make_short.PINNED_TITLE_MIN_FONT}
+        with tempfile.TemporaryDirectory() as workdir:
+            path = os.path.join(workdir, "hook.png")
+            make_short.render_overlay(layer, path)
+            image = np.array(Image.open(path).convert("RGBA"))
+        alpha = image[:, :, 3]
+        rows = np.where(alpha.max(axis=1) > 200)[0]
+        self.assertTrue(len(rows), "제목이 그려지지 않았습니다")
+        middle = (int(rows.min()) + int(rows.max())) // 2
+        top = image[rows.min():middle][alpha[rows.min():middle] > 200]
+        bottom = image[middle:rows.max()][alpha[middle:rows.max()] > 200]
+        self.assertTrue(len(top) and len(bottom))
+        self.assertGreater(int(top[:, 2].mean()) - int(top[:, 0].mean()), -10)   # 흰색
+        self.assertGreater(int(bottom[:, 2].mean()) - int(bottom[:, 0].mean()), 40)  # 시안
+
+    def test_rendered_hook_stays_above_every_cut(self):
+        """그린 뒤 픽셀로 확인: 제목은 위쪽 22% 안, 본문 글자는 45% 아래에서 시작한다."""
+        import numpy as np
+        from PIL import Image
+
+        script = make_short.quote_script(make_short.find_quote("aurelius-mind"))
+        with tempfile.TemporaryDirectory() as workdir:
+            layers = make_short.render_text_layers(script, workdir)
+            title = layers[-1]
+            self.assertEqual(title["name"], "title_hook")
+            alpha = np.array(Image.open(title["path"]).split()[3])
+            rows = np.where(alpha.max(axis=1) > 60)[0]
+            self.assertTrue(len(rows), "상단 제목이 그려지지 않았습니다")
+            title_bottom = int(rows.max())
+            self.assertLessEqual(title_bottom, make_short.HEIGHT * 0.22)
+            for layer in layers[:-1]:
+                alpha = np.array(Image.open(layer["path"]).split()[3])
+                ink = np.where(alpha.max(axis=1) > 200)[0]
+                self.assertTrue(len(ink), layer["name"] + " 글자가 없습니다")
+                self.assertGreater(int(ink.min()), title_bottom,
+                                   layer["name"] + " 가 상단 제목과 겹칩니다")
 
 
 # ---------------------------------------------------------------------------
@@ -1267,6 +1375,7 @@ CLAUDE_SCRIPT = {
     "context": "독일 작가 · 『데미안』",
     "original": "Und jedem Anfang wohnt ein Zauber inne.",
     "ko": "모든 시작에는 마법이 깃들어 있다.",
+    "hook": ["포기하려던 밤에도", "한 줄이 남는다"],
     "story": ["관중이 다 빠진 밤의 트랙", "혼자 남아 스파이크를 묶는다.",
               "기록은 그대로고 다리는 무겁다.", "그래도 오늘 한 바퀴를 더 돈다.",
               "숨이 터지는 마지막 코너에서", "내일의 내가 조금 달라진다."],
@@ -1308,9 +1417,18 @@ class ClaudeScriptTests(unittest.TestCase):
         return quote, post
 
     # --- 프롬프트 ---------------------------------------------------------
+    def test_the_generated_hook_becomes_the_pinned_title(self):
+        """AI 가 쓴 두 줄 hook 이 그대로 상단 고정 제목이 된다(2026-12-13 레퍼런스)."""
+        quote, _post = self._call()
+        self.assertIsNotNone(quote)
+        script = make_short.quote_script(quote)
+        self.assertEqual(make_short.pinned_title_lines(script), CLAUDE_SCRIPT["hook"])
+        layer = make_short.pinned_title_layer(script, total=31)
+        self.assertEqual(layer["lines"], CLAUDE_SCRIPT["hook"])
+
     def test_system_prompt_carries_the_six_cut_json_schema(self):
         system = make_short.CLAUDE_SYSTEM_PROMPT
-        for key in ("author", "context", "ko", "story", "kill", "title",
+        for key in ("author", "context", "ko", "hook", "story", "kill", "title",
                     "mood", "queries"):
             self.assertIn('"%s"' % key, system)
         # 기획 의도(힘·격려·응원)와 말투 금지(일기장·직역투)가 프롬프트에 있다.
@@ -1339,11 +1457,12 @@ class ClaudeScriptTests(unittest.TestCase):
         self.assertIn("제대로 해낼 때까지", system)
         self.assertIn("가장 강한 사람이 아니라", system)
         self.assertIn("포기할 이유가 백 가지여도", system)
-        # 새 7번 항목과 기존 금지 단어 검사(8번)가 함께 남아 있다.
-        self.assertIn("7. 아래 상투 문장으로 맺지 않았는가", system)
-        self.assertIn("8. 아래 절대 금지 단어가", system)
+        # hook(7번) · 상투 문장(8번) · 금지 단어(9번) · 종목 말(10번)이 모두 남아 있다.
+        self.assertIn("7. hook 두 줄이", system)
+        self.assertIn("8. 아래 상투 문장으로 맺지 않았는가", system)
+        self.assertIn("9. 아래 절대 금지 단어가", system)
         # 종목 말이 자막에 섞이는 것도 막는다(2026-12-13 NFL 편 kill 의 '허들').
-        self.assertIn("9. 자막에도 그 종목 말만", system)
+        self.assertIn("10. 자막에도 그 종목 말만", system)
 
     def test_the_system_prompt_keeps_the_ban_for_a_month_and_both_spellings(self):
         system = make_short.CLAUDE_SYSTEM_PROMPT
