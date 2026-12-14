@@ -68,7 +68,8 @@ def run_capture(argv, env=None):
     ANTHROPIC_API_KEY 는 기본으로 지워, 테스트가 이 PC의 키로 실제 API를 부르지 않게 한다.
     클로드 경로를 시험할 때는 env={"ANTHROPIC_API_KEY": "test-key"} 로 넘긴다.
     """
-    merged = {"GITHUB_EVENT_NAME": "workflow_dispatch", "ANTHROPIC_API_KEY": ""}
+    merged = {"GITHUB_EVENT_NAME": "workflow_dispatch", "ANTHROPIC_API_KEY": "",
+              "SHORTS_FORMAT": "", "SHORTS_FALLBACK": ""}
     merged.update(env or {})
     buffer = io.StringIO()
     with mock.patch.dict(os.environ, merged), redirect_stdout(buffer):
@@ -1394,6 +1395,14 @@ def claude_json(payload=None):
     return json.dumps(payload if payload is not None else CLAUDE_SCRIPT, ensure_ascii=False)
 
 
+def practical_json(overrides=None):
+    """B 형식 대본 응답 — 프롬프트 예시 한 편에 사진 검색어만 붙인 정상 JSON."""
+    payload = dict(make_short.PRACTICAL_PROMPT_EXAMPLES[1],
+                   queries=["athlete training gym %d" % index for index in range(1, 7)])
+    payload.update(overrides or {})
+    return json.dumps(payload, ensure_ascii=False)
+
+
 class ClaudeScriptTests(unittest.TestCase):
     """ANTHROPIC_API_KEY 가 있으면 실행할 때마다 클로드가 새 대본을 쓴다."""
 
@@ -1713,12 +1722,38 @@ class ClaudeMainTests(unittest.TestCase):
         with mock.patch.dict(os.environ, self.ENV), \
                 mock.patch.object(make_short.requests, "post",
                                   return_value=self._response(claude_json())):
-            code, output = run_capture(["--dry-run"], env=self.ENV)
+            code, output = run_capture(["--dry-run", "--format", "A"], env=self.ENV)
         self.assertEqual(code, 0)
         payload = json.loads(output[output.index("{"):])
         self.assertEqual(payload["author"], "헤르만 헤세")
         self.assertEqual(payload["mood"], "quiet_grit")
         self.assertIn("[AI] 작성: 헤르만 헤세", output)
+
+    def test_dry_run_uses_the_generated_practical_script(self):
+        """기본(자동)은 이제 어느 슬롯이든 B 형식 — 클로드가 쓴 실용 정보 대본으로 간다."""
+        with mock.patch.object(make_short.requests, "post",
+                               return_value=self._response(practical_json())):
+            code, output = run_capture(["--dry-run"], env=self.ENV)
+        self.assertEqual(code, 0)
+        payload = json.loads(output[output.index("{"):])
+        self.assertEqual(payload["format"], "B")
+        self.assertEqual(payload["author"], "유엠스포츠")
+        self.assertIn("[Format] B 형식", output)
+        self.assertIn("[AI-B] 작성:", output)
+
+    def test_every_slot_runs_the_practical_prompt(self):
+        """오전·저녁 모두 B 형식 — A 명언 프롬프트는 부르지 않는다."""
+        for slot in ("morning", "evening"):
+            with mock.patch.object(make_short, "generate_practical_with_claude") as practical, \
+                    mock.patch.object(make_short, "generate_quote_with_claude") as quote:
+                practical.return_value = make_short.practical_from_payload(
+                    dict(make_short.PRACTICAL_PROMPT_EXAMPLES[0],
+                         queries=["athlete training gym %d" % index
+                                  for index in range(1, 7)]))[0]
+                args = make_short.build_parser().parse_args(["--dry-run"])
+                make_short._chosen_script(args, slot=(slot, "오전", "08:30"))
+            practical.assert_called_once()
+            quote.assert_not_called()
 
     def test_dry_run_reports_the_seven_cut_timeline_for_a_four_cut_body(self):
         generated = dict(CLAUDE_SCRIPT,
@@ -1728,7 +1763,7 @@ class ClaudeMainTests(unittest.TestCase):
         with mock.patch.dict(os.environ, self.ENV), \
                 mock.patch.object(make_short.requests, "post",
                                   return_value=self._response(claude_json(generated))):
-            code, output = run_capture(["--dry-run"], env=self.ENV)
+            code, output = run_capture(["--dry-run", "--format", "A"], env=self.ENV)
         self.assertEqual(code, 0)
         payload = json.loads(output[output.index("{"):])
         self.assertEqual(payload["beats"][0], "intro")
@@ -1739,15 +1774,27 @@ class ClaudeMainTests(unittest.TestCase):
         self.assertAlmostEqual(payload["seconds"], 36.0, places=3)
         self.assertAlmostEqual(payload["beat_windows"][-1][1], 36.0, places=3)
 
-    def test_a_failed_call_falls_back_to_the_pool(self):
+    def test_a_failed_call_falls_back_to_the_practical_backup(self):
+        """클로드가 실패해도 A 명언으로 바꿔 내보내지 않고 같은 B 형식으로 채운다."""
         with mock.patch.object(make_short.requests, "post",
                                side_effect=RuntimeError("boom")):
             code, output = run_capture(["--dry-run"], env=self.ENV)
         self.assertEqual(code, 0)
         payload = json.loads(output[output.index("{"):])
-        self.assertIn(payload["author"], [quote["author"] for quote in make_short.QUOTES])
-        self.assertIn("[AI] 실패: boom", output)
-        self.assertIn("[AI] 폴백: 백업 명언 풀", output)
+        self.assertEqual(payload["format"], "B")
+        self.assertTrue(payload["quote_id"].startswith("b-backup-"), payload["quote_id"])
+        self.assertIn("[AI-B] 실패: boom", output)
+        self.assertIn("[AI-B] 폴백: B 백업 대본", output)
+
+    def test_a_failed_practical_call_can_still_fall_back_to_the_old_pool(self):
+        """비상용 스위치(SHORTS_FALLBACK=A)는 예전처럼 A 명언 풀로 내려간다."""
+        with mock.patch.object(make_short.requests, "post",
+                               side_effect=RuntimeError("boom")):
+            code, output = run_capture(["--dry-run"], env=dict(self.ENV, SHORTS_FALLBACK="A"))
+        self.assertEqual(code, 0)
+        payload = json.loads(output[output.index("{"):])
+        self.assertIn(payload["author"], [row["author"] for row in make_short.QUOTES])
+        self.assertIn("SHORTS_FALLBACK=A", output)
 
     def test_no_ai_skips_the_api(self):
         with mock.patch.object(make_short.requests, "post",
@@ -1755,7 +1802,8 @@ class ClaudeMainTests(unittest.TestCase):
             code, output = run_capture(["--dry-run", "--no-ai"], env=self.ENV)
         self.assertEqual(code, 0)
         payload = json.loads(output[output.index("{"):])
-        self.assertIn(payload["author"], [quote["author"] for quote in make_short.QUOTES])
+        self.assertEqual(payload["format"], "B")
+        self.assertTrue(payload["quote_id"].startswith("b-backup-"), payload["quote_id"])
 
     def test_an_explicit_quote_id_skips_the_api(self):
         with mock.patch.object(make_short.requests, "post",
@@ -1793,6 +1841,7 @@ class ClaudeMainTests(unittest.TestCase):
                     mock.patch.object(make_short.requests, "post",
                                       return_value=self._response(claude_json())):
                 code, output = run_capture(["--upload", "--dry-run", "--reels", "--threads",
+                                            "--format", "A",
                                             "--out", out, "--quote-state", state], env=self.ENV)
             self.assertEqual(code, 0)
             self.assertIn("[AI] 작성: 헤르만 헤세", output)
@@ -1810,19 +1859,39 @@ class ClaudeMainTests(unittest.TestCase):
                                                     {"status": {"privacyStatus": "public"}})), \
                     mock.patch.object(make_short.requests, "post",
                                       return_value=self._response(claude_json())):
-                code, output = run_capture(["--upload", "--no-bgm", "--out", out,
-                                            "--quote-state", state], env=self.ENV)
+                code, output = run_capture(["--upload", "--no-bgm", "--format", "A",
+                                            "--out", out, "--quote-state", state], env=self.ENV)
             self.assertEqual(code, 0)
             self.assertIn("[Upload] https://youtu.be/ai", output)
             rows = make_short.read_recent_quotes(state)
             self.assertTrue(rows[0]["id"].startswith("ai-"))
             self.assertEqual(rows[0]["author"], "헤르만 헤세")
             self.assertEqual(rows[0]["mood"], "quiet_grit")
+            self.assertEqual(rows[0]["format"], "A")
             self.assertEqual(rows[0]["slot"], make_short.publish_slot()[0])
             with open(os.path.splitext(out)[0] + ".json", encoding="utf-8") as handle:
                 meta = json.load(handle)
             self.assertTrue(meta["quote_id"].startswith("ai-"))
             self.assertEqual(meta["author"], "헤르만 헤세")
+
+    def test_the_generated_practical_script_is_recorded_after_upload(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            out = os.path.join(workdir, "short.mp4")
+            state = os.path.join(workdir, "recent_quotes.txt")
+            with mock.patch.object(make_short, "render", side_effect=fake_render), \
+                    mock.patch.object(make_short, "upload_video",
+                                      return_value=("https://youtu.be/b",
+                                                    {"status": {"privacyStatus": "public"}})), \
+                    mock.patch.object(make_short.requests, "post",
+                                      return_value=self._response(practical_json())):
+                code, output = run_capture(["--upload", "--no-bgm",
+                                            "--out", out, "--quote-state", state], env=self.ENV)
+            self.assertEqual(code, 0)
+            self.assertIn("[AI-B] 작성:", output)
+            rows = make_short.read_recent_quotes(state)
+            self.assertTrue(rows[0]["id"].startswith("ai-practical-"), rows[0]["id"])
+            self.assertEqual(rows[0]["format"], "B")
+            self.assertEqual(rows[0]["author"], "유엠스포츠")
 
 
 class MainTests(unittest.TestCase):
@@ -1841,8 +1910,15 @@ class MainTests(unittest.TestCase):
         self.assertEqual(payload["seconds"], make_short.DURATION)
         self.assertEqual(len(payload["beat_windows"]), len(make_short.BEATS))
 
-    def test_dry_run_without_a_quote_id_picks_one_from_the_pool(self):
+    def test_dry_run_without_a_quote_id_picks_the_practical_backup(self):
         code, output = run_capture(["--dry-run"])
+        self.assertEqual(code, 0)
+        payload = json.loads(output[output.index("{"):])
+        self.assertEqual(payload["format"], "B")
+        self.assertTrue(payload["quote_id"].startswith("b-backup-"))
+
+    def test_dry_run_without_ai_still_picks_a_quote_from_the_pool_when_forced(self):
+        code, output = run_capture(["--dry-run", "--format", "A"])
         self.assertEqual(code, 0)
         payload = json.loads(output[output.index("{"):])
         self.assertIn(payload["author"], [quote["author"] for quote in make_short.QUOTES])

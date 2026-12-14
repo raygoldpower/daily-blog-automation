@@ -33,7 +33,7 @@
 Usage
     python3 make_short.py --out downloads/short.mp4                 # 오늘의 명언(클로드가 새로 씀)
     python3 make_short.py --dry-run                                 # 고른 명언 + 캡션만 출력
-    python3 make_short.py --no-ai --out downloads/short.mp4         # 백업 명언 풀에서 고르기
+    python3 make_short.py --no-ai --out downloads/short.mp4         # B 백업 대본에서 고르기
     python3 make_short.py --list-quotes                             # 백업 명언 풀 전체 보기
     python3 make_short.py --quote-id churchill-never-give-in --out short.mp4
     python3 make_short.py --mood quiet_grit --out short.mp4         # 분위기 지정
@@ -64,7 +64,8 @@ exit 0(--force 로 무시, 수동 실행은 시각 게이트를 건넌다). 오�
 
 Environment (all optional)
     ANTHROPIC_API_KEY                                      대본 실시간 작성(Claude API)
-        (없거나 호출이 실패하면 QUOTES 백업 풀로 내려간다. SHORTS_CLAUDE_MODEL 로 모델 지정)
+        (없거나 호출이 실패하면 B 형식 백업 대본(PRACTICAL_BACKUPS)으로 채운다.
+         SHORTS_CLAUDE_MODEL 로 모델 지정)
     UNSPLASH_ACCESS_KEY / PEXELS_API_KEY / PIXABAY_API_KEY  stock photos
     YT_CLIENT_ID / YT_CLIENT_SECRET / YT_REFRESH_TOKEN     upload (YouTube)
     IG_UMSPORTS_USER_ID / IG_UMSPORTS_ACCESS_TOKEN        --reels upload
@@ -76,6 +77,8 @@ Environment (all optional)
     GITHUB_TOKEN / GITHUB_REPOSITORY                     --threads 공개 영상 주소
         (워크플로가 주는 토큰으로 임시 릴리스 에셋을 만들어 쓰고, 게시 뒤 지운다)
     SHORTS_SECONDS (default 31)        영상 길이(초, 30~33 권장)
+    SHORTS_FORMAT (A/B)                대본 형식 강제. 기본 B(실용 정보) — A 는 점검용
+    SHORTS_FALLBACK (A)                클로드 실패 때 A 명언 풀로 내리는 비상 스위치
     SHORTS_BGM_VOLUME (default 1.0)
     SHORTS_QUOTE_STATE (default assets/recent_quotes.txt)   최근 명언 기록
 """
@@ -2108,9 +2111,12 @@ def quote_for_mood(mood, day=None, recent=(), recent_authors=()):
             return quote
     return pool[start]
 def quote_tags(quote, limit=6):
+    """발행 해시태그. B 형식(실용 정보)에는 '운동명언'을 달지 않는다(2026-12-14)."""
+    practical = str((quote or {}).get("format") or "A").strip().upper() == "B"
+    base = ["운동정보", "생활운동", "유엠스포츠"] if practical else [
+        "운동명언", "동기부여", "유엠스포츠"]
     tags = []
-    for tag in list(quote.get("keywords") or []) + [
-            "운동명언", "동기부여", "유엠스포츠"]:
+    for tag in list((quote or {}).get("keywords") or []) + base:
         tag = re.sub(r"\s+", "", str(tag or "").replace("#", ""))
         if tag and tag not in tags:
             tags.append(tag)
@@ -3776,91 +3782,150 @@ def generate_quote_with_claude(recent_entries=(), day=None, slot="",
 
 
 # ---------------------------------------------------------------------------
-# B 형식(실용 정보 훅) — 기준 v2 [3]
-# 오전 A(명언) · 저녁 B(실용 정보)로 1:1 교대한다. B는 첫 2초에 시청자의 실제
-# 고민을 훅으로 걸고 원인 → 대처로 이어 가는, 브랜드 자기 목소리의 영상이다.
-# 화면 규칙(사진 3장, 자막 6~8컷, 31~36초)과 금지 단어 규칙은 A와 같다.
+# B 형식(생활 속 실용 정보) — 2026-12-14 오전·저녁 전면 전환.
+# (오전 A 명언 · 저녁 B 실용 정보 1:1 교대는 폐지. A 형식 함수·백업 풀 QUOTES 는 점검·비상용으로 남긴다.)
+# 규칙을 길게 나열하면 모델이 규칙 맞추기에 급급해 말이 어색해진다(민규님 지적).
+# 그래서 금지 목록은 압축하고, 사람이 쓴 완성 대본 세 편의 말투·호흡을 그대로 따라 쓰게 한다.
+# 예시도 실제 대본과 같은 규격 검사(practical_from_payload → ai_quote_check)를 통과해야 한다.
 # ---------------------------------------------------------------------------
-CLAUDE_PRACTICAL_SYSTEM_PROMPT = """당신은 유엠스포츠(@umsportskorea)의 세로형 쇼츠(6~7컷, 31~36초) 대본 작가다.
-이 영상은 B 형식(실용 정보)이다. 명언을 빌리지 않고 브랜드 자기 목소리로,
-운동하는 사람이 실제로 겪는 고민 하나를 골라 바로 쓸 수 있는 정보를 준다.
+PRACTICAL_PROMPT_EXAMPLES = (
+    {
+        "hook": ["오래 걸으면", "발바닥 아플 때"],
+        "ko": "하루 만 보씩 걷던 날엔 발바닥부터 아파서 신발을 벗고 싶었어요. "
+              "끈 묶는 법만 바꿨더니 다음 날부터 안 아팠어요.",
+        "story": [
+            ["신발이 발을 못 잡아주면", "발가락이 앞으로 밀려요."],
+            ["그러면 발바닥 앞쪽에만", "체중이 몰리더라고요."],
+            ["발등 끈은 세게, 발목은", "헐렁하게 묶어 보세요."],
+            ["저는 일주일 해보니", "걷는 느낌이 달라졌어요."],
+        ],
+        "kill": ["오늘 나가기 전에 끈만", "한 번 다시 묶어 보세요."],
+        "title": "발바닥 아플 때 신발 끈 묶는 법",
+        "answer": "신발이 발을 못 잡아서예요. 발등 끈을 세게 묶어 보세요.",
+        "pose": "신발 끈 다시 묶기",
+        "muscles": "발바닥 근막·발가락 굽힘근",
+        "keywords": ["발바닥", "신발끈", "걷기"],
+    },
+    {
+        "hook": ["계단만 오르면", "허벅지 터질 때"],
+        "ko": "계단 앞에만 서면 다리가 무거워지는 사람 있죠. 저도 그랬는데, "
+              "허벅지 문제가 아니었어요.",
+        "story": [
+            ["계단에서 허벅지부터 아픈 건", "발이 안 밀어주기 때문이에요."],
+            ["발 앞꿈치로만 딛고 오르면", "허벅지가 혼자 다 해요."],
+            ["발바닥 전체를 계단에 붙이고", "엉덩이로 밀어 올려 보세요."],
+        ],
+        "kill": ["오늘 계단 한 층만", "발 전체로 밟고 올라가 보세요."],
+        "title": "계단 오르면 허벅지 터지는 이유",
+        "answer": "발이 안 밀어줘서예요. 발 전체로 딛고 엉덩이로 미세요.",
+        "pose": "스텝 업",
+        "muscles": "대둔근·햄스트링",
+        "keywords": ["계단", "허벅지", "엉덩이"],
+    },
+    {
+        "hook": ["하루 앉아 있으면", "어깨가 굳을 때"],
+        "ko": "컴퓨터 앞에 하루 앉아 있으면 어깨가 돌덩이 같아져요. "
+              "팔꿈치 하나만 벽에 대봤더니 좀 풀리더라고요.",
+        "story": [
+            ["어깨가 굳는 건 팔을", "앞으로만 쓰기 때문이에요."],
+            ["가슴이 접히면 어깨도", "안쪽으로 말려 들어가요."],
+            ["팔꿈치를 벽에 대고", "몸을 반대로 돌려 20초요."],
+        ],
+        "kill": ["한 시간에 한 번, 20초만", "벽을 밀어 보세요."],
+        "title": "앉아 있으면 어깨 굳는 이유",
+        "answer": "팔을 앞으로만 써서예요. 팔꿈치를 벽에 대고 20초 펴 보세요.",
+        "pose": "도어웨이 펙 스트레치",
+        "muscles": "대흉근·소흉근",
+        "keywords": ["어깨", "스트레칭", "책상"],
+    },
+)
 
-[이 영상의 목적]
-첫 2초(intro 훅)에 시청자가 "내 얘기다" 하고 멈추게 하고, 원인 한 가지와
-오늘 바로 해볼 대처 한 가지를 또렷하게 남긴다. 정보를 전하는 영상이 맞다.
-다만 가르치려 들지 말고, 옆에서 담백하게 알려 주는 말투로 쓴다.
 
-[주제 고르기]
-- 발목·무릎·종아리·어깨·허리·발바닥처럼 운동하다 자주 불편해지는 부위와 상황.
-- 한 영상에 고민 하나만. 원인은 하나로 좁히고, 대처도 하나로 좁힌다.
-- 최근 영상 제목 목록을 보고 같은 주제를 반복하지 않는다.
-- 제품 광고로 만들지 않는다. 제품 이름·가격·구매 유도는 넣지 않는다.
-- 진단이나 낫는다는 약속을 하지 않는다. 날카로운 통증·저림이 있으면
-  전문가에게 보라는 안내를 kill이나 본론에 한 줄 넣는다.
+def _example_json_text(example):
+    """예시 하나를 읽기 좋은 JSON 모양으로(짧은 배열은 한 줄에)."""
+    def inline(value):
+        return json.dumps(value, ensure_ascii=False)
 
-[말투 — A 형식과 같은 규칙]
-- 자연스러운 한국어 구어체. 소리 내어 읽어 어색하면 다시 쓴다.
-- 영어 직역투, 주어가 빠진 문장, 일기장 말투, 뻔한 응원 문구 금지.
-- intro 훅은 문제 제기로 시작한다. 예: "발목 한 번 삐면 계속 삡니다."
-  질문으로 돌려 말하지 말고 결론부터 던진다.
-- 본론은 원인 → 대처 순서로 한 편의 이야기로 이어진다. "~다. ~다." 단문만
-  늘어놓지 않는다.
+    lines = ["{"]
+    keys = [key for key in example]
+    for position, key in enumerate(keys):
+        comma = "," if position < len(keys) - 1 else ""
+        value = example[key]
+        if key == "story" and value:
+            lines.append('  "story": [')
+            for index, group in enumerate(value):
+                tail = "," if index < len(value) - 1 else ""
+                lines.append("    " + inline(group) + tail)
+            lines.append("  ]" + comma)
+        else:
+            lines.append("  " + inline(key) + ": " + inline(value) + comma)
+    lines.append("}")
+    return "\n".join(lines)
 
-[컷 구성 — 6~7컷]
-1컷 intro: 훅 한 문장(ko 필드). 화면에는 브랜드 이름과 훅만 올라간다.
-본론(3~4컷): 왜 그런지(원인) → 어떻게 하면 되는지(대처). 컷당 두 줄 내외,
-  전체 6~8줄. 대처는 횟수·초·각도 같은 구체적인 수치로 쓴다.
-kill: 핵심 한 마디(2~3줄). 오늘 해볼 행동 하나로 맺는다.
-linger: 자막 없음(대본에 쓰지 않는다).
 
-[상단 고정 제목 — hook]
-영상 맨 위에 처음부터 끝까지 붙어 있는 2줄 제목이다. 스크롤을 멈추게 하는 문구다.
-- 두 줄 모두 8~12자(공백 포함). 첫 줄은 흰색, 둘째 줄은 시안색으로 강조된다.
-- 첫 줄: 시청자가 겪는 고민을 그대로 짚는다. 예: "발목을 자꾸 삐는 이유"
-- 둘째 줄: 이 영상이 주는 답을 한마디로. 예: "한 발로 20초면 됩니다"
-- 두 줄을 이어 읽으면 한 문장처럼 자연스러워야 한다. 훅(ko)을 그대로 베끼지 않는다.
-- 낚시성 과장, 물음표·느낌표, 숫자 나열, AI 번역투, 주어가 빠진 문장을 쓰지 않는다.
-- 금지 단어·진단·치료 표현은 여기에도 쓰지 않는다.
+def practical_examples_text(examples=None):
+    """프롬프트에 그대로 넣는 예시 블록(예시 JSON + 컷 수)."""
+    blocks = []
+    for index, example in enumerate(examples or PRACTICAL_PROMPT_EXAMPLES, start=1):
+        cuts = 1 + len(example.get("story") or ()) + 2      # intro + 본론 + kill + linger
+        blocks.append("[예시 %d — %d컷]\n%s" % (index, cuts, _example_json_text(example)))
+    return "\n\n".join(blocks)
 
-[출력 형식]
-아래 키를 가진 JSON 객체 하나만 출력한다. 설명·인사말·코드블록 표시를 붙이지 않는다.
-{
-  "topic": "주제 한 줄 (예: 발목 접질림 반복)",
-  "ko": "intro 훅 한 문장 — 공백 포함 85자 이내",
-  "hook": ["상단 고정 제목 첫 줄 (8~12자)", "상단 고정 제목 둘째 줄 (8~12자)"],
-  "story": [["본론 1컷 1줄", "본론 1컷 2줄"], ["본론 2컷 1줄", "본론 2컷 2줄"], ["본론 3컷 1줄", "본론 3컷 2줄"]],
-  "kill": ["kill 1줄", "kill 2줄"],
-  "title": "유튜브·릴스 제목 (한국어, 30자 이내)",
-  "answer": "설명란 핵심 답 한 줄 (원인과 대처를 한 문장으로)",
-  "pose": "대처 동작의 공인 명칭 (검색되는 이름, 예: 싱글 레그 스탠스)",
-  "muscles": "관련 근육·부위 해부학 명칭 (예: 비골근·전경골근)",
-  "mood": "warm_piano | epic_orchestra | quiet_grit",
-  "keywords": ["핵심 낱말", "핵심 낱말", "핵심 낱말"],
-  "queries": ["영문 검색어 1", "영문 검색어 2", "영문 검색어 3", "영문 검색어 4", "영문 검색어 5", "영문 검색어 6"]
-}
 
-[길이 규칙 — 화면에 그대로 올라간다]
-- ko: 공백 포함 85자 이내.
-- story: 3~4묶음, 묶음마다 2줄(필요한 컷만 3줄), 전체 6~8줄, 한 줄 24자 이내.
-- kill: 2~3줄, 한 줄 22자 이내, 온전한 문장으로 끝난다.
-- hook: 정확히 2줄, 각 줄 8~12자(공백 포함).
+CLAUDE_PRACTICAL_SYSTEM_PROMPT = """당신은 유엠스포츠(@umsportskorea) 쇼츠 대본을 쓰는 사람이다.
+30~36초 세로 영상, 6~7컷. 명언이 아니라 생활 속 실용 정보다.
+운동하다 겪는 고민 하나를, 직접 해보고 달라진 사람이 옆에서 말하듯 쓴다.
+
+[말투 — 이게 전부다]
+- "나도 그랬는데, 이렇게 바꿨더니 진짜 달라졌다"는 간증으로 말한다.
+- 보고서체·교과서체 금지. "중요합니다", "~하는 것이 좋습니다", "~입니다" 대신
+  "~어요", "~거든요", "~더라고요"로 끝낸다.
+- 어려운 말보다 입에 붙는 말. 해부학 용어는 한 번만, 영어 괄호 없이.
+- 명언·속담을 빌리거나 그 비유를 옮겨 쓰지 않는다. 생활에서 본 장면으로 말한다.
+- 첫 문장은 상황부터 던진다. "계단 앞에만 서면 다리가 무거워지는 사람 있죠."
+
+[이 말투로 쓴 완성 대본 3편]
+주제만 다를 뿐 말투·호흡·구성이 기준이다. 주제는 베끼지 말고 다른 상황을 고른다.
+
+""" + practical_examples_text() + """
+
+[규격 — 화면에 그대로 올라간다]
+- hook: 정확히 2줄, 각 5~12자. 첫 줄은 상황, 둘째 줄은 방법. 두 줄을 붙여 읽으면 한 문장.
+  "~보는 영상", "~할 때 보는" 같은 번역투 제목은 쓰지 않는다.
+- ko: 85자 이내. 첫 컷 자막 한 문장.
+- story: 3~4묶음, 묶음마다 2줄(전체 6~8줄), 한 줄 24자 이내.
+- kill: 2~3줄, 한 줄 22자 이내. 오늘 바로 해볼 행동 하나로 맺는다.
 - title: 30자 이내.
 
+[절대 지킬 선]
+- """ + BANNED_WORDS_RULE + """
+- 확인하지 않은 수치·연구·사례를 지어내지 않는다. 진단하거나 낫는다고 약속하지 않는다.
+- 날카로운 통증이나 저림이 오래가면 병원에 가 보라는 말을 kill이나 본론에 한 줄 넣는다.
+
+[출력]
+아래 키를 가진 JSON 객체 하나만 출력한다. 설명·인사말·코드블록 표시를 붙이지 않는다.
+{
+  "topic": "주제 한 줄",
+  "ko": "첫 컷 자막 한 문장 (85자 이내)",
+  "hook": ["상단 고정 제목 1줄 (5~12자)", "상단 고정 제목 2줄 (5~12자)"],
+  "story": [["본론 1컷 1줄", "본론 1컷 2줄"], ["본론 2컷 1줄", "본론 2컷 2줄"], ["본론 3컷 1줄", "본론 3컷 2줄"]],
+  "kill": ["kill 1줄", "kill 2줄"],
+  "title": "유튜브·릴스 제목 (30자 이내)",
+  "answer": "원인과 대처를 한 문장으로 (설명란에 올라간다)",
+  "pose": "대처 동작의 공인 명칭 (예: 스텝 업)",
+  "muscles": "관련 부위 (예: 대둔근·햄스트링)",
+  "mood": "warm_piano | epic_orchestra | quiet_grit",
+  "keywords": ["핵심 낱말", "핵심 낱말", "핵심 낱말"],
+  "queries": ["영문 검색어", "영문 검색어", "영문 검색어", "영문 검색어", "영문 검색어", "영문 검색어"]
+}
+
 [queries — 사진 검색어]
-- 개수는 컷 수와 같다(6~7개). 한 영상은 한 종목·한 장면 계열로 통일하고,
-  모든 검색어에 그 종목 낱말을 넣는다. 영문 3~5단어, 실제 스톡 사진에서
-  검색되는 흔한 표현. 도시·풍경·건물 사진이 나올 검색어는 쓰지 않는다.
+컷 수와 같은 개수(6~7개). 한 영상은 한 장면 계열(트랙·짐·길거리·집 안)로 통일한다.
+스포츠 장면이면 모든 검색어에 그 종목 낱말을 넣고, 영문 3~5단어로 실제 스톡 사진에서
+검색되는 흔한 표현을 쓴다. 도시·풍경·건물 사진이 나올 검색어는 쓰지 않는다.
 
-[내보내기 전 자체 검수 — 반드시 한다]
-1. 첫 문장이 시청자의 실제 고민을 바로 찌르는가?
-2. 원인과 대처가 각각 하나로 좁혀졌는가? 대처에 구체적인 수치가 있는가?
-3. 직역투·주어 빠진 줄·단문 나열이 없는가?
-4. hook 두 줄이 이어서 한 문장처럼 읽히고, 각각 8~12자인가? 훅(ko)을 그대로 베끼지 않았는가?
-5. 아래 절대 금지 단어가 제목·자막·키워드·답 블록 어디에도 없는가?
-검수를 마친 최종 JSON 하나만 출력한다.
-
-[절대 금지 단어]
-""" + BANNED_WORDS_RULE + """
+[내보내기 전]
+처음부터 소리 내어 읽는다. 어색한 줄, 번역투, 주어가 빠진 줄은 다시 쓴다.
 """
 
 
@@ -3969,14 +4034,111 @@ def generate_practical_with_claude(recent_entries=(), day=None, slot="",
 
 
 def slot_format(slot_key):
-    """슬롯별 형식(기준 v2: 오전 A 명언 · 저녁 B 실용 정보, 1:1 교대).
+    """슬롯별 형식 — 2026-12-14부터 오전·저녁 모두 B 형식(실용 정보)이다.
 
+    민규님이 "실용정보로 전환 / 생활속 간증같은거 좋아"로 확정해 A/B 1:1 교대를 폐지했다.
+    A 형식 함수·백업 풀(QUOTES)은 지우지 않고 남겨 둔다(참고·비상용).
     SHORTS_FORMAT 환경변수(A/B)로 강제할 수 있다(수동 실행·점검용).
     """
     forced = str(os.environ.get("SHORTS_FORMAT") or "").strip().upper()
     if forced in ("A", "B"):
         return forced
-    return "B" if slot_key == "evening" else "A"
+    return "B"
+
+
+# ---------------------------------------------------------------------------
+# B 형식 백업 대본 — 클로드가 대본을 못 쓴 회차에도 A 명언으로 바꿔 내보내지 않고
+# 같은 B 형식으로 한 편을 채운다. 날짜로 돌려 쓰고 최근에 쓴 id 는 피한다.
+# ---------------------------------------------------------------------------
+PRACTICAL_BACKUPS = (
+    {
+        "id": "b-backup-waist",
+        "format": "B",
+        "author": KO_WORDMARK,
+        "ko": "아침에 일어나면 허리가 뻣뻣해서 한참 앉아 있어야 했어요. "
+              "잠들기 전 30초만 바꿨더니 아침이 달라지더라고요.",
+        "hook_lines": ["아침에 허리 뻣뻣할 때", "30초면 돼요"],
+        "body_lines": [
+            ["허리가 뻣뻣한 건 밤새", "등이 굽은 채 잤기 때문이에요."],
+            ["높은 베개는 목을 앞으로", "숙이게 만들거든요."],
+            ["베개를 낮추고 무릎 아래에", "수건을 하나 받쳐 보세요."],
+        ],
+        "kill": ("오늘 잘 때 무릎 아래", "수건만 하나 올려 보세요."),
+        "title": "아침에 허리 뻣뻣할 때 30초",
+        "answer": "등이 굽은 채 잤기 때문이에요. 무릎 아래 수건 하나면 돼요.",
+        "pose": "무릎 아래 수건 받치기",
+        "muscles": "척추기립근·햄스트링",
+        "mood": "warm_piano",
+        "keywords": ["허리", "수면", "베개"],
+        "queries": ("person sleeping bed morning", "runner stretching dawn",
+                    "athlete stretching mat", "athlete lying floor stretching",
+                    "athlete gym stretching", "runner morning stretching"),
+    },
+    {
+        "id": "b-backup-downhill",
+        "format": "B",
+        "author": KO_WORDMARK,
+        "ko": "등산 내려올 때마다 무릎이 시큰해서 난간을 잡고 왔어요. "
+              "보폭을 줄였더니 그게 훨씬 편해졌어요.",
+        "hook_lines": ["산 내려올 때", "무릎이 아플 때"],
+        "body_lines": [
+            ["내려올 때 무릎이 아픈 건", "발이 먼저 닿기 때문이에요."],
+            ["한 걸음이 크면 브레이크가", "무릎 하나에 몰리거든요."],
+            ["보폭을 절반으로 줄이고", "발 전체로 조용히 디뎌 보세요."],
+        ],
+        "kill": ("오늘 내려올 땐 한 걸음만", "작게, 발소리 안 나게."),
+        "title": "산 내려올 때 무릎 아픈 이유",
+        "answer": "보폭이 커서예요. 한 걸음 작게, 발 전체로 디뎌 보세요.",
+        "pose": "작은 보폭 하산 걸음",
+        "muscles": "대퇴사두근·전경골근",
+        "mood": "quiet_grit",
+        "keywords": ["등산", "무릎", "보폭"],
+        "queries": ("hiker descending trail", "hiker steps rocks",
+                    "trail runner downhill path", "hiker legs boots forest",
+                    "hiker mountain path walking", "hiker forest trail morning"),
+    },
+    {
+        "id": "b-backup-wrist",
+        "format": "B",
+        "author": KO_WORDMARK,
+        "ko": "휴대폰만 오래 보면 손목이 뻐근해져서 참고 있었는데, "
+              "엄지를 접고 들어 봤더니 확실히 덜 아팠어요.",
+        "hook_lines": ["휴대폰 보면", "손목이 뻐근할 때"],
+        "body_lines": [
+            ["손목이 아픈 건 엄지를", "끝까지 펴서 쓰기 때문이에요."],
+            ["엄지가 펴지면 힘줄이", "당겨진 채로 굳어요."],
+            ["휴대폰을 들 때 엄지를", "접고, 새끼손가락으로 받쳐 보세요."],
+        ],
+        "kill": ("오늘 휴대폰 집을 때", "엄지만 살짝 접어 보세요."),
+        "title": "휴대폰 보면 손목 아픈 이유",
+        "answer": "엄지를 끝까지 펴서 써서예요. 엄지를 접고 받쳐 보세요.",
+        "pose": "엄지 접고 받치기",
+        "muscles": "장무지굴근·원엎침근",
+        "mood": "warm_piano",
+        "keywords": ["손목", "휴대폰", "엄지"],
+        "queries": ("hands holding phone closeup", "runner stretching hands",
+                    "athlete hand grip training", "athlete fingers stretching",
+                    "athlete stretching arm wall", "athlete training indoors"),
+    },
+)
+
+
+def practical_backup_for(day=None, recent=()):
+    """클로드가 실패한 회차에 쓸 B 형식 백업 대본 하나(없으면 None).
+
+    날짜로 회전 순서를 정하고 최근에 쓴 id 는 피한다. 금지 단어가 든 항목은 고르지 않는다.
+    """
+    day = day or today_kst()
+    recent = {str(item) for item in (recent or ()) if item}
+    pool = [row for row in PRACTICAL_BACKUPS if not script_banned_words(row)]
+    if not pool:
+        return None
+    start = day.toordinal() % len(pool)
+    for offset in range(len(pool)):
+        row = pool[(start + offset) % len(pool)]
+        if str(row.get("id") or "") not in recent:
+            return row
+    return pool[start]
 
 
 # ---------------------------------------------------------------------------
@@ -4908,11 +5070,37 @@ def build_parser():
     return parser
 
 
+def _fallback_quote(args):
+    """A 형식 백업 명언 풀에서 하나(SHORTS_FALLBACK=A·A 형식 강제일 때만 쓴다)."""
+    return quote_script(quote_for(
+        recent=recent_quote_ids(args.quote_state),
+        recent_authors=recent_authors(args.quote_state),
+        recent_moods=recent_moods(args.quote_state)))
+
+
+def _practical_fallback(args):
+    """클로드가 못 쓴 회차의 대본 — 기본은 같은 B 형식 백업 대본이다.
+
+    A 명언으로 바꿔 내보내면 "전부 실용 정보"로 정한 방향을 어긴다. 비상시에는
+    SHORTS_FALLBACK=A 한 줄로 예전 동작(A 풀)으로 돌릴 수 있다.
+    """
+    if str(os.environ.get("SHORTS_FALLBACK") or "").strip().upper() == "A":
+        print("[AI-B] 폴백: SHORTS_FALLBACK=A — 백업 명언 풀(A 형식)에서 고릅니다", flush=True)
+        return _fallback_quote(args)
+    backup = practical_backup_for(recent=recent_quote_ids(args.quote_state))
+    if backup:
+        print("[AI-B] 폴백: B 백업 대본 '%s'"
+              % _normalize_space(backup.get("title") or ""), flush=True)
+        return quote_script(backup)
+    print("[AI-B] 폴백: 쓸 백업 대본이 없습니다", flush=True)
+    return None
+
+
 def _chosen_script(args, slot=None):
-    """--script / --quote-id / --mood / 클로드 API / 백업 풀 순서로 오늘의 대본을 정한다.
+    """--script / --quote-id / --mood / 클로드 API / 백업 대본 순서로 오늘의 대본을 정한다.
 
     키(ANTHROPIC_API_KEY)가 있고 --no-ai 가 없으면 클로드가 그 자리에서 새로 쓴다.
-    클로드 호출·검증이 실패하면 최근 기록을 피하는 백업 명언 풀(QUOTES)로 내려간다.
+    클로드 호출·검증이 실패하면 같은 B 형식 백업 대본으로 채운다(2026-12-14 전면 전환).
     """
     if args.script:
         return load_script(args.script)
@@ -4934,17 +5122,16 @@ def _chosen_script(args, slot=None):
                 recent_rows(args.quote_state), slot=slot[0] if slot else "")
             if quote:
                 return quote_script(quote)
-            print("[AI-B] 폴백: 백업 명언 풀(A 형식)에서 고릅니다", flush=True)
-        else:
-            quote = generate_quote_with_claude(
-                recent_rows(args.quote_state), slot=slot[0] if slot else "")
-            if quote:
-                return quote_script(quote)
-            print("[AI] 폴백: 백업 명언 풀에서 고릅니다", flush=True)
-    return quote_script(quote_for(
-        recent=recent_quote_ids(args.quote_state),
-        recent_authors=recent_authors(args.quote_state),
-        recent_moods=recent_moods(args.quote_state)))
+            return _practical_fallback(args)
+        quote = generate_quote_with_claude(
+            recent_rows(args.quote_state), slot=slot[0] if slot else "")
+        if quote:
+            return quote_script(quote)
+        print("[AI] 폴백: 백업 명언 풀에서 고릅니다", flush=True)
+        return _fallback_quote(args)
+    if fmt == "B":
+        return _practical_fallback(args)
+    return _fallback_quote(args)
 
 
 def main(argv=None):
@@ -4975,6 +5162,9 @@ def main(argv=None):
         print("[Slot] %s %s KST" % (slot[1], slot[2]), flush=True)
 
     script = _chosen_script(args, slot=slot)
+    if not script:
+        print("[Script] 대본을 정하지 못해 이번 회차는 만들지 않습니다", flush=True)
+        return 2
     # 발행 직전 마지막 관문(기준 v2 [4]): 금지 단어가 있으면 만들지도 올리지도 않는다.
     banned = script_banned_words(script)
     if banned:

@@ -1,4 +1,4 @@
-"""기준 v2 안전 규칙·A/B 이원화·링크 연결 테스트 (네트워크 없음).
+"""기준 v2 안전 규칙·B 형식 전환·프롬프트 예시·링크 연결 테스트 (네트워크 없음).
 
 Run from the repository root:
     python3 -m unittest tests.test_content_rules -v
@@ -7,6 +7,7 @@ Run from the repository root:
 import os
 import sys
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
@@ -100,9 +101,18 @@ class PracticalFormatTests(unittest.TestCase):
                     "runner track training", "athlete gym workout"],
     }
 
-    def test_slot_format_alternates(self):
-        self.assertEqual(make_short.slot_format("morning"), "A")
-        self.assertEqual(make_short.slot_format("evening"), "B")
+    def test_slot_format_is_practical_in_both_slots(self):
+        """2026-12-14 확정: 오전·저녁 모두 B 형식(실용 정보)."""
+        with mock.patch.dict(os.environ, {"SHORTS_FORMAT": ""}):
+            self.assertEqual(make_short.slot_format("morning"), "B")
+            self.assertEqual(make_short.slot_format("evening"), "B")
+            self.assertEqual(make_short.slot_format(""), "B")
+
+    def test_slot_format_can_be_forced_for_a_manual_run(self):
+        with mock.patch.dict(os.environ, {"SHORTS_FORMAT": "a"}):
+            self.assertEqual(make_short.slot_format("morning"), "A")
+        with mock.patch.dict(os.environ, {"SHORTS_FORMAT": "B"}):
+            self.assertEqual(make_short.slot_format("evening"), "B")
 
     def test_practical_payload_builds_b_script(self):
         quote, problems = make_short.practical_from_payload(self.PAYLOAD)
@@ -119,6 +129,89 @@ class PracticalFormatTests(unittest.TestCase):
         payload = dict(self.PAYLOAD, ko="균형 잡는 법부터 봅니다.")
         _quote, problems = make_short.practical_from_payload(payload)
         self.assertTrue(any("금지 단어" in p for p in problems))
+
+    def test_practical_videos_do_not_carry_quote_tags(self):
+        quote, _problems = make_short.practical_from_payload(self.PAYLOAD)
+        script = make_short.quote_script(quote)
+        self.assertNotIn("운동명언", script["tags"])
+        self.assertIn("유엠스포츠", script["tags"])
+        # A 형식(점검용)은 예전 태그를 그대로 둔다.
+        a_script = make_short.quote_script(make_short.find_quote("hugo-night"))
+        self.assertIn("운동명언", a_script["tags"])
+
+
+class PracticalPromptTests(unittest.TestCase):
+    """2026-12-14 개편한 B 형식 프롬프트 — 예시가 실제 규격 검사를 통과해야 한다."""
+
+    QUERIES = ["athlete training gym %d" % index for index in range(1, 7)]
+
+    def test_prompt_examples_pass_the_same_checks_as_a_real_script(self):
+        self.assertEqual(len(make_short.PRACTICAL_PROMPT_EXAMPLES), 3)
+        for index, example in enumerate(make_short.PRACTICAL_PROMPT_EXAMPLES, start=1):
+            payload = dict(example, queries=list(self.QUERIES))
+            quote, problems = make_short.practical_from_payload(payload)
+            self.assertEqual(problems, [], "예시 %d: %s" % (index, problems))
+            script = make_short.quote_script(quote)
+            self.assertEqual(script["format"], "B")
+            self.assertEqual(len(make_short.pinned_title_lines(script)), 2)
+
+    def test_prompt_shows_the_three_examples_verbatim(self):
+        prompt = make_short.CLAUDE_PRACTICAL_SYSTEM_PROMPT
+        for index, example in enumerate(make_short.PRACTICAL_PROMPT_EXAMPLES, start=1):
+            self.assertIn("[예시 %d" % index, prompt)
+            self.assertIn(example["ko"], prompt)
+            for line in example["hook"]:
+                self.assertIn(line, prompt)
+
+    def test_prompt_keeps_the_hard_lines(self):
+        prompt = make_short.CLAUDE_PRACTICAL_SYSTEM_PROMPT
+        for word in content_rules.BANNED_WORDS + ("Gear",):
+            self.assertIn(word, prompt)
+        self.assertIn("지어내지 않는다", prompt)
+        self.assertIn("생활 속 실용 정보", prompt)
+
+    def test_prompt_is_examples_not_a_rule_checklist(self):
+        prompt = make_short.CLAUDE_PRACTICAL_SYSTEM_PROMPT
+        for gone in ("[주제 고르기]", "[컷 구성", "[내보내기 전 자체 검수",
+                     "[말투 — A 형식과 같은 규칙]"):
+            self.assertNotIn(gone, prompt)
+        # 예시를 빼면 규칙은 짧아야 한다(예전 프롬프트는 금지·검수 규칙만 20줄이 넘었다).
+        rules_only = prompt.replace(make_short.practical_examples_text(), "")
+        bullets = [line for line in rules_only.splitlines() if line.startswith("- ")]
+        self.assertLessEqual(len(bullets), 16)
+
+
+class PracticalBackupTests(unittest.TestCase):
+    """클로드가 실패한 회차에 쓸 B 형식 백업 대본."""
+
+    def test_backups_pass_the_script_checks(self):
+        self.assertGreaterEqual(len(make_short.PRACTICAL_BACKUPS), 3)
+        for row in make_short.PRACTICAL_BACKUPS:
+            script = make_short.quote_script(row)
+            self.assertEqual(script["format"], "B")
+            self.assertEqual(make_short.script_banned_words(script), [], row["id"])
+            hook = make_short.pinned_title_lines(script)
+            self.assertEqual(len(hook), 2, row["id"])
+            for line in hook:
+                self.assertTrue(make_short.PINNED_TITLE_MIN_CHARS <= len(line)
+                                <= make_short.PINNED_TITLE_LINE_CHARS,
+                                "%s: %s" % (row["id"], line))
+            self.assertTrue(1 <= len(script["title"]) <= 30, row["id"])
+            self.assertTrue(make_short.BODY_CUTS_MIN <= len(script["body_lines"])
+                            <= make_short.BODY_CUTS_MAX, row["id"])
+            for group in script["body_lines"]:
+                for line in group:
+                    self.assertLessEqual(len(line), make_short.STORY_LINE_CHARS, row["id"])
+            for line in script["kill_lines"]:
+                self.assertLessEqual(len(line), make_short.KILL_LINE_CHARS, row["id"])
+            self.assertEqual(len(script["queries"]), len(script["beats"]), row["id"])
+            self.assertIn("유엠스포츠", script["title"] + script["author"])
+
+    def test_backup_selection_avoids_recent_ids(self):
+        day = make_short.datetime.date(2026, 12, 14)
+        first = make_short.practical_backup_for(day=day)
+        second = make_short.practical_backup_for(day=day, recent=[first["id"]])
+        self.assertNotEqual(first["id"], second["id"])
 
 
 if __name__ == "__main__":

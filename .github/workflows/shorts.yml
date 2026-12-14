@@ -1,11 +1,12 @@
-name: YouTube Shorts (스포츠 명언)
+name: YouTube Shorts (생활 속 실용 정보)
 
-# 유명 명언을 골라 한국어 스포츠 명언 쇼츠로 만들어 유튜브에 올린다.
-# 하루 두 편 — 오전 08:30 KST · 저녁 20:00 KST. 두 편은 서로 다른 명언·인물로 나간다.
+# 생활 속 실용 정보(B 형식) 쇼츠를 만들어 유튜브에 올린다.
+# 2026-12-14부터 오전·저녁 모두 B 형식이다(A 명언 형식은 점검용으로만 남겨 둔다).
+# 하루 두 편 — 오전 08:30 KST · 저녁 20:00 KST. 두 편은 서로 다른 주제로 나간다.
 # 블로그 글과 무관하게 하루 두 번 독립 실행한다(블로그 새 글 여부를 보지 않는다).
-# 대본은 클로드 API(ANTHROPIC_API_KEY)가 실행할 때마다 새로 쓴다: 최근에 쓴 인물·명언을
-# 피해 명언 하나를 고르고 번역·본론 6줄·킬 2줄·제목·사진 검색어 6개를 만든다.
-# 키가 없거나 호출·규격 검증이 실패하면 make_short.py 의 백업 명언 풀(QUOTES)로 안전하게 내려간다.
+# 대본은 클로드 API(ANTHROPIC_API_KEY)가 실행할 때마다 새로 쓴다: 최근 영상 제목을 피해
+# 생활 속 고민 하나를 고르고 훅 2줄·첫 자막·본론 6~8줄·킬 2~3줄·제목·사진 검색어를 만든다.
+# 키가 없거나 호출·규격 검증이 실패하면 make_short.py 의 B 형식 백업 대본(PRACTICAL_BACKUPS)으로 채운다.
 # (게이트를 먼저 건너므로 [Skip] 되는 매시간 실행에서는 클로드 API 를 부르지 않는다.)
 # 기본 공개 상태는 public — 만든 영상을 바로 공개로 올린다.
 # (수동 실행에서는 privacy 입력으로 private / unlisted / public 을 고를 수 있다.)
@@ -95,7 +96,7 @@ jobs:
           # 하루 두 슬롯: 오전 08:30 KST + 저녁 20:00 KST
           SHORTS_TARGET: "08:30"
           SHORTS_TARGET_EVENING: "20:00"
-          # 대본은 클로드가 그 자리에서 쓴다(없으면 make_short.py 백업 명언 풀)
+          # 대본은 클로드가 그 자리에서 쓴다(없으면 make_short.py B 형식 백업 대본)
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           UNSPLASH_ACCESS_KEY: ${{ secrets.UNSPLASH_ACCESS_KEY }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
