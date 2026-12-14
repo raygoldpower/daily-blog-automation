@@ -1,4 +1,5 @@
 # 최근 사용한 명언 (최신이 위) — 날짜 · id · 인물 · 분위기 · 영상 URL · 슬롯 · 영문명 · 제목 · 형식(A 명언/B 실용 정보)
+2026-12-14	ai-practical-20261214-evening	유엠스포츠	quiet_grit	https://youtu.be/8wQCjDyqofI	evening		푸시업 후 손목 아픈 이유	B
 2026-12-14	ai-20261214-morning	빈센트 반 고흐	quiet_grit	https://youtu.be/G_PfwfzM3MM	morning	Vincent van Gogh	못 한다는 목소리를 이기는 법	A
 2026-12-14	ai-20261214-morning	아멜리아 에어하트	warm_piano	https://youtu.be/GYucnky2sNs	morning	Amelia Earhart	결심 하나가 모든 걸 바꾼다	A
 2026-12-13	ai-practical-20261213-evening	유엠스포츠	quiet_grit	https://youtu.be/5HneWLzNAq8	evening		달리기 후 종아리 뭉침, 순서 문제였습니다	B
