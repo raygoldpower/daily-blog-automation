@@ -162,7 +162,7 @@ BODY_CUTS_MIN, BODY_CUTS_MAX = 3, 4
 # 배경은 무료 스톡 사진(느린 Ken Burns 줌)만 쓴다 — 자동화는 유료 Veo API 를 부르지 않는다.
 # ---------------------------------------------------------------------------
 Q_FORMAT = "Q"
-Q_BEATS = ("intro", "body_1")      # 명언 컷 · 브랜드 맺음 컷(사진 자리는 intro·body)
+Q_BEATS = ("intro", "brand")       # 명언 컷 · 브랜드 맺음 컷(사진 자리는 intro·body)
 Q_INTRO_SECONDS, Q_BRAND_SECONDS = 7.2, 4.8        # 합 12.0초 (10~15초)
 Q_QUOTE_LINE_CHARS = 16      # 명언 자막 한 줄 — 5~16자
 Q_QUOTE_LINES = 2            # 하단 명언은 정확히 두 줄
@@ -174,6 +174,16 @@ Q_QUOTE_MAX_FONT, Q_QUOTE_MIN_FONT = 62, 40     # 명언 두 줄
 Q_BRAND_MAX_FONT, Q_BRAND_MIN_FONT = 58, 36     # 브랜드 맺음
 Q_ATTRIBUTION_SIZE = 31      # "— 마이클 조던" 작은 글씨
 DEFAULT_Q_BRAND = "핑계 대신 한 발 더."
+# 브랜드 맺음말 — 광고 문구는 AI 가 쓰지 않는다. 정해 둔 짧은 문구를 날짜로 돌려 쓴다.
+# (이번 실행에서 클로드가 "오늘 하루를 채워라."로 명언을 그대로 되풀이했다 — 그 자리를 없앤다.)
+BRAND_SIGNOFFS = (
+    "핑계 대신 한 발 더.",
+    "오늘 한 번만 더.",
+    "멈추지 않으면 된다.",
+    "다시 일어나면 된다.",
+    "잘 될 때까지 한다.",
+    "오늘이 그 하루다.",
+)
 # 로그·요약에 쓰는 형식 이름.
 FORMAT_LABELS = {Q_FORMAT: "짧은 명언", B_FORMAT: "실용 정보", "A": "명언"}
 BEAT_SECONDS = (5.5, 5.0, 5.0, 5.0, 5.5, 5.0)  # 합 31초 — 여는 컷·킬 포인트에 시간을 더 준다
@@ -497,7 +507,7 @@ def beat_weights(beats=None, fmt="A"):
                    "linger": B_LINGER_SECONDS}
         return tuple(seconds.get(name, B_BODY_SECONDS) for name in (beats or BEATS))
     if str(fmt).upper() == Q_FORMAT:
-        seconds = {"intro": Q_INTRO_SECONDS, "body_1": Q_BRAND_SECONDS}
+        seconds = {"intro": Q_INTRO_SECONDS, "brand": Q_BRAND_SECONDS}
         return tuple(seconds.get(name, Q_BRAND_SECONDS) for name in (beats or Q_BEATS))
     weights = []
     for name in (beats or BEATS):
@@ -1792,7 +1802,7 @@ def _has_brand_word(image):
 
 
 def photo_slot(beat):
-    """그 컷이 사진을 받아 오는 자리 — intro · body(본론) · outro(kill·linger).
+    """그 컷이 사진을 받아 오는 자리 — intro · body(본론/브랜드 맺음) · outro(kill·linger).
 
     사진은 이 세 자리에서 한 장씩, 모두 세 장을 찾는다(photo_slots).
     화면에 어느 사진을 깔지는 photo_index 가 정한다.
@@ -1800,7 +1810,7 @@ def photo_slot(beat):
     name = str(beat or "")
     if name == "intro":
         return "intro"
-    if name.startswith("body_"):
+    if name == "brand" or name.startswith("body_"):
         return "body"
     return "outro"
 
@@ -1816,6 +1826,8 @@ def photo_index(beat):
     name = str(beat or "")
     if name == "intro":
         return 0
+    if name == "brand":        # Q 형식의 브랜드 맺음 컷 — 두 번째 사진
+        return 1
     if name.startswith("body_"):
         try:
             number = int(name.split("_", 1)[1])
@@ -2972,12 +2984,12 @@ def act_layers(script, total=None):
              "max_size": Q_QUOTE_MAX_FONT, "min_size": Q_QUOTE_MIN_FONT,
              "box": False, "stroke": 0, "sub": attribution_line,
              "sub_size": Q_ATTRIBUTION_SIZE},
-            {"name": "body_1", "lines": brand_lines, "center": Q_TEXT_CENTER_Y,
+            {"name": "brand", "lines": brand_lines, "center": Q_TEXT_CENTER_Y,
              "max_size": Q_BRAND_MAX_FONT, "min_size": Q_BRAND_MIN_FONT,
              "box": False, "stroke": 0, "sub": "— " + KO_WORDMARK,
              "sub_size": Q_ATTRIBUTION_SIZE},
         ]
-        fades = {"intro": (0.6, 0.45), "body_1": (0.3, 0.0)}
+        fades = {"intro": (0.6, 0.45), "brand": (0.3, 0.0)}
     elif fmt == B_FORMAT:
         # B 형식(4컷 간증): 인물 소개·아울트로 없이 상황 → 이유·동작 → 오늘 할 행동만.
         intro_lines = _field_lines([script.get("ko") or script.get("screen") or ""],
@@ -3014,7 +3026,7 @@ def act_layers(script, total=None):
         layer = {
             **spec,
             # Q 형식은 명언 컷에 워터마크를 두지 않고, 맺음 컷에만 핸돌을 남긴다.
-            "watermark": (BRAND_HANDLE if name == "body_1" else "") \
+            "watermark": (BRAND_HANDLE if name == "brand" else "") \
                 if fmt == Q_FORMAT else BRAND_HANDLE,
             "watermark_pos": "bottom_center",
             "start": start,
@@ -4144,12 +4156,14 @@ CLAUDE_LEAN_SYSTEM_PROMPT = """당신은 유엠스포츠(@umsportskorea) 쇼츠 
   "던지지 않은 슛은 / 백이면 백 안 들어간다." (O)
   "당신이 하지 않은 슛의 100%를 놓칩니다." (X)
 - "~어요/~거든요/~더라고요" 같은 말끝을 붙여 늘리지 않는다. 명언은 담백하게 끊는다.
+- 직역투로 굳은 말은 한국인이 실제로 쓰는 말로 바꾼다.
+  "Don't count the days, make the days count." → "날짜를 세지 말고, / 하루를 채워라." (O)
+  "날을 가치 있게 만들어라." (X — 원문 낱말을 그대로 옮긴 말)
+- 원문에 없는 말을 덧붙이거나 뜻을 늘리지 않는다.
 
-[맺음 — 브랜드 한 줄]
-- brand: 명언을 받아 오늘 할 일 하나로 맺는 한 줄. 5~16자. 마침표로 끝난다.
-  예: "핑계 대신 한 발 더." "오늘 한 번만 더." "멈추지 않으면 된다."
-- 명언을 그대로 되풀이하지 않는다. 새 명언처럼 들리게 쓰지 않는다(브랜드 문구다).
-- 유엠스포츠 이름은 넣지 않는다(화면에서 따로 붙는다).
+[맺음말 — 쓰지 않는다]
+브랜드 맺음("핑계 대신 한 발 더.")은 우리가 정해 둔 문구를 붙인다.
+명언을 되풀이하는 맺음말을 모델이 써 와서 뺐다. 이 칸은 만들지 않는다.
 
 [화면 규격]
 - title: 유튜브·릴스 제목 30자 이내. 인물 이름은 넣지 않는다.
@@ -4175,7 +4189,6 @@ CLAUDE_LEAN_SYSTEM_PROMPT = """당신은 유엠스포츠(@umsportskorea) 쇼츠 
   "original": "명언 원문",
   "ko": "한국어 번역 (32자 이내)",
   "lines": ["첫 줄 (5~16자)", "둘째 줄 (5~16자)"],
-  "brand": "브랜드 맺음 한 줄 (5~16자)",
   "source": "출전 한 줄 (모르면 빈 문자열)",
   "title": "제목 (30자 이내)",
   "mood": "warm_piano | epic_orchestra | quiet_grit",
@@ -4223,8 +4236,6 @@ def lean_quote_check(quote):
             problems.append("명언 줄이 너무 짧습니다: '%s'" % line)
     if lines and ko and _normalize_space(" ".join(lines)) != ko:
         problems.append("lines 두 줄을 붙인 문장이 ko 와 다릅니다")
-    if not brand:
-        problems.append("brand(브랜드 맺음말)가 비었습니다")
     if len(brand) > Q_BRAND_LINES:
         problems.append("brand 는 %d줄까지만 됩니다(지금 %d줄)" % (Q_BRAND_LINES, len(brand)))
     for line in brand:
@@ -4261,7 +4272,7 @@ def lean_quote_from_payload(data, day=None, slot="", recent_authors=(), recent_p
     lines = [_normalize_space(str(line)) for line in _claude_lines(data.get("lines"))
              if str(line).strip()]
     ko = _normalize_space(data.get("ko") or " ".join(lines))
-    brand = _claude_lines(data.get("brand"))
+    # brand 는 받지 않는다 — 브랜드 맺음말은 brand_signoff_for 가 정해 둔 문구로 붙인다.
     mood = data.get("mood") if data.get("mood") in MOODS else DEFAULT_MOOD
     author = _normalize_space(data.get("author") or "")
     quote = {
@@ -4273,7 +4284,6 @@ def lean_quote_from_payload(data, day=None, slot="", recent_authors=(), recent_p
         "original": _normalize_space(data.get("original") or ""),
         "ko": ko,
         "lines": lines,
-        "brand": brand,
         # 설명란에 남기는 출전 한 줄.
         "context": _normalize_space(data.get("source") or ""),
         "mood": mood,
@@ -4342,13 +4352,28 @@ def generate_lean_quote_with_claude(recent_entries=(), day=None, slot="",
     return quote
 
 
+def brand_signoff_for(day=None, avoid=()):
+    """그날 붙일 브랜드 맺음말 하나 — 날짜로 돌려 쓰고 어제 쓴 문구는 피한다."""
+    pool = [line for line in BRAND_SIGNOFFS if not find_banned_words(line)]
+    if not pool:
+        return DEFAULT_Q_BRAND
+    day = day or today_kst()
+    avoid = {str(line).strip() for line in (avoid or ()) if str(line).strip()}
+    start = day.toordinal() % len(pool)
+    for offset in range(len(pool)):
+        line = pool[(start + offset) % len(pool)]
+        if line not in avoid:
+            return line
+    return pool[start]
+
+
 def lean_quote_script(quote):
     """Q 형식 명언 항목 → 렌더링용 스크립트 dict(두 컷)."""
     quote = quote or {}
     mood = mood_of(quote)
     preset = MOODS[mood]
     lines = lean_quote_lines(quote)
-    brand_lines = _field_lines(quote.get("brand") or DEFAULT_Q_BRAND,
+    brand_lines = _field_lines(quote.get("brand") or brand_signoff_for(),
                                Q_BRAND_LINE_CHARS, Q_BRAND_LINES)
     beats = beats_for({"format": Q_FORMAT})
     queries = align_beat_queries(quote.get("queries") or MOOD_QUERIES[mood],
@@ -6035,7 +6060,7 @@ def main(argv=None):
                                     script.get("mood_label") or ""))
     # 컷문을 로그·meta 에 남긴다 — 발행 뒤에 검사기가 같은 문구로 검수할 수 있게.
     log_script_cuts(script, total)
-    pinned_lines = pinned_title_lines(script)
+    pinned_lines = [] if script_format(script) == Q_FORMAT else pinned_title_lines(script)
     if pinned_lines:
         print("[Title] 상단 고정: " + " / ".join(pinned_lines), flush=True)
     profile_url = tracked_profile_url()

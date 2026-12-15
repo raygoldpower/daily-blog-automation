@@ -2873,18 +2873,18 @@ class ShortQuoteFormatTests(unittest.TestCase):
     def test_payload_becomes_a_two_cut_twelve_second_script(self):
         script = self._script()
         self.assertEqual(script["format"], "Q")
-        self.assertEqual(script["beats"], ["intro", "body_1"])
+        self.assertEqual(script["beats"], ["intro", "brand"])
         weights = make_short.beat_weights(script["beats"], "Q")
         self.assertTrue(10 <= sum(weights) <= 15, weights)
 
     def test_layers_show_the_quote_and_the_brand_ending(self):
         script = self._script()
         layers = make_short.act_layers(script)
-        self.assertEqual([layer["name"] for layer in layers], ["intro", "body_1"])
+        self.assertEqual([layer["name"] for layer in layers], ["intro", "brand"])
         self.assertEqual(layers[0]["lines"], Q_PAYLOAD["lines"])
         self.assertEqual(layers[0]["sub"], "— 마이클 조던")
         self.assertFalse(layers[0].get("box"))        # 검정 네모 없이 그라데이션 위 글씨
-        self.assertEqual(layers[1]["lines"], [Q_PAYLOAD["brand"]])
+        self.assertEqual(layers[1]["lines"], [make_short.brand_signoff_for()])
         self.assertEqual(layers[1]["sub"], "— 유엠스포츠")
         # 상단 고정 제목은 Q 형식에 없다(승인된 테스트 영상과 같은 구도).
         self.assertIsNone(make_short.pinned_title_layer(script, total=12))
@@ -2915,8 +2915,18 @@ class ShortQuoteFormatTests(unittest.TestCase):
         self.assertTrue(any("빈 경기장" in problem for problem in problems), problems)
 
     def test_banned_words_are_refused(self):
-        _quote, problems = self._quote(brand="무릎 교정 끝.")
+        _quote, problems = self._quote(title="무릎 교정이 되는 법")
         self.assertTrue(any("교정" in problem for problem in problems), problems)
+
+    def test_the_brand_sign_off_comes_from_the_fixed_pool_not_the_model(self):
+        """브랜드 맺음말은 AI 가 쓰지 않는다 — 모델이 보낸 값은 버리고 정해 둔 문구를 쓴다."""
+        quote, problems = self._quote(brand="오늘 하루를 채워라.")
+        self.assertEqual(problems, [])
+        self.assertNotIn("brand", quote)
+        script = make_short.lean_quote_script(quote)
+        self.assertIn(script["brand_lines"][0], make_short.BRAND_SIGNOFFS)
+        self.assertEqual(make_short.lean_quote_script(make_short.LEAN_QUOTES[0])["brand_lines"],
+                         [make_short.LEAN_QUOTES[0]["brand"]])
 
     def test_every_backup_quote_passes_the_short_quote_checks(self):
         self.assertGreaterEqual(len(make_short.LEAN_QUOTES), 4)
@@ -2925,7 +2935,7 @@ class ShortQuoteFormatTests(unittest.TestCase):
             script = make_short.lean_quote_script(row)
             self.assertEqual(make_short.script_banned_words(script), [], row["id"])
             self.assertEqual(len(script["lines"]), 2, row["id"])
-            self.assertEqual(script["beats"], ["intro", "body_1"], row["id"])
+            self.assertEqual(script["beats"], ["intro", "brand"], row["id"])
             self.assertTrue(script["author"], row["id"])
 
     def test_a_failed_call_falls_back_to_a_short_quote_not_to_practical(self):
@@ -2944,7 +2954,7 @@ class ShortQuoteFormatTests(unittest.TestCase):
         caption = make_short.build_caption(script)
         self.assertIn("실패하고 또 실패했다. 그래서 이겼다.", caption)
         self.assertIn("— 마이클 조던", caption)
-        self.assertIn("한 번 더 해보는 것. — 유엠스포츠", caption)
+        self.assertIn(make_short.brand_signoff_for() + " — 유엠스포츠", caption)
         self.assertNotIn(make_short.DISCLAIMER, caption)
         self.assertNotIn(make_short.DISCLAIMER, make_short.build_description(script))
 
@@ -2959,6 +2969,7 @@ class ShortQuoteFormatTests(unittest.TestCase):
         self.assertEqual(payload["format"], "Q")
         self.assertEqual(len(payload["lines"]), 2)
         self.assertEqual(payload["brand"], [make_short.LEAN_QUOTES[0]["brand"]])
+        self.assertEqual(payload["hook"], [])          # Q 형식은 상단 제목이 없다
         self.assertIn("[Format] Q 형식", output)
 
     def test_the_short_quote_is_full_frame_without_the_black_bands(self):
@@ -2973,7 +2984,8 @@ class ShortQuoteFormatTests(unittest.TestCase):
 
     def test_the_prompt_asks_for_a_real_quote_and_a_brand_line(self):
         prompt = make_short.CLAUDE_LEAN_SYSTEM_PROMPT
-        for word in ("실존 인물", "실제로 남긴 말", "lines", "brand", "queries", "유엠스포츠"):
+        for word in ("실존 인물", "실제로 남긴 말", "lines", "queries", "유엠스포츠",
+                     "맺음말 — 쓰지 않는다"):
             self.assertIn(word, prompt)
         self.assertNotIn("~거든요", prompt.split("[번역")[0])
         self.assertIn("핑계 대신 한 발 더.", prompt)
