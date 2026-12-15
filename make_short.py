@@ -1,8 +1,8 @@
 """유엠스포츠 쇼츠 제작 — 오전 짧은 명언(Q) · 저녁 생활 실용 정보(B) (1080x1920, 나레이션 없음).
 
 두 가지 형식을 슬롯으로 나눠 내보낸다(2026-12-15).
-    Q  짧은 명언   오전 08:30  12초 두 컷. 화면 가득한 스포츠 장면 + 하단 명언 두 줄 + "— 인물",
-                                마지막 컷에 짧은 브랜드 맺음 + "— 유엠스포츠". 상단 제목·면책 없음.
+    Q  짧은 명언   오전 08:30  12초 두 컷. 화면 가득한 스포츠 장면 + 상단 제목 + 중앙 아래 명언 두 줄
+                                + "— 인물", 마지막 컷에 짧은 브랜드 맺음 + "— 유엠스포츠". 면책 없음.
     B  생활 실용   저녁 20:00  4컷 17.6초. 생활·스포츠 장비 정보(검정 여백 + 가운데 사진 박스 + 2줄 훅 제목).
     A  긴 명언     (점검·비상용)  6~7컷 31~36초. 예전 명언 형식 그대로 남겨 둔다.
 
@@ -169,10 +169,16 @@ Q_QUOTE_LINES = 2            # 하단 명언은 정확히 두 줄
 Q_QUOTE_MAX_CHARS = Q_QUOTE_LINE_CHARS * Q_QUOTE_LINES      # 32자
 Q_BRAND_LINE_CHARS = 16      # 브랜드 맺음 한 줄 — 5~16자
 Q_BRAND_LINES = 2
-Q_TEXT_CENTER_Y = 0.735      # 하단 그라데이션 안쪽(쇼츠 UI 위로 올린다)
+Q_TEXT_CENTER_Y = 0.60       # 화면 중앙 바로 아래 — 하단 제목·버튼·아이콘에 가리지 않는다
 Q_QUOTE_MAX_FONT, Q_QUOTE_MIN_FONT = 62, 40     # 명언 두 줄
 Q_BRAND_MAX_FONT, Q_BRAND_MIN_FONT = 58, 36     # 브랜드 맺음
 Q_ATTRIBUTION_SIZE = 31      # "— 마이클 조던" 작은 글씨
+# 위·아래 옅은 그라데이션 — 밝은 사진 위에서도 흰 글씨가 읽히게(검정 띠는 만들지 않는다).
+#   (맨 위 알파, 0이 되는 높이 비율, 아래 알파, 아래가 짙어지기 시작하는 높이 비율)
+Q_GRADIENT = (95, 0.28, 175, 0.46)
+Q_TITLE_CENTER_Y = 0.115     # 상단 제목 블록 중심 — 위 12~14% 안전 영역
+Q_TITLE_LINE_CHARS = 14      # 제목 한 줄 — 좌우 여백(140px) 안에 들어가는 폭
+Q_TITLE_MAX_FONT, Q_TITLE_MIN_FONT = 56, 36     # 명언(62px)보다 한 단계 작게
 DEFAULT_Q_BRAND = "핑계 대신 한 발 더."
 # 브랜드 맺음말 — 광고 문구는 AI 가 쓰지 않는다. 정해 둔 짧은 문구를 날짜로 돌려 쓴다.
 # (이번 실행에서 클로드가 "오늘 하루를 채워라."로 명언을 그대로 되풀이했다 — 그 자리를 없앤다.)
@@ -2972,8 +2978,9 @@ def act_layers(script, total=None):
                    "max_size": BODY_MAX_FONT, "min_size": BODY_MIN_FONT, "box": True}
                   for name, lines in zip(body_names, bodies)]
     if fmt == Q_FORMAT:
-        # Q 형식(짧은 명언): 위아래 검정 여백도, 상단 제목도 없다.
-        # 화면 가득한 스포츠 사진 위 하단 그라데이션에 명언 두 줄 + "— 인물",
+        # Q 형식(짧은 명언): 위아래 검정 여백 없이 사진이 화면을 가득 채우고,
+        # 명언 두 줄 + "— 인물"은 화면 중앙 바로 아래(0.60)에 둔다. 상단 제목은
+        # pinned_title_layer 가 따로 얹는다(위 12~14% 안전 영역, 검정 띠 없음).
         # 마지막 컷은 짧은 브랜드 맺음 + "— 유엠스포츠".
         quote_lines = [str(line) for line in (script.get("lines") or script.get("quote_lines") or [])
                        if str(line).strip()]
@@ -3129,14 +3136,67 @@ def pinned_title_lines(script):
     return title_lines or _pinned_fit(kill) or _pinned_fit(quote)
 
 
-def pinned_title_layer(script, total=None):
-    """상단 고정 제목 한 장(0초부터 영상 끝까지). 붙일 문구가 없거나 Q 형식이면 None.
+def q_title_lines(script):
+    """Q 형식 상단 제목 — 대본의 title 을 1~2줄로. 들어가지 않으면 붙이지 않는다.
 
-    1줄은 흰색, 2줄은 밝은 시안 — 레퍼런스가 둘째 줄로 시선을 잡는 방식을 따른다.
-    Q 형식(짧은 명언)은 승인된 테스트 영상처럼 상단 제목 없이 명언만 내보낸다.
+    명언을 제목으로 되풀이하지 않는다(화면 두 줄과 제목이 겹치면 같은 말이 두 번 보인다).
     """
+    title = re.sub(r"[.!?。]+$", "", _normalize_space(script.get("title") or "")).strip(" -·,")
+    if not title:
+        return []
+    quote = _normalize_space(script.get("screen") or script.get("quote") or "")
+    if quote and title == quote:
+        return []
+    if len(title) <= Q_TITLE_LINE_CHARS:
+        return [title]
+    lines = [line for line in wrap_balanced(title, Q_TITLE_LINE_CHARS, 2) if line]
+    if len(lines) != 2:
+        return []
+    if _normalize_space(" ".join(lines)) != title:      # 한 글자라도 잃으면 붙이지 않는다
+        return []
+    if any(len(line) > Q_TITLE_LINE_CHARS for line in lines):
+        return []
+    return lines
+
+
+def top_title_lines(script):
+    """영상 위에 붙는 제목 줄 — Q 형식은 대본 title, A·B 는 훅 두 줄."""
     if script_format(script) == Q_FORMAT:
-        return None
+        return q_title_lines(script)
+    return pinned_title_lines(script)
+
+
+def pinned_title_layer(script, total=None):
+    """상단 고정 제목 한 장(0초부터 영상 끝까지). 붙일 문구가 없으면 None.
+
+    A·B: 1줄은 흰색, 2줄은 밝은 시안 — 레퍼런스가 둘째 줄로 시선을 잡는 방식을 따른다.
+    Q 형식(짧은 명언)도 상단 제목을 붙인다 — 다만 사진이 화면을 가득 채우므로
+    두 줄 모두 흰색으로 두고, 위쪽 옅은 그라데이션 위에 얹어 검정 띠 없이 보이게 한다.
+    """
+    fmt = script_format(script)
+    if fmt == Q_FORMAT:
+        lines = q_title_lines(script)
+        if not lines:
+            return None
+        total = float(total or scene_total(beats_for(script), fmt))
+        start_after, fade = PINNED_TITLE_FADE
+        return {
+            "name": "title_hook",
+            "lines": list(lines),
+            "line_colors": [(255, 255, 255, 255)] * len(lines),
+            "center": Q_TITLE_CENTER_Y,
+            "max_size": Q_TITLE_MAX_FONT,   # 명언보다 한 단계 작게 — 주인공은 명언
+            "min_size": Q_TITLE_MIN_FONT,
+            "scrim": False,
+            "stroke": 0,
+            "stroke_color": (0, 0, 0, 130),
+            "start": 0.0,
+            "end": total,
+            "fade_in_at": start_after,
+            "fade_in": fade,
+            "fade_out_at": round(max(start_after + fade, total - 0.05), 3),
+            "fade_out": 0.0,
+        }
     lines = pinned_title_lines(script)
     if not lines:
         return None
@@ -3190,21 +3250,32 @@ def probe_duration(path):
     return float(result.stdout.strip())
 
 
-def make_gradient(path, width=WIDTH, height=HEIGHT, strength=1.0):
-    """어두운 그라데이션 + 비네트. strength로 mood마다 짙기를 바꾼다."""
+def make_gradient(path, width=WIDTH, height=HEIGHT, strength=1.0,
+                  top_alpha=70, top_fade=0.16, bottom_alpha=215, bottom_start=0.40):
+    """어두운 그라데이션 + 비네트. strength로 mood마다 짙기를 바꾼다.
+
+    top_alpha·top_fade·bottom_alpha·bottom_start 로 위·아래 그라데이션을 따로 조절한다.
+    Q 형식은 밝은 하늘 사진 위에 상단 제목을 올리고, 명언은 화면 중앙 아래(0.60)에
+    서므로 위는 조금 짙게·아래는 더 부드럽게 잡아 검정 띠처럼 보이지 않게 한다.
+    """
     from PIL import Image
 
     image = Image.new("RGBA", (width, height))
     pixels = image.load()
     strength = max(0.0, min(float(strength), 1.6))
+    top_alpha = max(0, int(top_alpha))
+    top_fade = min(0.9, max(0.02, float(top_fade)))
+    bottom_alpha = max(0, int(bottom_alpha))
+    bottom_start = min(0.95, max(top_fade, float(bottom_start)))
     for y in range(height):
         ratio = y / max(height - 1, 1)
-        if ratio < 0.16:
-            vertical = int(70 * (1 - ratio / 0.16))          # 상단 살짝 어둡게
-        elif ratio < 0.40:
+        if ratio < top_fade:
+            vertical = int(top_alpha * (1 - ratio / top_fade))     # 위쪽만 부드럽게 어둡게
+        elif ratio < bottom_start:
             vertical = 0
         else:
-            vertical = int(215 * ((ratio - 0.40) / 0.60) ** 1.15)
+            vertical = int(bottom_alpha * ((ratio - bottom_start)
+                                           / max(1e-6, 1.0 - bottom_start)) ** 1.15)
         for x in range(0, width, 1):
             nx = (x - width / 2) / (width / 2)
             ny = (y - height / 2) / (height / 2)
@@ -4166,7 +4237,8 @@ CLAUDE_LEAN_SYSTEM_PROMPT = """당신은 유엠스포츠(@umsportskorea) 쇼츠 
 명언을 되풀이하는 맺음말을 모델이 써 와서 뺐다. 이 칸은 만들지 않는다.
 
 [화면 규격]
-- title: 유튜브·릴스 제목 30자 이내. 인물 이름은 넣지 않는다.
+- title: 영상 제목. 20자 이내(화면 맨 위에 두 줄로 나뉘어 붙는다). 인물 이름은 넣지 않는다.
+  명언을 그대로 되풀이하지 말고, 첫 화면에서 눈에 들어오는 말로 쓴다.
 - keywords: 핵심 낱말 2~3개(해시태그로 쓴다).
 - queries: 영문 사진 검색어 정확히 2개 — ① 명언 컷 ② 맺음 컷.
   한 영상은 한 종목·한 장면 계열로 통일한다(예: 둘 다 새벽 트랙). 3~5낱말.
@@ -4190,7 +4262,7 @@ CLAUDE_LEAN_SYSTEM_PROMPT = """당신은 유엠스포츠(@umsportskorea) 쇼츠 
   "ko": "한국어 번역 (32자 이내)",
   "lines": ["첫 줄 (5~16자)", "둘째 줄 (5~16자)"],
   "source": "출전 한 줄 (모르면 빈 문자열)",
-  "title": "제목 (30자 이내)",
+  "title": "제목 (20자 이내 · 화면 위 두 줄)",
   "mood": "warm_piano | epic_orchestra | quiet_grit",
   "keywords": ["낱말", "낱말"],
   "queries": ["영문 검색어 1", "영문 검색어 2"]
@@ -4247,6 +4319,10 @@ def lean_quote_check(quote):
         problems.append("title 이 비었습니다")
     elif len(title) > 30:
         problems.append("title 이 30자를 넘습니다: '%s'" % title)
+    elif not q_title_lines({"format": Q_FORMAT, "title": title}):
+        problems.append("title 이 화면 위 두 줄에 들어가지 않습니다(20자 이내로): '%s'" % title)
+    elif ko and title == ko:
+        problems.append("title 이 명언을 그대로 되풀이합니다: '%s'" % title)
     queries = [str(query).strip() for query in quote.get("queries") or []
                if str(query).strip()]
     if len(queries) != len(Q_BEATS):
@@ -5831,8 +5907,13 @@ def render(script, out_path, workdir, total=None, bgm=None,
     gradient = None
     if fmt != B_FORMAT:      # B 형식은 사진을 그대로 보여 준다(자막은 자기 검정 박스 위에).
         try:
+            top_alpha, top_fade, bottom_alpha, bottom_start = (
+                Q_GRADIENT if fmt == Q_FORMAT else (70, 0.16, 215, 0.40))
             gradient = make_gradient(os.path.join(workdir, "gradient.png"),
-                                     strength=float(tone.get("vignette", 1.0)))
+                                     strength=float(tone.get("vignette", 1.0)),
+                                     top_alpha=top_alpha, top_fade=top_fade,
+                                     bottom_alpha=bottom_alpha,
+                                     bottom_start=bottom_start)
         except Exception as exc:
             print("[Render] 그라데이션 생략: " + _short_error(exc))
     full_frame = fmt == Q_FORMAT      # Q 형식은 화면을 사진으로 가득 채운다
@@ -6060,7 +6141,7 @@ def main(argv=None):
                                     script.get("mood_label") or ""))
     # 컷문을 로그·meta 에 남긴다 — 발행 뒤에 검사기가 같은 문구로 검수할 수 있게.
     log_script_cuts(script, total)
-    pinned_lines = [] if script_format(script) == Q_FORMAT else pinned_title_lines(script)
+    pinned_lines = top_title_lines(script)
     if pinned_lines:
         print("[Title] 상단 고정: " + " / ".join(pinned_lines), flush=True)
     profile_url = tracked_profile_url()

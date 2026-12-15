@@ -2886,14 +2886,35 @@ class ShortQuoteFormatTests(unittest.TestCase):
         self.assertFalse(layers[0].get("box"))        # 검정 네모 없이 그라데이션 위 글씨
         self.assertEqual(layers[1]["lines"], [make_short.brand_signoff_for()])
         self.assertEqual(layers[1]["sub"], "— 유엠스포츠")
-        # 상단 고정 제목은 Q 형식에 없다(승인된 테스트 영상과 같은 구도).
-        self.assertIsNone(make_short.pinned_title_layer(script, total=12))
+        # 상단 제목도 Q 형식에 있다 — 대본 title 을 옅은 상단 그라데이션 위에 얹는다.
+        title = make_short.pinned_title_layer(script, total=12)
+        self.assertIsNotNone(title)
+        self.assertEqual(title["lines"], ["실패가 이기는", "방법이 된 이야기"])
+        self.assertEqual(title["lines"], make_short.q_title_lines(script))
 
-    def test_quote_text_sits_in_the_lower_gradient(self):
+    def test_quote_text_sits_just_below_the_centre(self):
         script = self._script()
         for layer in make_short.act_layers(script):
-            self.assertGreaterEqual(layer["center"], 0.70)
-            self.assertLessEqual(layer["center"], 0.80)
+            self.assertGreaterEqual(layer["center"], 0.55)
+            self.assertLessEqual(layer["center"], 0.65)
+
+    def test_the_top_title_sits_in_the_upper_safe_area_without_the_cyan_line(self):
+        script = self._script()
+        title = make_short.pinned_title_layer(script, total=12)
+        self.assertLessEqual(title["center"], 0.15)          # 위 12~14% 안전 영역
+        self.assertGreaterEqual(title["center"], 0.08)
+        self.assertEqual(title["line_colors"], [(255, 255, 255, 255)] * len(title["lines"]))
+        self.assertEqual(title["stroke"], 0)                # 검정 테두리·띠 없이
+        self.assertFalse(title["scrim"])
+        self.assertEqual(title["start"], 0.0)               # 첫 프레임부터 영상 끝까지
+        self.assertEqual(title["end"], 12)
+        self.assertLess(title["max_size"], make_short.Q_QUOTE_MAX_FONT)
+
+    def test_a_title_that_does_not_fit_is_left_out_instead_of_being_cut(self):
+        script = self._script()
+        script["title"] = "날짜를 세는 대신 하루를 채우는 법 열아홉 자가 넘어가는 아주 긴 제목입니다"
+        self.assertEqual(make_short.q_title_lines(script), [])
+        self.assertIsNone(make_short.pinned_title_layer(script, total=12))
 
     def test_three_lines_or_a_long_line_ask_for_a_repair(self):
         _quote, problems = self._quote(lines=["실패하고 또", "또 실패했다.", "그래서 이겼다."],
@@ -2917,6 +2938,16 @@ class ShortQuoteFormatTests(unittest.TestCase):
     def test_banned_words_are_refused(self):
         _quote, problems = self._quote(title="무릎 교정이 되는 법")
         self.assertTrue(any("교정" in problem for problem in problems), problems)
+
+    def test_a_title_that_would_not_fit_the_top_two_lines_is_refused(self):
+        long_title = "가나다라마바사아자차카타파하가나다라마바사"      # 20자, 띄어쓰기 없음
+        _quote, problems = self._quote(title=long_title)
+        self.assertTrue(any("두 줄에 들어가지 않습니다" in problem for problem in problems),
+                        problems)
+
+    def test_the_title_is_not_the_quote_repeated(self):
+        _quote, problems = self._quote(title=Q_PAYLOAD["ko"])
+        self.assertTrue(any("되풀이" in problem for problem in problems), problems)
 
     def test_the_brand_sign_off_comes_from_the_fixed_pool_not_the_model(self):
         """브랜드 맺음말은 AI 가 쓰지 않는다 — 모델이 보낸 값은 버리고 정해 둔 문구를 쓴다."""
@@ -2969,7 +3000,9 @@ class ShortQuoteFormatTests(unittest.TestCase):
         self.assertEqual(payload["format"], "Q")
         self.assertEqual(len(payload["lines"]), 2)
         self.assertEqual(payload["brand"], [make_short.LEAN_QUOTES[0]["brand"]])
-        self.assertEqual(payload["hook"], [])          # Q 형식은 상단 제목이 없다
+        self.assertEqual(payload["hook"], make_short.q_title_lines(
+            make_short.lean_quote_script(make_short.LEAN_QUOTES[0])))   # Q 도 상단 제목을 남긴다
+        self.assertTrue(payload["hook"])
         self.assertIn("[Format] Q 형식", output)
 
     def test_the_short_quote_is_full_frame_without_the_black_bands(self):
