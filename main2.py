@@ -9,6 +9,7 @@ import re
 from urllib.parse import urlparse
 
 import publish_gate
+import indexing_api
 
 # 러너(GitHub Actions)는 기본이 UTC다. 발행 날짜·시각 계산이 한국시간으로 되게 고정한다.
 import os as _os, time as _time
@@ -421,23 +422,48 @@ def category_label(section):
     return section[:12]
 
 
+CRAWL_TIMEOUT = 15
+# 2026-12-15: 기사 한 건의 타임아웃으로 그날 글이 통째로 발행되지 않은 일이 있어
+# (12-15 11:31 실행 — n.news.naver.com Read timed out) 같은 주소를 몇 번 더 시도한다.
+CRAWL_ATTEMPTS = 3
+CRAWL_BACKOFF = (1.5, 3, 6)
+
+
+def _get_article_html(article_url, headers):
+    """기사 HTML 을 가져옵니다. 타임아웃·연결 오류·429 는 대기 후 다시 시도합니다."""
+    for attempt in range(CRAWL_ATTEMPTS):
+        wait = CRAWL_BACKOFF[min(attempt, len(CRAWL_BACKOFF) - 1)]
+        if wait:
+            time.sleep(wait)
+        try:
+            response = requests.get(article_url, headers=headers, timeout=CRAWL_TIMEOUT)
+        except Exception as e:
+            print("[크롤링 오류] " + str(e)[:160])
+            continue
+        if response.status_code == 429:
+            print("[크롤링] 429 요청 제한 → 8초 후 재시도")
+            time.sleep(8)
+            continue
+        if response.status_code != 200:
+            print("[크롤링] HTTP " + str(response.status_code) + " → " + article_url)
+            # 4xx 는 다시 불러도 결과가 같으므로 다음 주소로 넘긴다
+            if response.status_code < 500:
+                return ""
+            continue
+        return response.text
+    print("[크롤링] 본문 확보 실패 (" + str(CRAWL_ATTEMPTS) + "회 시도): " + article_url)
+    return ""
+
+
 def crawl_naver_article(article_url):
     """기사 원문 본문·이미지·캡션·언론사를 크롤링합니다."""
     headers = dict(UA_HEADERS)
     headers["Referer"] = "https://news.naver.com"
     result = {"image_url": "", "images": [], "image_items": [], "image_source": "", "body": "", "publisher": "", "section": ""}
     try:
-        # 짧은 간격으로 몰아 칠 때 네이버가 429를 주므로 간격을 두고 한 번 재시도한다
-        time.sleep(1.5)
-        response = requests.get(article_url, headers=headers, timeout=15)
-        if response.status_code == 429:
-            print("[크롤링] 429 요청 제한 → 8초 후 재시도")
-            time.sleep(8)
-            response = requests.get(article_url, headers=headers, timeout=15)
-        if response.status_code != 200:
-            print("[크롤링] HTTP " + str(response.status_code) + " → " + article_url)
+        html = _get_article_html(article_url, headers)
+        if not html:
             return result
-        html = response.text
 
         result["publisher"] = extract_publisher(html, article_url)
         result["section"] = extract_section(html)
@@ -789,7 +815,7 @@ def parse_facts_response(text):
     }
 
 
-def build_story_prompt(facts, label, publisher="", emphasize_attribution=False):
+def build_story_prompt(facts, label, publisher="", emphasize_attribution=False, length_hint=False):
     """2단계 프롬프트: 사실 목록만 보고 해설 글을 쓰게 합니다."""
     fact_lines = "\n".join("- " + fact for fact in facts.get("facts", [])) or "- (사실 목록 없음)"
     numbers = ", ".join(facts.get("numbers", [])) or "없음"
@@ -826,6 +852,12 @@ def build_story_prompt(facts, label, publisher="", emphasize_attribution=False):
         prompt += (
             "[중요] 이 기사는 의혹·논란·수사 단계의 내용을 담고 있습니다. 모든 단정 문장을 '보도에 따르면', "
             "'~로 전해졌습니다'처럼 보도에 귀속하는 문장으로 바꾸고, 유죄나 범행을 단정하는 표현을 완전히 빼세요.\n\n"
+        )
+    if length_hint:
+        prompt += (
+            "[중요] 바로 앞 초안은 분량이 모자랐습니다. 본문을 공백 포함 1,000~1,200자로 넉넉히 쓰고, "
+            "맥락과 앞으로 볼 점 두 단락을 각각 4문장 이상으로 늘리세요. "
+            "분량을 채우려고 사실 목록에 없는 내용을 더하지는 마세요.\n\n"
         )
     prompt += (
         "출력 형식:\n"
@@ -869,6 +901,46 @@ def has_attribution(body):
     return any(phrase in (body or "") for phrase in ATTRIBUTION_PHRASES)
 
 
+def candidate_crawl_urls(item, category):
+    """후보 기사 하나에서 시도할 주소 목록(고른 기사 → 같은 이슈 다른 기사)."""
+    urls = []
+    if item.get("url"):
+        urls.append(item["url"])
+    for art in get_naver_news_with_url((item.get("title") or "")[:15], category)[:3]:
+        if art.get("url") and art["url"] not in urls:
+            urls.append(art["url"])
+    return urls
+
+
+def collect_article_data(item, category):
+    """후보 기사 하나의 본문을 확보합니다. 본문을 못 얻으면 body 가 빈 dict 를 돌려줍니다."""
+    article_data = {
+        "image_url": "",
+        "images": [],
+        "image_items": [],
+        "image_source": "",
+        "body": "",
+        "publisher": "",
+        "section": "",
+        "url": canonical_article_url(item.get("url", "")),
+    }
+    for url in candidate_crawl_urls(item, category):
+        crawled = crawl_naver_article(url)
+        if crawled.get("body"):
+            article_data["body"] = crawled["body"]
+            article_data["publisher"] = crawled["publisher"]
+            article_data["section"] = crawled.get("section", "")
+            article_data["url"] = canonical_article_url(url)
+            break
+    if not article_data["publisher"]:
+        article_data["publisher"] = extract_publisher("", article_data.get("url", ""))
+    return article_data
+
+
+# 기사 본문을 못 얻었을 때 몇 번째 후보까지 넘겨 볼지 (12-15 실행에서 한 번에 포기해 그날 글이 없었다)
+ARTICLE_CANDIDATE_LIMIT = 4
+
+
 def generate_post():
     print("\n[1단계] 네이버 많이 본 뉴스 수집...")
     ranking_news, news_source = get_ranking_news()
@@ -894,48 +966,33 @@ def generate_post():
     if selected is None:
         print("[경고] 발행할 이슈를 고르지 못했습니다")
         return None
-    category = selected.get("category") or ""
-    hot_title = selected["title"]
-    hot_url = selected.get("url", "")
 
-    print("\n[선택된 이슈] " + hot_title + " (" + (category or "섹션 미상") + ")")
+    # 고른 기사의 본문을 못 얻으면 같은 회차의 다른 후보로 넘어간다.
+    candidates = [selected]
+    for item in ranking_news:
+        if len(candidates) >= ARTICLE_CANDIDATE_LIMIT:
+            break
+        if item.get("url") and item.get("url") not in [c.get("url") for c in candidates]:
+            candidates.append(item)
 
-    article_data = {
-        "image_url": "",
-        "images": [],
-        "image_items": [],
-        "image_source": "",
-        "body": "",
-        "publisher": "",
-        "section": "",
-        "url": canonical_article_url(hot_url),
-    }
-    related_articles = get_naver_news_with_url(hot_title[:15], category)
-
-    crawl_targets = []
-    if hot_url:
-        crawl_targets.append({"url": hot_url, "publisher": ""})
-    for art in related_articles[:3]:
-        if art["url"]:
-            crawl_targets.append({"url": art["url"], "publisher": ""})
-
-    for target in crawl_targets:
-        crawled = crawl_naver_article(target["url"])
-        if crawled.get("body") and not article_data["body"]:
-            article_data["body"] = crawled["body"]
-            article_data["publisher"] = crawled["publisher"]
-            article_data["section"] = crawled.get("section", "")
-            article_data["url"] = canonical_article_url(target["url"])
+    article_data = None
+    for candidate in candidates:
+        category = candidate.get("category") or ""
+        if candidate is not selected:
+            print("[대체] 본문을 못 얻어 다음 후보로 넘어갑니다: " + (candidate.get("title") or "")[:40])
+        article_data = collect_article_data(candidate, category)
         if article_data["body"]:
+            selected = candidate
             break
 
-    if not article_data["publisher"]:
-        article_data["publisher"] = extract_publisher("", article_data.get("url", ""))
-
-    if not article_data["body"]:
+    if article_data is None or not article_data["body"]:
         # 기사 본문 없이 제목만으로 글을 쓰면 얇은 콘텐츠가 되므로 발행하지 않는다
-        print("[경고] 기사 본문을 가져오지 못해 발행을 건너뜁니다: " + hot_url)
+        print("[경고] 기사 본문을 가져오지 못해 발행을 건너뜁니다 (후보 " + str(len(candidates)) + "건 모두 실패)")
         return None
+
+    hot_title = selected["title"]
+    hot_url = selected.get("url", "")
+    print("\n[선택된 이슈] " + hot_title + " (" + (category or "섹션 미상") + ")")
 
     # 라벨은 고정값이 아니라 실제 기사에 붙은 언론사 섹션을 따른다 (→ 라벨 고정 문제 해결)
     label = category_label(article_data.get("section", "")) or category or "뉴스"
@@ -974,6 +1031,22 @@ def generate_post():
     if is_duplicate(title) or is_duplicate_article(title, article_data.get("url", hot_url), load_published_history()):
         print("[중복] 발행 건너뜀: " + title)
         return None
+
+    # 최소 분량(900자)에 못 미치면 한 번 다시 쓴다. 12-15 점검에서 최근 5편 중 3편이 900자 미만이었다.
+    if len(body) < MAIN2_MIN_CHARS:
+        print("[재작성] 본문이 " + str(len(body)) + "자 — 목표 " + str(MAIN2_MIN_CHARS) + "자 이상으로 다시 씁니다")
+        retry_title, retry_body = parse_generated_post(
+            call_gemini(
+                build_story_prompt(facts, label, publisher,
+                                   emphasize_attribution=bool(facts.get("allegations")),
+                                   length_hint=True),
+                max_tokens=8000,
+            ),
+            hot_title,
+        )
+        if len(retry_body) > len(body) and not is_duplicate(retry_title):
+            title, body = retry_title, retry_body
+            print("[재작성] " + str(len(body)) + "자로 다시 썼습니다")
 
     save_used_title(title)
     print("[완료] 제목: " + title)
@@ -1366,6 +1439,8 @@ def post_to_blogger(post_data, retry=2):
                 print("발행 완료! (표준 URL): " + post_url)
                 send_telegram(post_data["title"], post_url, category)
                 send_facebook(post_data["title"], post_url, category)
+                # 블로그 2번은 그동안 색인을 한 번도 알리지 않았다(2026-12-15 점검).
+                indexing_api.request_google_indexing(post_url, tag="blog2")
                 return True
             else:
                 print("실패: " + response.text[:200])

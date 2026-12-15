@@ -800,5 +800,109 @@ class LengthConstantTests(unittest.TestCase):
         patched.assert_called_once()
 
 
+class KoreanAltTests(unittest.TestCase):
+    """사진 alt — 스톡 사진의 영어 설명 대신 한국어 검색어(2026-12-15 점검)."""
+
+    def _image(self):
+        return {"url": "http://img/intro.jpg", "alt": "resting between sets gym",
+                "source": "Pixabay", "author": "stevepb"}
+
+    def test_alt_uses_korean_area_and_activity(self):
+        topic = {"area": "전신", "activity": "헬스", "title": "세트 간 휴식 시간"}
+        alt = main.korean_image_alt(self._image(), topic)
+        self.assertIn("헬스", alt)
+        self.assertIn("전신", alt)
+        self.assertIn("세트 간 휴식 시간", alt)
+        self.assertNotIn("resting between sets gym", alt)
+
+    def test_alt_falls_back_to_source_description_without_topic_area(self):
+        self.assertEqual(main.korean_image_alt(self._image(), {}), "resting between sets gym")
+
+    def test_make_image_html_uses_korean_alt_when_topic_given(self):
+        topic = {"area": "무릎", "activity": "러닝", "title": "무릎 통증"}
+        html = main.make_image_html(self._image(), topic=topic)
+        self.assertIn('alt="러닝 무릎 운동 사진 — 무릎 통증"', html)
+
+    def test_make_image_html_keeps_source_alt_without_topic(self):
+        html = main.make_image_html(self._image())
+        self.assertIn('alt="resting between sets gym"', html)
+
+
+class RelatedPostsTests(unittest.TestCase):
+    """같은 라벨 최근 글로 만드는 내부 링크(2026-12-15 점검)."""
+
+    def test_html_links_each_post(self):
+        html = main.related_posts_html(
+            [{"title": "무릎 통증과 골반", "url": "https://curiousmantor.blogspot.com/2026/12/a.html"},
+             {"title": "발목 가동성", "url": "https://curiousmantor.blogspot.com/2026/12/b.html"}],
+            "헬스")
+        self.assertIn("https://curiousmantor.blogspot.com/2026/12/a.html", html)
+        self.assertIn("https://curiousmantor.blogspot.com/2026/12/b.html", html)
+        self.assertIn("헬스", html)
+
+    def test_html_is_empty_without_posts(self):
+        self.assertEqual(main.related_posts_html([], "헬스"), "")
+
+    def test_label_lookup_skips_own_title_and_respects_limit(self):
+        response = mock.Mock(status_code=200)
+        response.json.return_value = {"items": [
+            {"title": "오늘 쓴 글", "url": "https://x/1.html"},
+            {"title": "어제 쓴 글", "url": "https://x/2.html"},
+            {"title": "그제 쓴 글", "url": "https://x/3.html"},
+        ]}
+        with mock.patch.object(main.requests, "get", return_value=response) as getter:
+            posts = main.get_recent_posts_by_label("헬스", limit=2, exclude_title="오늘 쓴 글",
+                                                   access_token="token")
+        self.assertEqual([p["title"] for p in posts], ["어제 쓴 글", "그제 쓴 글"])
+        self.assertEqual(getter.call_args.kwargs["params"]["labels"], "헬스")
+
+    def test_label_lookup_returns_empty_on_http_error(self):
+        response = mock.Mock(status_code=500)
+        with mock.patch.object(main.requests, "get", return_value=response):
+            self.assertEqual(main.get_recent_posts_by_label("헬스", access_token="t"), [])
+
+
+class IndexingApiTests(unittest.TestCase):
+    """두 블로그가 같은 Indexing API 모듈을 쓴다."""
+
+    def test_skips_without_service_account(self):
+        import indexing_api
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("GOOGLE_SERVICE_ACCOUNT_JSON", None)
+            self.assertIsNone(indexing_api.request_google_indexing("https://x/1.html"))
+
+    def test_main_delegates_to_shared_module(self):
+        with mock.patch.object(main.indexing_api, "request_google_indexing",
+                               return_value=200) as patched:
+            self.assertEqual(main.request_google_indexing("https://x/1.html"), 200)
+        patched.assert_called_once_with("https://x/1.html")
+
+
+class FixStoreLinksTests(unittest.TestCase):
+    """이미 발행된 글의 옛 자사몰 주소 교체 스크립트."""
+
+    def test_finds_and_replaces_old_host(self):
+        import fix_store_links
+        content = ('<a href="https://reviewrotalk001.cafe24.com/product/detail.html?product_no=153">'
+                   '제품</a>')
+        self.assertEqual(len(fix_store_links.old_links_in(content)), 1)
+        replaced = fix_store_links.replace_host(content)
+        self.assertIn("https://umsports.kr/product/detail.html?product_no=153", replaced)
+        self.assertNotIn("reviewrotalk001", replaced)
+
+    def test_new_domain_links_are_left_alone(self):
+        import fix_store_links
+        content = '<a href="https://umsports.kr/product/detail.html?product_no=115">제품</a>'
+        self.assertEqual(fix_store_links.old_links_in(content), [])
+        self.assertEqual(fix_store_links.replace_host(content), content)
+
+    def test_apply_flag_from_argv_and_env(self):
+        import fix_store_links
+        self.assertTrue(fix_store_links.apply_requested(["--apply"]))
+        self.assertFalse(fix_store_links.apply_requested([]))
+        with mock.patch.dict(os.environ, {"FIX_STORE_LINKS_APPLY": "true"}):
+            self.assertTrue(fix_store_links.apply_requested([]))
+
+
 if __name__ == "__main__":
     unittest.main()

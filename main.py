@@ -9,6 +9,7 @@ import re
 
 from topics_daily import DAILY_TOPICS
 
+import indexing_api
 import publish_gate
 from content_rules import BANNED_WORDS_RULE, find_banned_words
 
@@ -363,6 +364,75 @@ def get_blogger_post_titles(max_titles=MAX_POST_TITLE_LOOKUP):
 
     print("[Dedup] Loaded " + str(len(titles)) + " published titles from Blogger")
     return titles
+
+
+def get_recent_posts_by_label(label, limit=2, exclude_title="", access_token=None):
+    """같은 라벨의 최근 글(내부 링크용). 실패하면 빈 목록을 돌려준다.
+
+    2026-12-15 점검: 최근 글 본문에 내부 링크가 한 개도 없었다(시리즈 이전·다음 글도
+    series_links.json 이 저장되지 않아 늘 비어 있었다). 같은 라벨의 최근 글로
+    크롤러가 옛 글까지 따라가게 하고, 읽는 사람에게도 다음 읽을거리를 준다.
+    """
+    label = (label or "").strip()
+    if not label:
+        return []
+    if access_token is None:
+        if not (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET and GOOGLE_REFRESH_TOKEN):
+            return []
+        try:
+            access_token = get_access_token()
+        except Exception as e:
+            print("[Internal] Label lookup skipped: " + str(e))
+            return []
+    try:
+        response = requests.get(
+            "https://www.googleapis.com/blogger/v3/blogs/" + BLOG_ID + "/posts",
+            headers={"Authorization": "Bearer " + access_token},
+            params={
+                "labels": label,
+                "maxResults": limit + 3,
+                "status": "live",
+                "fields": "items(title,url)",
+            },
+            timeout=20,
+        )
+    except Exception as e:
+        print("[Internal] Label lookup failed: " + str(e))
+        return []
+    if response.status_code != 200:
+        print("[Internal] Label lookup failed: HTTP " + str(response.status_code))
+        return []
+    posts = []
+    for item in response.json().get("items", []):
+        post_title = (item.get("title") or "").strip()
+        post_url = (item.get("url") or "").strip()
+        if not post_title or not post_url or post_title == exclude_title:
+            continue
+        if any(post_url == kept["url"] for kept in posts):
+            continue
+        posts.append({"title": post_title, "url": post_url})
+        if len(posts) >= limit:
+            break
+    return posts
+
+
+def related_posts_html(posts, label=""):
+    """같은 주제 글 더 보기 상자(내부 링크). 연결할 글이 없으면 빈 문자열."""
+    posts = list(posts or [])
+    if not posts:
+        return ""
+    heading = "📎 " + (html_lib.escape(label) + " " if label else "") + "다른 글도 보세요"
+    html = ('<div style="background:#f7f9ff;border:1px solid #dde3f0;border-radius:12px;'
+            'padding:18px 22px;margin:32px 0;">'
+            '<p style="margin:0 0 10px 0;font-size:15px;font-weight:700;color:#1565c0;">'
+            + heading + "</p>")
+    for post in posts:
+        html += ('<p style="margin:6px 0;font-size:15px;line-height:1.7;">'
+                 '<a href="' + html_lib.escape(post["url"], quote=True) + '" '
+                 'style="color:#1a1a2e;text-decoration:none;">'
+                 '• ' + html_lib.escape(post["title"]) + "</a></p>")
+    html += "</div>\n"
+    return html
 
 
 def get_blogger_last_published(access_token=None):
@@ -1360,6 +1430,29 @@ def clean_image_alt(img):
     return alt
 
 
+def korean_image_alt(img, topic=None):
+    """사진 alt 를 한국어 검색어로 만든다.
+
+    스톡 사진의 alt 는 영어 설명이라(예: "resting between sets gym") 구글 이미지
+    검색과 화면읽기 프로그램에 도움이 되지 않았다. 부위·활동과 글 제목으로
+    한국어 alt 를 만들고, 만들 수 없을 때만 영어 설명을 그대로 쓴다.
+    """
+    topic = topic or {}
+    activity = (topic.get("activity") or topic.get("sport") or "").strip()
+    area = (topic.get("area") or "").strip()
+    headline = re.sub(r"\s+", " ", (topic.get("title") or "")).strip()
+    parts = [p for p in (activity, area) if p]
+    if not parts:
+        return clean_image_alt(img)
+    alt = " ".join(parts) + " 운동 사진"
+    if headline:
+        alt += " — " + headline
+    alt = re.sub(r"\s+", " ", alt).replace('"', "'")
+    if len(alt) > 120:
+        alt = alt[:117].rstrip() + "..."
+    return alt
+
+
 def make_table_html(table_text):
     rows = [r.strip() for r in table_text.strip().split("\n") if r.strip()]
     if not rows:
@@ -1400,13 +1493,13 @@ def make_key_html(key_text):
     )
 
 
-def make_image_html(img, margin_top="0"):
+def make_image_html(img, margin_top="0", topic=None):
     """Image block with a clean alt attribute and a small visible credit line.
 
     Free-stock licences (Unsplash/Pexels/Pixabay) ask for attribution, so the
     credit is shown in small grey text under the photo, not hidden in a comment.
     """
-    alt = clean_image_alt(img)
+    alt = korean_image_alt(img, topic) if topic else clean_image_alt(img)
     html = '<div style="margin:28px 0;margin-top:' + margin_top + ';">'
     html += ('<img src="' + html_lib.escape(img["url"], quote=True) + '" alt="' + alt + '"'
              ' loading="lazy" style="width:100%;height:auto;border-radius:10px;display:block;"/>')
@@ -1440,7 +1533,7 @@ def body_to_html(body, images, topic):
         # hidden marker: lets the next run recognise this topic even without used_topics.json
         html += "<!-- topic-id: " + str(topic_id) + " -->\n"
     if intro_image:
-        html += make_image_html(intro_image)
+        html += make_image_html(intro_image, topic=topic)
 
     table_pattern = re.compile(r"\[TABLE_START\](.*?)\[TABLE_END\]", re.DOTALL)
     summary_pattern = re.compile(r"\[SUMMARY_START\](.*?)\[SUMMARY_END\]", re.DOTALL)
@@ -1577,56 +1670,8 @@ def body_to_html(body, images, topic):
 
 
 def request_google_indexing(post_url):
-    import json as json_lib, time, base64
-    service_account_json = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON", "")
-    if not service_account_json:
-        print("[Indexing] GOOGLE_SERVICE_ACCOUNT_JSON not set - skipping")
-        return
-    try:
-        sa_info = json_lib.loads(service_account_json)
-        now = int(time.time())
-        header = base64.urlsafe_b64encode(
-            json_lib.dumps({"alg": "RS256", "typ": "JWT"}).encode()
-        ).rstrip(b"=").decode()
-        payload_data = {
-            "iss": sa_info["client_email"],
-            "scope": "https://www.googleapis.com/auth/indexing",
-            "aud": "https://oauth2.googleapis.com/token",
-            "exp": now + 3600,
-            "iat": now
-        }
-        payload_b64 = base64.urlsafe_b64encode(
-            json_lib.dumps(payload_data).encode()
-        ).rstrip(b"=").decode()
-        from cryptography.hazmat.primitives import hashes, serialization
-        from cryptography.hazmat.primitives.asymmetric import padding
-        private_key = serialization.load_pem_private_key(
-            sa_info["private_key"].encode(), password=None
-        )
-        sign_input = (header + "." + payload_b64).encode()
-        signature = private_key.sign(sign_input, padding.PKCS1v15(), hashes.SHA256())
-        jwt_token = header + "." + payload_b64 + "." + base64.urlsafe_b64encode(signature).rstrip(b"=").decode()
-        token_response = requests.post(
-            "https://oauth2.googleapis.com/token",
-            data={"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": jwt_token},
-            timeout=10
-        )
-        if token_response.status_code != 200:
-            print("[Indexing] Token request failed: " + token_response.text[:200])
-            return
-        access_token = token_response.json().get("access_token", "")
-        index_response = requests.post(
-            "https://indexing.googleapis.com/v3/urlNotifications:publish",
-            headers={"Authorization": "Bearer " + access_token, "Content-Type": "application/json"},
-            json={"url": post_url, "type": "URL_UPDATED"},
-            timeout=10
-        )
-        if index_response.status_code == 200:
-            print("[Indexing] Request sent successfully! ✅ " + post_url)
-        else:
-            print("[Indexing] Request failed: " + index_response.text[:200])
-    except Exception as e:
-        print("[Indexing error] " + str(e))
+    """발행한 글 주소를 Indexing API 에 알린다(공용 모듈 indexing_api)."""
+    return indexing_api.request_google_indexing(post_url)
 
 
 def send_telegram(title, post_url, topic):
@@ -1797,6 +1842,13 @@ def post_to_blogger(post_data, images, retry=2):
         try:
             access_token = get_access_token()
             body_html = body_to_html(post_data["body"], images, topic)
+            # 같은 라벨의 최근 글 2개를 본문 끝에 연결한다(내부 링크 — 검색 크롤러·체류시간).
+            related = get_recent_posts_by_label(labels[0] if labels else "",
+                                                exclude_title=post_data["title"],
+                                                access_token=access_token)
+            if related:
+                body_html += related_posts_html(related, labels[0] if labels else "")
+                print("[Internal] 같은 라벨 글 " + str(len(related)) + "개 연결")
             url = "https://www.googleapis.com/blogger/v3/blogs/" + BLOG_ID + "/posts?isDraft=false"
             headers = {
                 "Authorization": "Bearer " + access_token,

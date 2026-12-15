@@ -7,6 +7,7 @@ import datetime as dt
 import os
 import sys
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
@@ -646,6 +647,92 @@ class PromptSafetyTest(unittest.TestCase):
         self.assertTrue(main2.has_attribution("보도에 따르면 …"))
         self.assertTrue(main2.has_attribution("그런 의혹이 제기됐습니다"))
         self.assertFalse(main2.has_attribution("그는 범인이습니다."))
+
+
+
+class CrawlRetryTest(unittest.TestCase):
+    """한 번의 타임아웃으로 그날 글이 통째로 사라지지 않게(2026-12-15 점검)."""
+
+    class _Response:
+        def __init__(self, status_code=200, text=NAVER_HTML):
+            self.status_code = status_code
+            self.text = text
+
+    def test_retries_after_timeout_then_succeeds(self):
+        calls = {"n": 0}
+
+        def flaky(*args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("Read timed out. (read timeout=15)")
+            return self._Response()
+
+        with mock.patch.object(main2.requests, "get", side_effect=flaky), \
+                mock.patch.object(main2.time, "sleep", return_value=None):
+            result = main2.crawl_naver_article("https://n.news.naver.com/article/081/0003570334")
+        self.assertEqual(calls["n"], 2)
+        self.assertIn("첫 번째 문단입니다", result["body"])
+
+    def test_gives_up_after_all_attempts(self):
+        def always_timeout(*args, **kwargs):
+            raise RuntimeError("Read timed out. (read timeout=15)")
+
+        with mock.patch.object(main2.requests, "get", side_effect=always_timeout), \
+                mock.patch.object(main2.time, "sleep", return_value=None):
+            result = main2.crawl_naver_article("https://n.news.naver.com/article/081/0003570334")
+        self.assertEqual(result["body"], "")
+
+    def test_404_is_not_retried(self):
+        calls = {"n": 0}
+
+        def not_found(*args, **kwargs):
+            calls["n"] += 1
+            return self._Response(status_code=404, text="")
+
+        with mock.patch.object(main2.requests, "get", side_effect=not_found), \
+                mock.patch.object(main2.time, "sleep", return_value=None):
+            main2.crawl_naver_article("https://n.news.naver.com/article/081/0003570334")
+        self.assertEqual(calls["n"], 1)
+
+
+class CandidateFallbackTest(unittest.TestCase):
+    """고른 기사 본문을 못 얻으면 같은 회차의 다음 후보로 넘어간다."""
+
+    def test_collect_article_data_walks_urls_until_body_found(self):
+        bodies = {
+            "https://n.news.naver.com/article/001/0000000011": "",
+            "https://n.news.naver.com/article/001/0000000012": "둘째 기사 본문입니다",
+        }
+
+        def fake_crawl(url):
+            return {"body": bodies.get(url, ""), "publisher": "서울신문", "section": "경제",
+                    "images": [], "image_items": [], "image_url": "", "image_source": ""}
+
+        item = {"title": "기사 제목", "url": "https://n.news.naver.com/article/001/0000000011",
+                "category": "경제"}
+        with mock.patch.object(main2, "crawl_naver_article", side_effect=fake_crawl), \
+                mock.patch.object(main2, "get_naver_news_with_url",
+                                  return_value=[{"title": "다른 기사",
+                                                 "url": "https://n.news.naver.com/article/001/0000000012"}]):
+            data = main2.collect_article_data(item, "경제")
+        self.assertIn("둘째 기사 본문입니다", data["body"])
+        self.assertEqual(data["section"], "경제")
+
+    def test_candidate_crawl_urls_puts_selected_first(self):
+        item = {"title": "기사 제목", "url": "https://n.news.naver.com/article/001/0000000011"}
+        with mock.patch.object(main2, "get_naver_news_with_url", return_value=[]):
+            urls = main2.candidate_crawl_urls(item, "경제")
+        self.assertEqual(urls, ["https://n.news.naver.com/article/001/0000000011"])
+
+
+class LengthRetryTest(unittest.TestCase):
+    def test_story_prompt_asks_for_more_length_only_when_hinted(self):
+        facts = {"facts": ["사실 하나입니다"], "numbers": [], "quotes": [],
+                 "public_figures": [], "private_people": []}
+        plain = main2.build_story_prompt(facts, "경제")
+        hinted = main2.build_story_prompt(facts, "경제", length_hint=True)
+        self.assertNotIn("분량이 모자랐습니다", plain)
+        self.assertIn("분량이 모자랐습니다", hinted)
 
 
 if __name__ == "__main__":

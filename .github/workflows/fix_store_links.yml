@@ -1,0 +1,32 @@
+name: 옛 자사몰 주소 교체 (블로그1)
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "true 면 실제로 글을 고칩니다. false 면 바뀔 내용만 확인"
+        required: false
+        default: "false"
+        type: string
+
+jobs:
+  fix-store-links:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 코드 체크아웃
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Python 설치
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: 패키지 설치
+        run: pip install requests
+      - name: 옛 주소(reviewrotalk001.cafe24.com) → umsports.kr
+        env:
+          FIX_STORE_LINKS_APPLY: ${{ github.event.inputs.apply || 'false' }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+        run: python fix_store_links.py

@@ -19,6 +19,9 @@ concurrency:
 jobs:
   post-blog2:
     runs-on: ubuntu-latest
+    # 발행 뒤 중복 방지 이력(used_titles2.json·used_images2.json)을 저장소에 돌려놓기 위해 쓰기 권한이 필요하다.
+    permissions:
+      contents: write
     steps:
       - name: 코드 체크아웃
         uses: actions/checkout@v4
@@ -53,3 +56,13 @@ jobs:
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
         run: python main2.py
+      # 2026-12-15: 실행마다 이력이 사라져 같은 사진·제목이 반복될 수 있었다.
+      - name: 상태 파일 저장(제목·사진 이력)
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add used_titles2.json used_images2.json 2>/dev/null || true
+          git diff --cached --quiet || git commit -m "chore(blog2): 제목·사진 이력 저장 [skip ci]"
+          git pull --rebase origin main || true
+          git push || true
