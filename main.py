@@ -1010,10 +1010,12 @@ def validate_post(title, body, topic):
 # 글 끝 관련 제품 연결 (기준 v2 [2]): 주제와 관련된 제품이 있을 때만,
 # 광고 문구 없이 제품명과 자사몰 링크만 담백하게 적는다.
 # 850원 인솔(51)은 뺐다 — 발바닥·아치 같은 전문 글 끝에 붙으면 글의 신뢰도를 깎는다(REPORT 3-3 (e)).
-# 상품번호는 Cafe24 스토어(reviewrotalk001) 기준. URL 패턴은 카페24 표준
+# 상품번호는 유엠스포츠 카페24 스토어 기준. URL 패턴은 카페24 표준
 # /product/detail.html?product_no=N 이며, 스토어프론트는 크롤러를 막아
 # 이 환경에서는 직접 열어 확인하지 못했다. 상품이 바뀌면 여기만 고친다.
-STORE_BASE_URL = "https://reviewrotalk001.cafe24.com"
+# 2026-12-15: 주소를 대표 도메인 umsports.kr 로 바꿨다(같은 몰의 별칭 도메인 —
+# /product/detail.html?product_no=153 이 200 으로 열리는 것을 확인).
+STORE_BASE_URL = "https://umsports.kr"
 RELATED_PRODUCTS = (
     # (주제에서 찾을 낱말, 제품명, 상품번호)
     (("발목",), "유엠스포츠 프로 테이핑 발목보호대 UM-100/110", 153),

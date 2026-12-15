@@ -97,12 +97,17 @@ class PracticalFormatTests(unittest.TestCase):
                     "runner track training"],
     }
 
-    def test_slot_format_is_practical_in_both_slots(self):
-        """2026-12-14 확정: 오전·저녁 모두 B 형식(실용 정보)."""
+    def test_slot_format_is_quote_in_the_morning_and_practical_in_the_evening(self):
+        """2026-12-15 확정: 오전 08:30 은 Q(짧은 명언), 저녁 20:00 은 B(실용 정보)."""
         with mock.patch.dict(os.environ, {"SHORTS_FORMAT": ""}):
-            self.assertEqual(make_short.slot_format("morning"), "B")
+            self.assertEqual(make_short.slot_format("morning"), "Q")
             self.assertEqual(make_short.slot_format("evening"), "B")
+            # 슬롯을 모르는 수동 실행(대본만 보기)은 예전처럼 실용 정보로 둔다.
             self.assertEqual(make_short.slot_format(""), "B")
+
+    def test_slot_format_can_be_forced_to_the_short_quote(self):
+        with mock.patch.dict(os.environ, {"SHORTS_FORMAT": "q"}):
+            self.assertEqual(make_short.slot_format("evening"), "Q")
 
     def test_slot_format_can_be_forced_for_a_manual_run(self):
         with mock.patch.dict(os.environ, {"SHORTS_FORMAT": "a"}):

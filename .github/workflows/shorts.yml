@@ -1,12 +1,18 @@
-name: YouTube Shorts (생활 속 실용 정보)
+name: YouTube Shorts (오전 짧은 명언 · 저녁 실용 정보)
 
-# 생활 속 실용 정보(B 형식) 쇼츠를 만들어 유튜브에 올린다.
-# 2026-12-14부터 오전·저녁 모두 B 형식이다(A 명언 형식은 점검용으로만 남겨 둔다).
-# 하루 두 편 — 오전 08:30 KST · 저녁 20:00 KST. 두 편은 서로 다른 주제로 나간다.
+# 하루 두 편 — 오전 08:30 KST 는 Q 형식(짧은 명언), 저녁 20:00 KST 는 B 형식(생활 속 실용 정보).
 # 블로그 글과 무관하게 하루 두 번 독립 실행한다(블로그 새 글 여부를 보지 않는다).
-# 대본은 클로드 API(ANTHROPIC_API_KEY)가 실행할 때마다 새로 쓴다: 최근 영상 제목을 피해
-# 생활 속 고민 하나를 고르고 훅 2줄·첫 자막·본론 6~8줄·킬 2~3줄·제목·사진 검색어를 만든다.
-# 키가 없거나 호출·규격 검증이 실패하면 make_short.py 의 B 형식 백업 대본(PRACTICAL_BACKUPS)으로 채운다.
+#
+# 오전 Q 형식(2026-12-15 추가): 민규님이 승인한 Veo 테스트(새벽 트랙 · 10초 · 하단 두 줄 명언)와
+#   같은 톤. 12초 두 컷 — ① 화면 가득한 스포츠 장면 + 하단 그라데이션 위 명언 두 줄 + "— 인물"
+#   ② 두 번째 장면 + 짧은 브랜드 맺음 + "— 유엠스포츠". 상단 제목·아울트로·면책 없음.
+#   명언은 실존 스포츠인이 실제로 남긴 말만 쓰고, 설명·비유·TMI 를 넣지 않는다.
+#   배경은 무료 스톡 사진이다 — 유료 Veo API 는 자동화에서 부르지 않는다(과금은 사용자 확인 필요).
+#   대본은 클로드가 쓰고, 실패하면 LEAN_QUOTES 백업 명언으로 채운다.
+#
+# 저녁 B 형식: 클로드가 최근 영상 제목을 피해 생활·스포츠 장비 주제 하나를 고르고
+#   훅 2줄·첫 자막·본론 2컷·킬 1줄·제목·사진 검색어를 만든다(4컷 17.6초).
+#   키가 없거나 호출·규격 검증이 실패하면 PRACTICAL_BACKUPS 백업 대본으로 채운다.
 # (게이트를 먼저 건너므로 [Skip] 되는 매시간 실행에서는 클로드 API 를 부르지 않는다.)
 # 기본 공개 상태는 public — 만든 영상을 바로 공개로 올린다.
 # (수동 실행에서는 privacy 입력으로 private / unlisted / public 을 고를 수 있다.)
@@ -57,7 +63,7 @@ on:
         default: "false"
         type: string
       dry_run:
-        description: "대본만 뽑아 보기 — 유튜브·SNS 업로드 없이 클로드가 쓴 대본을 실행 요약에 보여 준다 (true/false)"
+        description: "대본만 뽑아 보기 — 유튜브·SNS 업로드 없이 이번 슬롯(오전 Q 명언·저녁 B 실용)의 클로드 대본을 실행 요약에 보여 준다 (true/false)"
         required: false
         default: "false"
         type: string
@@ -96,8 +102,10 @@ jobs:
           # 하루 두 슬롯: 오전 08:30 KST + 저녁 20:00 KST
           SHORTS_TARGET: "08:30"
           SHORTS_TARGET_EVENING: "20:00"
-          # 대본은 클로드가 그 자리에서 쓴다(없으면 make_short.py B 형식 백업 대본)
+          # 대본은 클로드가 그 자리에서 쓴다(오전 Q 백업 명언 · 저녁 B 백업 대본)
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # 캡션·설명란의 프로필 링크 추적값 — 자사몰 대표 도메인(2026-12-15 부터 umsports.kr)
+          SHORTS_PROFILE_URL: "https://umsports.kr"
           UNSPLASH_ACCESS_KEY: ${{ secrets.UNSPLASH_ACCESS_KEY }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}

@@ -1745,19 +1745,32 @@ class ClaudeMainTests(unittest.TestCase):
         self.assertIn("[Format] B 형식", output)
         self.assertIn("[AI-B] 작성:", output)
 
-    def test_every_slot_runs_the_practical_prompt(self):
-        """오전·저녁 모두 B 형식 — A 명언 프롬프트는 부르지 않는다."""
-        for slot in ("morning", "evening"):
-            with mock.patch.object(make_short, "generate_practical_with_claude") as practical, \
-                    mock.patch.object(make_short, "generate_quote_with_claude") as quote:
-                practical.return_value = make_short.practical_from_payload(
-                    dict(make_short.PRACTICAL_PROMPT_EXAMPLES[0],
-                         queries=["athlete training gym %d" % index
-                                  for index in range(1, 7)]))[0]
-                args = make_short.build_parser().parse_args(["--dry-run"])
-                make_short._chosen_script(args, slot=(slot, "오전", "08:30"))
-            practical.assert_called_once()
-            quote.assert_not_called()
+    def test_morning_runs_the_short_quote_prompt_and_evening_the_practical_one(self):
+        """2026-12-15: 오전은 Q(짧은 명언), 저녁은 B(실용 정보) — A 긴 명언 프롬프트는 부르지 않는다."""
+        with mock.patch.object(make_short, "generate_lean_quote_with_claude") as lean, \
+                mock.patch.object(make_short, "generate_practical_with_claude") as practical, \
+                mock.patch.object(make_short, "generate_quote_with_claude") as quote:
+            lean.return_value = make_short.LEAN_QUOTES[0]
+            args = make_short.build_parser().parse_args(["--dry-run"])
+            morning = make_short._chosen_script(args, slot=("morning", "오전", "08:30"))
+        self.assertEqual(morning["format"], "Q")
+        lean.assert_called_once()
+        practical.assert_not_called()
+        quote.assert_not_called()
+
+        with mock.patch.object(make_short, "generate_lean_quote_with_claude") as lean, \
+                mock.patch.object(make_short, "generate_practical_with_claude") as practical, \
+                mock.patch.object(make_short, "generate_quote_with_claude") as quote:
+            practical.return_value = make_short.practical_from_payload(
+                dict(make_short.PRACTICAL_PROMPT_EXAMPLES[0],
+                     queries=["athlete training gym %d" % index
+                              for index in range(1, 7)]))[0]
+            args = make_short.build_parser().parse_args(["--dry-run"])
+            evening = make_short._chosen_script(args, slot=("evening", "저녁", "20:00"))
+        self.assertEqual(evening["format"], "B")
+        practical.assert_called_once()
+        lean.assert_not_called()
+        quote.assert_not_called()
 
     def test_dry_run_reports_the_seven_cut_timeline_for_a_four_cut_body(self):
         generated = dict(CLAUDE_SCRIPT,
@@ -1888,7 +1901,7 @@ class ClaudeMainTests(unittest.TestCase):
                                                     {"status": {"privacyStatus": "public"}})), \
                     mock.patch.object(make_short.requests, "post",
                                       return_value=self._response(practical_json())):
-                code, output = run_capture(["--upload", "--no-bgm",
+                code, output = run_capture(["--upload", "--no-bgm", "--slot", "evening",
                                             "--out", out, "--quote-state", state], env=self.ENV)
             self.assertEqual(code, 0)
             self.assertIn("[AI-B] 작성:", output)
@@ -2826,6 +2839,146 @@ class ReferenceLayoutTests(unittest.TestCase):
         self.assertEqual(cleaned, ["athlete training"])
         self.assertEqual(make_short.sanitize_queries(["empty bleachers"]),
                          [make_short.ACT_FALLBACK_QUERIES[0]])
+
+
+# ---------------------------------------------------------------------------
+# Q 형식 — 2026-12-15 오전 08:30 짧은 명언(승인된 Veo 테스트와 같은 톤)
+# ---------------------------------------------------------------------------
+Q_PAYLOAD = {
+    "author": "마이클 조던",
+    "author_en": "Michael Jordan",
+    "original": "I've failed over and over and over again in my life. And that is why I succeed.",
+    "ko": "실패하고 또 실패했다. 그래서 이겼다.",
+    "lines": ["실패하고 또 실패했다.", "그래서 이겼다."],
+    "brand": "한 번 더 해보는 것.",
+    "source": "농구에 관한 말",
+    "title": "실패가 이기는 방법이 된 이야기",
+    "mood": "quiet_grit",
+    "keywords": ["실패", "재기"],
+    "queries": ["basketball player shooting court", "basketball player driving hoop"],
+}
+
+
+class ShortQuoteFormatTests(unittest.TestCase):
+    """Q 형식: 12초 두 컷, 하단 두 줄 명언 + 브랜드 맺음, 상단 제목 없음."""
+
+    def _quote(self, **overrides):
+        return make_short.lean_quote_from_payload(dict(Q_PAYLOAD, **overrides))
+
+    def _script(self):
+        quote, problems = self._quote()
+        self.assertEqual(problems, [])
+        return make_short.lean_quote_script(quote)
+
+    def test_payload_becomes_a_two_cut_twelve_second_script(self):
+        script = self._script()
+        self.assertEqual(script["format"], "Q")
+        self.assertEqual(script["beats"], ["intro", "body_1"])
+        weights = make_short.beat_weights(script["beats"], "Q")
+        self.assertTrue(10 <= sum(weights) <= 15, weights)
+
+    def test_layers_show_the_quote_and_the_brand_ending(self):
+        script = self._script()
+        layers = make_short.act_layers(script)
+        self.assertEqual([layer["name"] for layer in layers], ["intro", "body_1"])
+        self.assertEqual(layers[0]["lines"], Q_PAYLOAD["lines"])
+        self.assertEqual(layers[0]["sub"], "— 마이클 조던")
+        self.assertFalse(layers[0].get("box"))        # 검정 네모 없이 그라데이션 위 글씨
+        self.assertEqual(layers[1]["lines"], [Q_PAYLOAD["brand"]])
+        self.assertEqual(layers[1]["sub"], "— 유엠스포츠")
+        # 상단 고정 제목은 Q 형식에 없다(승인된 테스트 영상과 같은 구도).
+        self.assertIsNone(make_short.pinned_title_layer(script, total=12))
+
+    def test_quote_text_sits_in_the_lower_gradient(self):
+        script = self._script()
+        for layer in make_short.act_layers(script):
+            self.assertGreaterEqual(layer["center"], 0.70)
+            self.assertLessEqual(layer["center"], 0.80)
+
+    def test_three_lines_or_a_long_line_ask_for_a_repair(self):
+        _quote, problems = self._quote(lines=["실패하고 또", "또 실패했다.", "그래서 이겼다."],
+                                       ko="실패하고 또 또 실패했다. 그래서 이겼다.")
+        self.assertTrue(any("정확히 2줄" in problem for problem in problems), problems)
+        _quote, problems = self._quote(lines=["정말로 실패하고 또 실패했다 우리는", "그래서 이겼다."],
+                                       ko="정말로 실패하고 또 실패했다 우리는 그래서 이겼다.")
+        self.assertTrue(any("16자" in problem for problem in problems), problems)
+
+    def test_the_two_lines_must_add_up_to_the_translation(self):
+        _quote, problems = self._quote(ko="다른 문장입니다.")
+        self.assertTrue(any("ko 와 다릅니다" in problem for problem in problems), problems)
+
+    def test_two_queries_are_required_and_empty_venues_are_refused(self):
+        _quote, problems = self._quote(queries=["a b c", "d e f", "g h i"])
+        self.assertTrue(any("queries 는 2개" in problem for problem in problems), problems)
+        _quote, problems = self._quote(queries=["basketball player shooting court",
+                                                "empty stadium seats"])
+        self.assertTrue(any("빈 경기장" in problem for problem in problems), problems)
+
+    def test_banned_words_are_refused(self):
+        _quote, problems = self._quote(brand="무릎 교정 끝.")
+        self.assertTrue(any("교정" in problem for problem in problems), problems)
+
+    def test_every_backup_quote_passes_the_short_quote_checks(self):
+        self.assertGreaterEqual(len(make_short.LEAN_QUOTES), 4)
+        for row in make_short.LEAN_QUOTES:
+            self.assertEqual(make_short.lean_quote_check(row), [], row["id"])
+            script = make_short.lean_quote_script(row)
+            self.assertEqual(make_short.script_banned_words(script), [], row["id"])
+            self.assertEqual(len(script["lines"]), 2, row["id"])
+            self.assertEqual(script["beats"], ["intro", "body_1"], row["id"])
+            self.assertTrue(script["author"], row["id"])
+
+    def test_a_failed_call_falls_back_to_a_short_quote_not_to_practical(self):
+        with tempfile.TemporaryDirectory() as workdir:
+            state = os.path.join(workdir, "recent_quotes.txt")
+            args = make_short.build_parser().parse_args(
+                ["--dry-run", "--slot", "morning", "--quote-state", state])
+            with mock.patch.object(make_short, "generate_lean_quote_with_claude",
+                                   return_value=None):
+                script = make_short._chosen_script(args, slot=("morning", "오전", "08:30"))
+        self.assertEqual(script["format"], "Q")
+        self.assertTrue(script["brand_lines"])
+
+    def test_caption_is_quote_and_brand_with_no_medical_disclaimer(self):
+        script = self._script()
+        caption = make_short.build_caption(script)
+        self.assertIn("실패하고 또 실패했다. 그래서 이겼다.", caption)
+        self.assertIn("— 마이클 조던", caption)
+        self.assertIn("한 번 더 해보는 것. — 유엠스포츠", caption)
+        self.assertNotIn(make_short.DISCLAIMER, caption)
+        self.assertNotIn(make_short.DISCLAIMER, make_short.build_description(script))
+
+    def test_dry_run_for_the_morning_prints_the_short_quote(self):
+        env = {"ANTHROPIC_API_KEY": "test-key", "SHORTS_FORMAT": ""}
+        with mock.patch.object(make_short, "generate_lean_quote_with_claude",
+                               return_value=make_short.LEAN_QUOTES[0]):
+            code, output = run_capture(["--upload", "--dry-run", "--slot", "morning"],
+                                       env=env)
+        self.assertEqual(code, 0)
+        payload = json.loads(output[output.index("{"):])
+        self.assertEqual(payload["format"], "Q")
+        self.assertEqual(len(payload["lines"]), 2)
+        self.assertEqual(payload["brand"], [make_short.LEAN_QUOTES[0]["brand"]])
+        self.assertIn("[Format] Q 형식", output)
+
+    def test_the_short_quote_is_full_frame_without_the_black_bands(self):
+        with mock.patch.object(make_short.subprocess, "run") as run:
+            make_short.render_backdrop("photo.jpg", 7.2, "clip.mp4",
+                                       gradient="gradient.png", full_frame=True)
+        command = run.call_args.args[0]
+        graph = command[command.index("-filter_complex") + 1]
+        self.assertIn("s=1080x1920", graph)
+        self.assertNotIn("pad=", graph)           # 위아래 검정 여백 없이 화면을 가득 채운다
+        self.assertIn("overlay=0:0", graph)       # 하단 그라데이션은 그대로 얹는다
+
+    def test_the_prompt_asks_for_a_real_quote_and_a_brand_line(self):
+        prompt = make_short.CLAUDE_LEAN_SYSTEM_PROMPT
+        for word in ("실존 인물", "실제로 남긴 말", "lines", "brand", "queries", "유엠스포츠"):
+            self.assertIn(word, prompt)
+        self.assertNotIn("~거든요", prompt.split("[번역")[0])
+        self.assertIn("핑계 대신 한 발 더.", prompt)
+        for word in ("'치료'", "'균형'", "'기어'"):
+            self.assertIn(word, prompt)
 
 
 if __name__ == "__main__":
