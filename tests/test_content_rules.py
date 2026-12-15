@@ -84,21 +84,17 @@ class BlogGateTests(unittest.TestCase):
 class PracticalFormatTests(unittest.TestCase):
     PAYLOAD = {
         "topic": "발목 접질림 반복",
-        "ko": "발목 한 번 삐면 계속 삡니다.",
-        "hook": ["발목을 자꾸 삐는 이유", "한 발로 20초면 돼요"],
-        "story": [["접질린 뒤에는 발목 감각이", "한 박자 늦게 반응해요."],
-                  ["그래서 평지에서도 발목이", "자꾸 꺾이는 거예요."],
-                  ["한 발로 20초씩 버티는 연습을", "양쪽 세 번씩 해 보세요."]],
-        "kill": ["오늘부터 한 발로", "20초씩 버텨 보세요."],
+        "ko": "발목을 자꾸 삐는 사람 있죠.",
+        "hook": ["발목을 자꾸 삐면", "이렇게 해보세요"],
+        "story": [["접질린 뒤 감각이 늦어요."],
+                  ["한 발로 20초 버티세요."]],
+        "kill": ["발목이 한결 단단해져요."],
         "title": "발목 자주 접질리는 이유",
-        "answer": "감각 반응이 늦어져서예요. 한 발 서기로 되살리세요.",
-        "pose": "싱글 레그 스탠스",
-        "muscles": "비골근·전경골근",
         "mood": "quiet_grit",
-        "keywords": ["발목", "접질림", "한발서기"],
+        "keywords": ["발목", "한발서기"],
         "queries": ["runner ankle training", "athlete gym training",
                     "runner stretching gym", "athlete single leg",
-                    "runner track training", "athlete gym workout"],
+                    "runner track training"],
     }
 
     def test_slot_format_is_practical_in_both_slots(self):
@@ -119,11 +115,42 @@ class PracticalFormatTests(unittest.TestCase):
         self.assertEqual(problems, [])
         script = make_short.quote_script(quote)
         self.assertEqual(script["format"], "B")
+        # 2026-12-15: 4컷(본론 2컷) · 15~20초.
+        self.assertEqual(script["beats"],
+                         ["intro", "body_1", "body_2", "kill", "linger"])
+        self.assertAlmostEqual(sum(make_short.beat_weights(script["beats"], "B")), 17.6,
+                               places=3)
         caption = make_short.build_caption(script)
-        self.assertIn("핵심 답", caption)
-        self.assertIn(make_short.DISCLAIMER, caption)
-        self.assertTrue(caption.endswith(make_short.PROFILE_LINK_LINE))
+        # 캡션은 3줄(훅·행동·프로필 링크) + 해시태그 3개 — 핵심 답·동작 이름·근육·출처는 없앴다.
+        lines = [line for line in caption.splitlines() if line.strip()]
+        self.assertEqual(len(lines), 4)
+        self.assertNotIn("핵심 답", caption)
+        self.assertNotIn("자세·동작 이름", caption)
+        self.assertNotIn("관련 근육", caption)
+        self.assertNotIn("사진:", caption)
+        self.assertNotIn(make_short.DISCLAIMER, caption)
+        self.assertEqual(lines[1], "발목이 한결 단단해져요.")
+        self.assertEqual(lines[2], make_short.PROFILE_LINK_LINE)
+        self.assertLessEqual(len(lines[3].split()), 3)
+        for tag in lines[3].split():
+            self.assertTrue(tag.startswith("#"))
+        # 사진 출처·면책은 유튜브 설명란 맨 아래에만 붙는다.
+        description = make_short.build_description(dict(script, images=[
+            {"credit": "사진: Pexels / Jane"}]))
+        self.assertIn(make_short.DISCLAIMER, description)
+        self.assertIn("사진: Pexels / Jane", description)
+        self.assertTrue(description.index("사진: Pexels / Jane")
+                        > description.index(make_short.PROFILE_LINK_LINE))
         self.assertEqual(make_short.script_banned_words(script), [])
+
+    def test_caption_has_no_fake_testimonial_or_hospital_line(self):
+        """지어낸 체험담('이틀 해보니')·병원 면책은 대본 규격에서 빠졌다(2026-12-15)."""
+        payload = dict(self.PAYLOAD, ko="저는 이틀 해보니 욱신거림이 확실히 줄었어요.")
+        _quote, problems = make_short.practical_from_payload(payload)
+        self.assertTrue(any("ko" in problem for problem in problems))
+        prompt = make_short.CLAUDE_PRACTICAL_SYSTEM_PROMPT
+        self.assertNotIn("병원에 가 보라는", prompt)
+        self.assertIn("지어낸 체험담은 쓰지 않는다", prompt)
 
     def test_practical_payload_rejects_banned_word(self):
         payload = dict(self.PAYLOAD, ko="균형 잡는 법부터 봅니다.")
@@ -197,13 +224,14 @@ class PracticalBackupTests(unittest.TestCase):
                                 <= make_short.PINNED_TITLE_LINE_CHARS,
                                 "%s: %s" % (row["id"], line))
             self.assertTrue(1 <= len(script["title"]) <= 30, row["id"])
-            self.assertTrue(make_short.BODY_CUTS_MIN <= len(script["body_lines"])
-                            <= make_short.BODY_CUTS_MAX, row["id"])
+            low, high = make_short.body_cut_range("B")
+            self.assertTrue(low <= len(script["body_lines"]) <= high, row["id"])
             for group in script["body_lines"]:
+                self.assertEqual(len(group), 1, row["id"])
                 for line in group:
-                    self.assertLessEqual(len(line), make_short.STORY_LINE_CHARS, row["id"])
+                    self.assertLessEqual(len(line), make_short.B_STORY_LINE_CHARS, row["id"])
             for line in script["kill_lines"]:
-                self.assertLessEqual(len(line), make_short.KILL_LINE_CHARS, row["id"])
+                self.assertLessEqual(len(line), make_short.B_KILL_LINE_CHARS, row["id"])
             self.assertEqual(len(script["queries"]), len(script["beats"]), row["id"])
             self.assertIn("유엠스포츠", script["title"] + script["author"])
 

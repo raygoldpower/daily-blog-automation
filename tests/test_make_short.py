@@ -537,13 +537,16 @@ class TypographyTests(unittest.TestCase):
         layers = {layer["name"]: layer for layer in make_short.act_layers(script)}
         self.assertEqual(layers["linger"]["lines"], ["당신의 도전을 응원합니다."])
 
-    def test_every_beat_sits_low_enough_to_clear_the_pinned_title(self):
-        """컷 자막은 54%(세로 중앙보다 살짝 아래)에 올라가 상단 고정 제목과 떨어진다."""
+    def test_every_beat_sits_inside_the_photo_box(self):
+        """컷 자막은 가운데 사진 박스(27~72%) 안쪽, 상단 제목과 떨어진 자리에 온다."""
         script = make_short.quote_script(make_short.find_quote("aurelius-mind"))
         layers = make_short.act_layers(script)
-        self.assertEqual(len(layers), len(make_short.BEATS))
+        self.assertEqual(len(layers), len(make_short.beats_for(script)))
         for layer in layers:
-            self.assertAlmostEqual(layer["center"], 0.54, places=3)
+            self.assertAlmostEqual(layer["center"], make_short.SUBTITLE_CENTER_Y, places=3)
+            self.assertGreater(layer["center"], make_short.PHOTO_BOX_TOP)
+            self.assertLess(layer["center"],
+                            make_short.PHOTO_BOX_TOP + make_short.PHOTO_BOX_HEIGHT)
 
     def test_rendered_text_keeps_clear_of_both_edges(self):
         """좌우 안전 여백 밖으로 글자가 나가면 우측 쇼츠 아이콘과 겹친다."""
@@ -983,7 +986,8 @@ class PhotoSelectionTests(unittest.TestCase):
                 {"queries": ["nothing here", "basketball training",
                              "basketball game dunk", "basketball court night"]})
         self.assertTrue(photos[0])
-        self.assertIn("stadium", photos[0]["url"])
+        # 빈 경기장('stadium dawn empty') 대신 사람이 움직이는 예비 검색어를 쓴다.
+        self.assertIn("athlete", photos[0]["url"])
 
     def test_prepare_act_photos_leaves_a_slot_empty_when_nothing_matches(self):
         with mock.patch.object(make_short, "search_stock_photos", return_value=[]):
@@ -2094,7 +2098,9 @@ class CommandTests(unittest.TestCase):
         self.assertIn(tone["eq"], graph)
         self.assertIn(tone["colorbalance"], graph)
         self.assertIn("zoompan", graph)
-        self.assertIn("s=1080x1920", graph)
+        # 사진은 가운데 박스(1080x864) 안에서만 움직이고, 위아래는 검정으로 채운다.
+        self.assertIn("s=1080x864", graph)
+        self.assertIn("pad=1080:1920:0:518:color=black", graph)
         self.assertEqual(command[command.index("-frames:v") + 1], "171")
 
     def test_backdrop_without_a_photo_is_a_dark_card(self):
@@ -2732,6 +2738,94 @@ class SnsExpansionMainTests(unittest.TestCase):
             with open(os.path.splitext(out)[0] + ".json", encoding="utf-8") as handle:
                 meta = json.load(handle)
             self.assertEqual(meta["threads"], {"skipped": "no token"})
+
+class ReferenceLayoutTests(unittest.TestCase):
+    """2026-12-15 레퍼런스 구도 — 위아래 검정 여백 + 가운데 사진 박스 + 검정 자막 박스."""
+    PAYLOAD = {
+        "topic": "의자에서 일어날 때 무릎 소리",
+        "ko": "일어날 때 무릎에서 뚝 소리 나죠.",
+        "hook": ["의자 일어날 때", "무릎 뚝 소리"],
+        "story": [["허벅지 앞쪽이 굳어서요."], ["무릎 꿇고 엉덩이 미세요."]],
+        "kill": ["무릎이 한결 부드러워져요."],
+        "title": "일어날 때 무릎 소리, 이렇게 풀어요",
+        "mood": "warm_piano",
+        "keywords": ["무릎", "스트레칭"],
+        "queries": ["athlete stretching mat", "athlete gym stretching"],
+    }
+
+    def _script(self):
+        quote, problems = make_short.practical_from_payload(self.PAYLOAD)
+        self.assertEqual(problems, [])
+        return make_short.quote_script(quote)
+
+    def test_b_script_is_four_cuts_under_twenty_seconds(self):
+        script = self._script()
+        self.assertEqual(script["beats"],
+                         ["intro", "body_1", "body_2", "kill", "linger"])
+        weights = make_short.beat_weights(script["beats"], "B")
+        self.assertTrue(15 <= sum(weights) <= 20, weights)
+        self.assertLessEqual(weights[-1], 2.0)      # 마지막 여운은 짧게
+
+    def test_four_cut_layers_drop_the_outro_and_show_the_situation_first(self):
+        script = self._script()
+        layers = make_short.act_layers(script)
+        self.assertEqual([layer["name"] for layer in layers],
+                         ["intro", "body_1", "body_2", "kill"])
+        self.assertEqual(layers[0]["lines"], [self.PAYLOAD["ko"]])
+        self.assertNotIn("eyebrow", layers[0])       # 인물 소개·UM SPORTS 휘호 없음
+        for layer in layers:
+            self.assertTrue(layer.get("box"))        # 검정 네모 위 자막
+            self.assertEqual(len(layer["lines"]), 1)  # 한 컷 한 줄
+
+    def test_every_subtitle_line_fits_the_short_line_rule(self):
+        script = self._script()
+        for layer in make_short.act_layers(script):
+            for line in layer["lines"]:
+                if layer["name"] == "intro":
+                    self.assertLessEqual(len(line), make_short.B_INTRO_CHARS)
+                elif layer["name"] == "kill":
+                    self.assertLessEqual(len(line), make_short.B_KILL_LINE_CHARS)
+                else:
+                    self.assertLessEqual(len(line), make_short.B_STORY_LINE_CHARS)
+
+    def test_photo_box_sits_between_black_bands(self):
+        left, top, width, height = make_short.photo_box_rect()
+        self.assertEqual((left, width), (0, 1080))
+        self.assertEqual(top % 2, 0)
+        self.assertEqual(height % 2, 0)
+        self.assertAlmostEqual(top / 1920, make_short.PHOTO_BOX_TOP, places=2)
+        self.assertAlmostEqual(height / 1920, make_short.PHOTO_BOX_HEIGHT, places=2)
+        self.assertLess(top + height, 1920)
+
+    def test_subtitle_box_paints_a_dark_rectangle_behind_the_text(self):
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as workdir:
+            path = os.path.join(workdir, "box.png")
+            make_short.render_overlay(
+                {"lines": ["무릎이 한결 부드러워져요."], "center": 0.50,
+                 "box": True, "max_size": 64, "min_size": 40}, path)
+            image = Image.open(path).convert("RGBA")
+            width, height = image.size
+            middle = image.getpixel((width // 2, int(height * 0.5)))
+            corner = image.getpixel((10, 10))
+        self.assertGreater(middle[3], 0)             # 박스가 있다
+        self.assertLess(sum(middle[:3]), 120)        # 거의 검정
+        self.assertEqual(corner[3], 0)               # 위 검정 여백은 투명(영상이 검정)
+
+    def test_empty_venue_photos_are_not_used(self):
+        empty = {"url": "https://img/a.jpg", "alt": "View of empty stadium seats",
+                 "credit": "사진: Pexels / X", "tags": "athlete"}
+        self.assertTrue(make_short._is_empty_venue(empty))
+        filled = {"url": "https://img/b.jpg", "alt": "Athletes training on stadium track",
+                  "credit": "사진: Pexels / X", "tags": "athlete"}
+        self.assertFalse(make_short._is_empty_venue(filled))
+
+    def test_empty_venue_queries_are_replaced(self):
+        cleaned = make_short.sanitize_queries(["empty stadium dawn", "athlete training"])
+        self.assertEqual(cleaned, ["athlete training"])
+        self.assertEqual(make_short.sanitize_queries(["empty bleachers"]),
+                         [make_short.ACT_FALLBACK_QUERIES[0]])
 
 
 if __name__ == "__main__":
