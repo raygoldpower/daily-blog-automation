@@ -1,0 +1,6 @@
+{
+  "_note": "동작 컷에 쓸 움직이는 클립. 키는 컷 이름(intro·body_1~body_4·kill). 클립이 없는 컷은 무료 스톡 사진으로 만든다. 지금 들어 있는 3편은 유엠스포츠 Veo 테스트 원본(downloads/um-ankle-veo-test-raw.mp4)에서 발목 보호대 장면을 4초 단위로 나눈 것이다.",
+  "intro": "veo_ankle_01.mp4",
+  "body_1": "veo_ankle_02.mp4",
+  "kill": "veo_ankle_03.mp4"
+}

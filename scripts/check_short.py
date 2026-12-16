@@ -88,6 +88,16 @@ TRANSLATION_PATTERNS = [
 CONNECTIVE_START = ("그래서", "따라서", "결국", "그러면", "그런데", "하지만", "그리고", "즉", "이렇게", "그렇게")
 SUBJECT_MARK = re.compile(r"(은|는|이|가|도|만|께서|에서|에게)(\s|$|[,.!?])")
 
+# ---- 2026-12-16 개편 규칙 (make_short.py 대본 규칙과 같은 목록) ------------
+# 12-15 08:31 발행분은 "저도 그랬는데 / 해봤더니 / 병원에 가 보세요 / ~거든요" 가 그대로
+# 나가고 검사기는 통과시켰다(그 영상은 나중에 지워졌다). 이 항목들이 그 구멍을 막는다.
+CONNECTIVE_ENDINGS = ("때", "면", "고", "서", "랑", "며", "지만", "으니")
+TONE_BANNED = (("합니다", "합니다체"), ("습니다", "합니다체"), ("입니다", "합니다체"),
+               ("죠", "'~죠'체"), ("거든요", "'~거든요'"), ("더라고요", "'~더라고요'"))
+FAKE_EXPERIENCE = ("저도", "해봤더니", "해보니", "제가 해보", "저는 이")
+HOSPITAL_WORDS = ("병원", "처방", "수술", "진단", "약을 먹")
+NUMBER_PATTERN = re.compile(r"\d+\s*(초|회|세트|분|번|개|컷)")
+
 LEVEL_TEXT = {"PASS": "합격", "WARN": "경고", "FAIL": "불합격", "SKIP": "확인불가"}
 ITEM_ORDER = [
     ("black_screen", "검은 화면"),
@@ -515,23 +525,40 @@ def _script_cue_lines(value):
 
 
 def script_cues(script):
-    """대본 json → 자막 후보. 화면에 올라가는 문구만 (caption은 설명문이라 제외)."""
+    """대본 json → 자막 후보. 화면에 올라가는 문구만 (caption은 설명문이라 제외).
+
+    2026-12-16: 한 컷이 두 줄이면 그 두 줄을 **한 문장으로 붙여** 본다. 줄마다 따로 보면
+    "먼저 벽을 짚고" 처럼 앞줄이 연결형으로 끝나는 정상적인 두 줄 자막이 잘린 문장으로 걸린다.
+    """
     cues = []
+
+    def add(lines, style):
+        lines = [str(line).strip() for line in lines or [] if str(line).strip()]
+        if not lines:
+            return
+        cues.append({"start": None, "end": None, "style": style,
+                     "text": " ".join(lines), "lines": lines,
+                     "alignment": None, "override_pos": False})
+
     quote = script.get("quote")
     screen = script.get("screen_lines")
     if isinstance(screen, list) and screen == quote:
         screen = None          # quote 와 같은 값을 두 번 세지 않는다(중복 경고 방지)
     # make_short.py meta 는 quote · screen_lines · body_lines · kill 을 남긴다.
-    for key, value in (("quote", quote),
-                       ("screen_lines", screen),
-                       ("body_lines", script.get("body_lines")),
-                       ("kill", script.get("kill")),
-                       ("lines", script.get("lines")),
-                       ("beats_text", script.get("beats_text"))):
+    for key, value in (("quote", quote), ("screen_lines", screen)):
         for text in _script_cue_lines(value):
-            cues.append({"start": None, "end": None, "style": key,
-                         "text": text, "lines": [text],
-                         "alignment": None, "override_pos": False})
+            add([text], key)
+    body = script.get("body_lines")
+    if isinstance(body, list) and body and all(isinstance(group, (list, tuple))
+                                               for group in body):
+        for group in body:            # 컷 하나 = 두 줄 한 문장
+            add([str(line) for line in group], "body_lines")
+    else:
+        for text in _script_cue_lines(body):
+            add([text], "body_lines")
+    for key in ("kill", "lines", "beats_text"):
+        for text in _script_cue_lines(script.get(key)):
+            add([text], key)
     return cues
 
 
@@ -617,6 +644,34 @@ def check_text(cues, opts):
         if c["override_pos"]:
             bad_align.append({"text": c["text"], "alignment": "\\pos", "start": c["start"]})
 
+    # 문장 완결성 — 컷 문장이 "~때/면/고/서"로 끊긴 채 화면에 뜨면 문맥이 끊긴다.
+    incomplete = []
+    for c in cues:
+        text = str(c["text"] or "").strip()
+        if not text:
+            continue
+        bare = re.sub(r"[\s.!?。…]+$", "", text)
+        if bare.endswith(CONNECTIVE_ENDINGS) and len(re.sub(r"\s", "", bare)) >= 6:
+            incomplete.append({"text": text, "start": c["start"],
+                               "reason": "연결형(때/면/고/서)으로 끝남"})
+
+    # 말투 혼용 — 한 편은 '~해요/~하세요'체 하나. 합니다체·~죠·~거든요가 섞이면 잡는다.
+    whole = " ".join(str(c["text"] or "") for c in cues)
+    tone_mix = [{"pattern": label, "text": word}
+                for word, label in TONE_BANNED if word in whole]
+    tone_mix = [{"pattern": row["pattern"], "text": row["text"]}
+                for row in tone_mix]
+    tone_words = sorted({row["text"] for row in tone_mix})
+    tone_mix = [{"pattern": label, "text": word}
+                for word, label in TONE_BANNED if word in tone_words]
+
+    # 지어낸 체험담·병원 — 사실이 아닌 경험과 의료 안내는 발행하지 않는다.
+    fake_experience = [{"word": word} for word in FAKE_EXPERIENCE if word in whole]
+    hospital = [{"word": word} for word in HOSPITAL_WORDS if word in whole]
+
+    # 숫자 — 영상 전체에 하나(초·회·세트). 여러 개면 아무것도 기억에 남지 않는다.
+    numbers = sorted(set(NUMBER_PATTERN.findall(whole)))
+
     summary = {
         "cues": len(cues),
         "meta_cues": len(meta_cues),
@@ -626,6 +681,11 @@ def check_text(cues, opts):
         "translation": trans,
         "subjectless": subj,
         "bad_alignment": bad_align,
+        "incomplete": incomplete,
+        "tone_mix": tone_mix,
+        "fake_experience": fake_experience,
+        "hospital": hospital,
+        "numbers": numbers,
         "has_timing": any(c["start"] is not None for c in cues),
         "has_alignment": any(c["alignment"] is not None for c in cues),
     }
@@ -958,10 +1018,12 @@ def build_report(args):
 
     if cues:
         findings, tsum = check_text(cues, opts)
-        if tsum["hard_lines"]:
+        if (tsum["hard_lines"] or tsum["incomplete"] or tsum["tone_mix"]
+                or tsum["fake_experience"] or tsum["hospital"]):
             status = "FAIL"
         elif tsum["dup_lines"] or tsum["long_lines"] or tsum["translation"] or \
-                tsum["subjectless"] or tsum["bad_alignment"] or findings:
+                tsum["subjectless"] or tsum["bad_alignment"] or findings or \
+                len(tsum["numbers"]) > 1:
             status = "WARN"
         else:
             status = "PASS"
@@ -980,6 +1042,16 @@ def build_report(args):
             bits.append(f"주어 없는 문장 {len(tsum['subjectless'])}건")
         if tsum["bad_alignment"]:
             bits.append(f"정렬 이상 {len(tsum['bad_alignment'])}건")
+        if tsum["incomplete"]:
+            bits.append(f"문장이 끊긴 컷 {len(tsum['incomplete'])}건")
+        if tsum["tone_mix"]:
+            bits.append("말투 혼용 " + ", ".join(row["text"] for row in tsum["tone_mix"]))
+        if tsum["fake_experience"]:
+            bits.append("지어낸 체험담 " + ", ".join(row["word"] for row in tsum["fake_experience"]))
+        if tsum["hospital"]:
+            bits.append("병원·치료 언급 " + ", ".join(row["word"] for row in tsum["hospital"]))
+        if len(tsum["numbers"]) > 1:
+            bits.append("숫자 " + str(len(tsum["numbers"])) + "개(" + ", ".join(tsum["numbers"]) + ")")
         notes = []
         if not tsum["has_alignment"]:
             notes.append("정렬 정보 없음 — 자막 위치(중앙 정렬)는 .ass 파일일 때만 검사된다.")
@@ -1119,6 +1191,19 @@ def render_text(rep):
                 L.append(f"    - 주어 의심: {one(h['text'])}")
             for h in d.get("bad_alignment", [])[:5]:
                 L.append(f"    - 정렬 {h['alignment']}(중앙 2·5가 아님): {one(h['text'])}")
+            for h in d.get("incomplete", [])[:5]:
+                L.append(f"    - 문장이 끊김({h['reason']}): {one(h['text'])}")
+            if d.get("tone_mix"):
+                L.append("    - 말투 혼용: " + ", ".join(row["text"] for row in d["tone_mix"])
+                         + " — 한 편은 '~해요/~하세요'체 하나로")
+            if d.get("fake_experience"):
+                L.append("    - 지어낸 체험담: "
+                         + ", ".join(row["word"] for row in d["fake_experience"]))
+            if d.get("hospital"):
+                L.append("    - 병원·치료 언급: " + ", ".join(row["word"] for row in d["hospital"]))
+            if len(d.get("numbers") or []) > 1:
+                L.append("    - 숫자 " + str(len(d["numbers"])) + "개: " + ", ".join(d["numbers"])
+                         + " (영상 전체 1개까지)")
             for note in d.get("notes", [])[:3]:
                 L.append(f"    · {note}")
         if key == "repetition" and d.get("hits"):

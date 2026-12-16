@@ -1,0 +1,77 @@
+{
+  "_note": "Q형(오전 한 문장 + 한 동작) 명언 풀. 사람이 출처까지 확인해 확정한 문장만 담는다. AI는 이 풀에서 quote_id로 고르기만 하고 번역·요약하지 않는다. lines는 화면 두 줄 그대로이고, 한 글자도 바꾸면 검사기(lean_quote_check)가 반려한다. action은 마지막 컷 '오늘의 동작' 한 줄(6~16자, 숫자 하나). source는 확인한 기사·인터뷰 주소. 외국 선수는 translation_settled=true 로 표시하고 정착 번역만 쓴다.",
+  "version": "2026-12-16",
+  "entries": [
+    {
+      "id": "ko-son-bloody-effort",
+      "author": "손흥민",
+      "author_en": "Son Heung-min",
+      "role": "축구 국가대표 주장",
+      "language": "ko",
+      "original": "처음부터 그 지점에서 슈팅을 잘한 게 아니다. 훈련을 정말 많이 했다. 좋아하게 만든 위치인데 그야말로 피나는 노력일 뿐",
+      "lines": ["훈련을 정말 많이 했다.", "피나는 노력일 뿐."],
+      "action": "오늘 1세트 더 해요.",
+      "title": "손흥민이 100골을 만든 방법",
+      "source": "토트넘 통산 100골 기념 인터뷰(2021-01-12, 네이버·박서준 진행) 보도: 데일리안 2021-01-13 https://www.dailian.co.kr/news/view/954992/",
+      "verified": "보도문에 직접 인용된 발언",
+      "queries": ["soccer player shooting training", "soccer player running training evening"]
+    },
+    {
+      "id": "ko-kim-fear-regret",
+      "author": "김연아",
+      "author_en": "Kim Yuna",
+      "role": "피겨 싱글 올림픽 금메달리스트",
+      "language": "ko",
+      "original": "혹시나 내가 선수생활을 잘 해낼 수 있는데 지금 부담감이나 두려움 때문에 포기를 하게 되면 후회가 남을 거 같고 아쉬움이 남을것 같았다",
+      "lines": ["두려움에 포기하면", "후회가 남을 것 같았다."],
+      "action": "오늘 10분만 더 걸어요.",
+      "title": "포기하지 않은 이유",
+      "source": "2012-07-02 은퇴 번복 기자회견 일문일답: 경향신문 https://www.khan.co.kr/article/201207021856081",
+      "verified": "기자회견 전문 인용",
+      "queries": ["figure skater practicing ice rink", "figure skater spin ice"]
+    },
+    {
+      "id": "ko-son-hard-good",
+      "author": "손흥민",
+      "author_en": "Son Heung-min",
+      "role": "축구 국가대표 주장",
+      "language": "ko",
+      "original": "그런 말이 있잖아요. '힘들 때 좋을 때를 생각하고 좋을 때 힘들 때를 생각하라'. 그런 말이 있듯이 제가 힘들 때마다 ... 미리 노력하자고 생각했습니다",
+      "lines": ["힘들 땐 좋을 때를,", "좋을 땐 힘들 때를."],
+      "action": "오늘 10분만 더 해요.",
+      "title": "힘들 때 떠올린 한 문장",
+      "source": "2017-04-19 토트넘 훈련장 인터뷰: 골닷컴 https://www.goal.com/kr/뉴스/goal-현장인터뷰-손흥민-가장-힘든-순간-이-말을-생각했다인터뷰-전문/sc9waomoh0lk1ffrgnky7pzmh",
+      "verified": "인터뷰 전문 인용 (본인이 '그런 말이 있다'며 소개한 문장)",
+      "queries": ["soccer player training alone field", "soccer player sitting bench training"]
+    },
+    {
+      "id": "ko-lee-enjoy",
+      "author": "이상화",
+      "author_en": "Lee Sang-hwa",
+      "role": "스피드스케이팅 500m 올림픽 2연패",
+      "language": "ko",
+      "original": "힘들었던 만큼 이제 즐겨!",
+      "lines": ["힘들었던 만큼", "이제 즐겨."],
+      "action": "오늘 3세트 즐겨요.",
+      "title": "이제는 즐기는 쪽",
+      "source": "2010 밴쿠버 금메달 직후 미니홈피 글 보도: 머니투데이 2010-02-23 https://www.mt.co.kr/society/2010/02/23/2010022318015078116",
+      "verified": "본인이 쓴 글(구어 발언 아님) — 화면 표기 시 '말'이 아니라 '글'로 취급",
+      "queries": ["speed skater skating track", "speed skater race start"]
+    },
+    {
+      "id": "en-ali-butterfly-settled",
+      "author": "무하마드 알리",
+      "author_en": "Muhammad Ali",
+      "role": "프로복싱 헤비급 챔피언",
+      "language": "en",
+      "original": "Float like a butterfly, sting like a bee.",
+      "translation_settled": true,
+      "lines": ["나비처럼 날아서", "벌처럼 쏜다."],
+      "action": "오늘 잽 30초.",
+      "title": "나비처럼 날아서 벌처럼",
+      "source": "한국에서 널리 쓰이는 정착 번역. 원문은 1960년대 알리 캠프에서 쓰인 구호(루벤 카터와 함께 만든 것으로 전해짐). 정식 출판 번역 확인 후 사용.",
+      "verified": "정착 번역 — 사용 전 출판 번역 1건 대조 필요",
+      "queries": ["boxer training ring speed", "boxer shadow boxing gym"]
+    }
+  ]
+}

@@ -1,10 +1,12 @@
-"""유엠스포츠 쇼츠 제작 — 오전 짧은 명언(Q) · 저녁 생활 실용 정보(B) (1080x1920, 나레이션 없음).
+"""유엠스포츠 쇼츠 제작 — 오전 「한 문장 + 한 동작」(Q) · 저녁 「오늘의 한 동작」(B) (1080x1920, 나레이션 없음).
 
-두 가지 형식을 슬롯으로 나눠 내보낸다(2026-12-15).
-    Q  짧은 명언   오전 08:30  12초 두 컷. 화면 가득한 스포츠 장면 + 상단 제목 + 중앙 아래 명언 두 줄
-                                + "— 인물", 마지막 컷에 짧은 브랜드 맺음 + "— 유엠스포츠". 면책 없음.
-    B  생활 실용   저녁 20:00  4컷 17.6초. 생활·스포츠 장비 정보(검정 여백 + 가운데 사진 박스 + 2줄 훅 제목).
-    A  긴 명언     (점검·비상용)  6~7컷 31~36초. 예전 명언 형식 그대로 남겨 둔다.
+두 형식을 슬롯으로 나눠 내보낸다(2026-12-16 저녁 개편 — 인기 운동 채널 벤치마킹 반영).
+    M  한 동작          오전 08:30  12초 세 컷. 부위 클로즈업 한 장면 위에 '오늘 할 동작' 세 문장.
+                                    상단 고정 제목 2줄(줄당 5~9자) + 숫자 하나. 명언은 쓰지 않는다.
+    B  오늘의 한 동작    저녁 20:00  6컷 26~30초. 상황 → 왜 → 무엇을 → 어떻게(숫자) → 오늘 할 일 → 내일 예고.
+                                    컷마다 두 줄 자막(줄당 8~12자, 합 24자), 사진도 컷마다 한 장(1:1).
+    A  긴 명언          (점검용)  6~7컷 31~36초. 예전 명언 형식 그대로 남겨 둔다(자동 발행에는 쓰지 않는다).
+    Q  짧은 명언        (수동 전용)  SHORTS_FORMAT=Q 로 부를 때만. 번역 명언은 자동 발행에서 폐지했다.
 
 흐름
     대본을 정한다.
@@ -139,17 +141,29 @@ BEATS = ("intro", "body_1", "body_2", "body_3", "kill", "linger")
 BODY_BEATS = ("body_1", "body_2", "body_3")     # 백업 명언 풀(QUOTES)의 본론 세 컷
 # 본론은 고정 세 컷이 아니다. 클로드가 이야기 호흡에 맞춰 3~4컷으로 나누고,
 # intro + 본론 3~4 + kill + linger = 6~7컷이 된다(백업 풀은 그대로 6컷).
-# 자막 컷이 6~7개여도 배경 사진은 세 장만 바뀐다(PHOTO_SLOT_ORDER).
-# B 형식(생활 간증)은 4컷이다: intro(상황) + 본론 2컷 + kill(오늘 할 행동) + 짧은 linger.
+# 2026-12-16 개편: 배경 사진은 컷마다 한 장(1:1)이다(photo_index).
+# B 형식(「오늘의 한 동작」)은 6컷이다: ①상황 ②왜 ③무엇을 ④어떻게 ⑤오늘 할 일 ⑥내일 예고.
+#   컷마다 두 줄 자막 — 15자로 조이던 규칙 때문에 주어·연결어가 잘려 문맥이 끊겼다
+#   (12-15 '계단' 편 8회). 10~17자 안에서 문장을 끝까지 쓴다.
 # A 형식(명언, 점검용)은 예전처럼 본론 3~4컷을 쓴다.
 B_FORMAT = "B"
-B_BODY_CUTS = 2
-B_INTRO_SECONDS, B_BODY_SECONDS = 3.6, 4.2
-B_KILL_SECONDS, B_LINGER_SECONDS = 4.0, 1.6   # 합 17.6초 (15~20초)
-B_STORY_LINE_CHARS = 15    # 본론 자막 한 줄 — 12~15자
-B_KILL_LINE_CHARS = 16     # kill 한 줄 — 12~16자
-B_MAX_KILL_LINES = 2
-B_INTRO_CHARS = 20         # intro(상황) 한 줄
+B_BODY_CUTS = 4
+B_INTRO_SECONDS, B_BODY_SECONDS = 3.0, 4.6      # 첫 컷 3초 — 문제를 빨리 던진다
+B_LATE_BODY_SECONDS = 5.0      # ④ 어떻게 · ⑤ 오늘 — 자세와 숫자를 읽을 시간
+B_KILL_SECONDS = 4.0           # ⑥ 내일 예고
+B_LINGER_SECONDS = 0.0         # 여운 컷 없음 — 6컷 합 26.2초
+B_STORY_LINE_CHARS = 12        # 본문 캡션 한 줄 — 8~12자(두 줄 합 24자, 벤치마킹 §8-2)
+B_KILL_LINE_CHARS = 12         # ⑥ 한 줄 — 8~12자
+B_MAX_KILL_LINES = 1
+B_INTRO_CHARS = 12             # ① 상황 자막 한 줄
+B_MIN_LINE_CHARS = 8           # 이보다 짧으면 문장으로 읽히지 않는다
+B_JOINED_MAX_CHARS = 24        # 두 줄을 붙인 한 문장 상한(줄당 12자 × 2)
+# 말투·체험담·병원 — 한 편 안에서 지킨다(ai_quote_check 가 강제한다).
+B_BANNED_TONES = ("합니다", "습니다", "입니다", "죠", "거든요", "더라고요")
+B_FAKE_EXPERIENCE = ("저도", "해봤더니", "해보니", "제가 해보", "저는 이")
+B_HOSPITAL_WORDS = ("병원", "처방", "수술", "진단", "약을 먹")
+B_CONNECTIVE_ENDINGS = ("때", "면", "고", "서", "랑", "며", "지만", "으니")
+B_NUMBER = re.compile(r"\d+\s*(초|회|세트|분|번|개|컷)")
 B_SUBTITLE_MAX_FONT, B_SUBTITLE_MIN_FONT = 64, 40   # intro·본론 자막 크기
 B_KILL_MAX_FONT, B_KILL_MIN_FONT = 72, 44           # kill(오늘 할 행동)은 조금 더 크게
 BODY_CUTS_MIN, BODY_CUTS_MAX = 3, 4
@@ -161,14 +175,29 @@ BODY_CUTS_MIN, BODY_CUTS_MAX = 3, 4
 # 설명·해설·비유·체험담·면책 문구는 넣지 않는다. 화면에 올라가는 글자는 그 두 컷뿐이다.
 # 배경은 무료 스톡 사진(느린 Ken Burns 줌)만 쓴다 — 자동화는 유료 Veo API 를 부르지 않는다.
 # ---------------------------------------------------------------------------
+# 오전 「한 동작」 (2026-12-16 저녁 벤치마킹 반영) — 12초 세 컷, 한 화면 한 생각.
+#   피지오스튜디오 12초 180만 회처럼 배경·자세가 크게 바뀌지 않고, 아래 자막만 4초마다 바뀐다.
+M_FORMAT = "M"
+M_BEATS = ("intro", "body_1", "kill")
+M_INTRO_SECONDS, M_BODY_SECONDS, M_KILL_SECONDS = 4.0, 4.0, 4.0     # 합 12.0초
+M_LINE_CHARS = 16          # 자막 한 줄 — 8~16자
+M_MIN_LINE_CHARS = 8
+M_ACTION_LINES = 3         # ① 무엇을 ② 어떻게 ③ 결과
+M_TEXT_CENTER_Y = 0.62     # 화면 중앙 아래 — 사진을 가리지 않는다
+M_MAX_FONT, M_MIN_FONT = 66, 42
+M_GRADIENT = (95, 0.28, 185, 0.44)
+
 Q_FORMAT = "Q"
-Q_BEATS = ("intro", "brand")       # 명언 컷 · 브랜드 맺음 컷(사진 자리는 intro·body)
-Q_INTRO_SECONDS, Q_BRAND_SECONDS = 7.2, 4.8        # 합 12.0초 (10~15초)
+Q_BEATS = ("intro", "brand")       # 명언 컷 · 오늘의 동작 컷(사진 자리는 intro·brand)
+Q_INTRO_SECONDS, Q_BRAND_SECONDS = 8.0, 5.5        # 합 13.5초 — 명언을 읽고 동작까지 남긴다
 Q_QUOTE_LINE_CHARS = 16      # 명언 자막 한 줄 — 5~16자
 Q_QUOTE_LINES = 2            # 하단 명언은 정확히 두 줄
-Q_QUOTE_MAX_CHARS = Q_QUOTE_LINE_CHARS * Q_QUOTE_LINES      # 32자
-Q_BRAND_LINE_CHARS = 16      # 브랜드 맺음 한 줄 — 5~16자
+# Q_QUOTE_MAX_CHARS(32자 압축)는 폐지했다(2026-12-16) — 32자에 맞추려 번역하다
+# 직역·왜곡이 생겼다. 이제는 풀(quote_pool_ko.json)의 문장을 그대로 쓴다.
+Q_BRAND_LINE_CHARS = 16      # 오늘의 동작 한 줄 — 6~16자
 Q_BRAND_LINES = 2
+Q_ACTION_LINE_CHARS = 16     # '오늘의 동작' 한 줄 상한
+Q_ACTION_MIN_CHARS = 6
 Q_TEXT_CENTER_Y = 0.60       # 화면 중앙 바로 아래 — 하단 제목·버튼·아이콘에 가리지 않는다
 Q_QUOTE_MAX_FONT, Q_QUOTE_MIN_FONT = 62, 40     # 명언 두 줄
 Q_BRAND_MAX_FONT, Q_BRAND_MIN_FONT = 58, 36     # 브랜드 맺음
@@ -191,9 +220,10 @@ BRAND_SIGNOFFS = (
     "오늘이 그 하루다.",
 )
 # 로그·요약에 쓰는 형식 이름.
-FORMAT_LABELS = {Q_FORMAT: "짧은 명언", B_FORMAT: "실용 정보", "A": "명언"}
+FORMAT_LABELS = {M_FORMAT: "한 동작", Q_FORMAT: "짧은 명언", B_FORMAT: "오늘의 한 동작",
+                 "A": "명언"}
 BEAT_SECONDS = (5.5, 5.0, 5.0, 5.0, 5.5, 5.0)  # 합 31초 — 여는 컷·킬 포인트에 시간을 더 준다
-INTRO_SECONDS, BODY_SECONDS = 5.5, 5.0
+INTRO_SECONDS, BODY_SECONDS = 3.0, 5.0      # 첫 컷 3초 — 인기 채널은 1~2초에 후킹한다(벤치마킹 §8-2)
 KILL_SECONDS, LINGER_SECONDS = 5.5, 5.0
 MAX_LINE_CHARS = 17      # 화면 한 줄 길이 (intro 명언)
 MAX_BUILD_LINES = 5      # intro 컷에 올리는 최대 줄 수 — 명언 전문이 잘리지 않을 만큼
@@ -232,7 +262,7 @@ WATERMARK_CENTER_Y = 0.855    # 아래 검정 여백 한가운데(작고 은은�
 # 영상 끝까지 붙어 있는 2줄 훅 제목(위 검정 여백). 1줄 흰색 + 2줄 밝은 시안.
 PINNED_TITLE_CENTER_Y = 0.135       # 상단 제목 블록 중심(화면 높이 비율)
 PINNED_TITLE_MAX_LINES = 2
-PINNED_TITLE_LINE_CHARS = 12        # 한 줄 공백 포함 12자 — 이보다 길면 두 줄이 넘친다
+PINNED_TITLE_LINE_CHARS = 9         # 한 줄 공백 포함 9자 — 인기 채널 상위작이 6~8자(벤치마킹 §5)
 PINNED_TITLE_MIN_CHARS = 5          # 한 줄 5자 미만이면 제목으로 읽히지 않는다
 PINNED_TITLE_MAX_FONT, PINNED_TITLE_MIN_FONT = 64, 40
 PINNED_TITLE_ACCENT = (92, 219, 255, 255)   # 밝은 시안 — 둘째 줄 강조
@@ -435,20 +465,22 @@ def _fresh_query(candidates, used):
 
 
 def script_format(source):
-    """그 대본의 형식 — Q(짧은 명언) · B(생활 간증) · A(긴 명언, 점검용)."""
+    """그 대본의 형식 — M(오전 한 동작) · B(저녁 오늘의 한 동작) · Q(짧은 명언, 수동) · A(긴 명언, 점검용)."""
     value = str((source or {}).get("format") or "A").strip().upper()
     if value == B_FORMAT:
         return B_FORMAT
+    if value == M_FORMAT:
+        return M_FORMAT
     if value == Q_FORMAT:
         return Q_FORMAT
     return "A"
 
 
 def body_cut_range(fmt="A"):
-    """형식별 본론 컷 범위 — B 는 2컷 고정, Q 는 1컷(브랜드 맺음), A 는 3~4컷."""
+    """형식별 본론 컷 범위 — B 는 4컷 고정, Q 는 1컷(오늘의 동작), A 는 3~4컷."""
     if str(fmt).upper() == B_FORMAT:
         return B_BODY_CUTS, B_BODY_CUTS
-    if str(fmt).upper() == Q_FORMAT:
+    if str(fmt).upper() in (M_FORMAT, Q_FORMAT):
         return 1, 1
     return BODY_CUTS_MIN, BODY_CUTS_MAX
 
@@ -479,12 +511,12 @@ def _as_lines(value):
 def body_cut_count(source):
     """본론 컷 수 — 컷별 묶음이 있으면 그 수, 없으면 본론 줄 수로 정한다.
 
-    B 형식은 2컷 고정, A 형식은 3~4컷이다.
+    B 형식은 4컷 고정(컷당 두 줄), A 형식은 3~4컷이다.
     """
     source = source or {}
     fmt = script_format(source)
     low, high = body_cut_range(fmt)
-    per_cut = 1 if fmt == B_FORMAT else BODY_LINES_PER_CUT
+    per_cut = BODY_LINES_PER_CUT
     groups = source.get("body_lines") or source.get("body_cuts")
     if groups:
         return max(low, min(high, len(groups)))
@@ -494,24 +526,33 @@ def body_cut_count(source):
 
 
 def beats_for(source):
-    """그 대본의 컷 이름 목록 — intro + 본론 + kill + linger.
+    """그 대본의 컷 이름 목록 — intro + 본론 + kill(+ linger).
 
-    B 형식은 intro·body_1·body_2·kill·linger(4컷 + 짧은 여운), A 형식은 본론 3~4컷.
-    Q 형식은 두 컷뿐이다 — 명언(intro) · 브랜드 맺음(body_1).
+    B 형식은 intro·body_1~4·kill(6컷)이다 — ⑥ kill 이 '내일 예고 + 유엠스포츠' 맺음이다.
+    A 형식은 본론 3~4컷 + kill + linger.
+    Q 형식은 두 컷뿐이다 — 명언(intro) · 오늘의 동작(brand).
     """
     fmt = script_format(source)
+    if fmt == M_FORMAT:
+        return M_BEATS
     if fmt == Q_FORMAT:
         return Q_BEATS
+    if fmt == B_FORMAT:
+        return ("intro",) + body_beat_names(body_cut_count(source), fmt) + ("kill",)
     return (("intro",) + body_beat_names(body_cut_count(source), fmt)
             + ("kill", "linger"))
 
 
 def beat_weights(beats=None, fmt="A"):
-    """컷마다의 길이 비중(초). B 형식은 4컷 15~20초, Q 형식은 2컷 12초, A 는 컷당 5초 안팎."""
+    """컷마다의 길이 비중(초). B 형식은 6컷 30초, Q 형식은 2컷 13.5초, A 는 컷당 5초 안팎."""
     if str(fmt).upper() == B_FORMAT:
         seconds = {"intro": B_INTRO_SECONDS, "kill": B_KILL_SECONDS,
-                   "linger": B_LINGER_SECONDS}
+                   "body_3": B_LATE_BODY_SECONDS, "body_4": B_LATE_BODY_SECONDS}
         return tuple(seconds.get(name, B_BODY_SECONDS) for name in (beats or BEATS))
+    if str(fmt).upper() == M_FORMAT:
+        seconds = {"intro": M_INTRO_SECONDS, "body_1": M_BODY_SECONDS,
+                   "kill": M_KILL_SECONDS}
+        return tuple(seconds.get(name, M_BODY_SECONDS) for name in (beats or M_BEATS))
     if str(fmt).upper() == Q_FORMAT:
         seconds = {"intro": Q_INTRO_SECONDS, "brand": Q_BRAND_SECONDS}
         return tuple(seconds.get(name, Q_BRAND_SECONDS) for name in (beats or Q_BEATS))
@@ -529,7 +570,7 @@ def beat_weights(beats=None, fmt="A"):
 
 
 def scene_total(beats=None, fmt="A"):
-    """컷 구성에 따른 영상 길이 — A 6컷 31초·7컷 36초, B 4컷 17.6초, Q 2컷 12초."""
+    """컷 구성에 따른 영상 길이 — A 6컷 31초·7컷 36초, B 6컷 30초, Q 2컷 13.5초."""
     return round(sum(beat_weights(beats, fmt)), 3)
 
 
@@ -1680,13 +1721,21 @@ def search_stock_photos(query, count=4, timeout=15, all_sources=False):
 
 
 def normalize_stock_query(query, max_words=4):
-    """검색어를 2~4단어의 짧은 동작 키워드로 다듬는다(문장형·추상어 방지)."""
+    """검색어를 2~4단어의 짧은 동작 키워드로 다듬는다(문장형·추상어 방지).
+
+    첫 컷의 "close up"은 부위 클로즈업을 부르는 핵심 말이라 잘라 내지 않는다
+    (2026-12-16 벤치마킹: 첫 프레임은 몸의 그 부위가 화면을 채운다).
+    """
     text = str(query or "").lower()
     text = re.sub(r"['’]s\b", "", text)
     text = re.sub(r"[^a-z0-9\s]", " ", text)
+    closeup = " ".join(text.split()).startswith(("close up", "closeup"))
     words = [word for word in text.split() if word not in STOCK_QUERY_STOPWORDS]
     if not words:
-        return ""
+        return "close up" if closeup else ""
+    if closeup:
+        words = [word for word in words if word not in ("close", "up", "closeup")]
+        return "close up " + " ".join(words[:max_words])
     if len(words) > max_words:
         words = words[-max_words:]
     return " ".join(words)
@@ -1786,6 +1835,20 @@ def _is_empty_venue(image):
     return any((" " + phrase + " ") in haystack for phrase in EMPTY_VENUE_PHRASES)
 
 
+def closeup_query(query):
+    """첫 컷 검색어에 'close up'을 붙인다 — 인기 채널은 첫 프레임을 부위 클로즈업으로 채운다.
+
+    이미 close up·closeup 이 들어 있으면 그대로 둔다.
+    """
+    text = str(query or "").strip()
+    if not text:
+        return text
+    low = text.lower()
+    if "close up" in low or "closeup" in low or "close-up" in low:
+        return text
+    return "close up " + text
+
+
 def sanitize_queries(queries, fallback=None):
     """빈 경기장을 부르는 검색어를 걸러 낸다(남는 자리는 쓰지 않는다)."""
     fallback = tuple(fallback or ACT_FALLBACK_QUERIES)
@@ -1807,40 +1870,37 @@ def _has_brand_word(image):
     return any((" " + word + " ") in haystack for word in BRAND_WORDS)
 
 
-def photo_slot(beat):
-    """그 컷이 사진을 받아 오는 자리 — intro · body(본론/브랜드 맺음) · outro(kill·linger).
+# 컷 이름 → 사진 번호. 2026-12-16부터 사진은 컷마다 한 장(1:1)이다.
+# 예전에는 사진 세 장으로 6~7컷을 채우면서 body_2 가 kill 사진을 쓰는 바람에
+# '동작' 자막이 '결과' 사진 위에 깔렸다 — 그 어긋남을 없앤다.
+BEAT_PHOTO_ORDER = ("intro", "body_1", "body_2", "body_3", "body_4", "kill", "linger")
 
-    사진은 이 세 자리에서 한 장씩, 모두 세 장을 찾는다(photo_slots).
-    화면에 어느 사진을 깔지는 photo_index 가 정한다.
+
+def photo_slot(beat):
+    """그 컷이 사진을 받아 오는 자리 — 컷 이름 그대로(컷마다 한 장).
+
+    prepare_act_photos 는 이 자리마다 그 컷의 검색어로 사진 한 장을 찾는다.
     """
     name = str(beat or "")
-    if name == "intro":
-        return "intro"
-    if name == "brand" or name.startswith("body_"):
-        return "body"
-    return "outro"
+    return name or "intro"
 
 
 def photo_index(beat):
-    """그 컷에 깔 사진 번호(photos 목록의 자리) — 본론 안에서 두 장을 번갈아 쓴다.
+    """그 컷에 깔 사진 번호(photos 목록의 자리) — 컷 순서와 1:1.
 
-    intro → 1번째(intro 사진) · body_1 → 2번째 · body_2 → 3번째 · body_3 → 2번째 ·
-    body_4 → 3번째 · kill·linger → 3번째. 본론 컷은 5초 안팎이라 사진도 5초에 한 번만
-    바뀌고, 한 영상에 쓰는 사진은 여전히 세 장이다.
-    2026-12-13 본론 15초가 같은 사진 위에서 멈춰 보이던 문제(REPORT 3-1 (c)).
+    intro 0 · body_1..body_4 1~4 · kill 5 · linger 6. Q 형식은 명언 0 · 오늘의 동작 1.
     """
     name = str(beat or "")
-    if name == "intro":
-        return 0
-    if name == "brand":        # Q 형식의 브랜드 맺음 컷 — 두 번째 사진
+    if name == "brand":        # Q 형식의 '오늘의 동작' 컷 — 두 번째 사진
         return 1
+    if name in BEAT_PHOTO_ORDER:
+        return BEAT_PHOTO_ORDER.index(name)
     if name.startswith("body_"):
         try:
-            number = int(name.split("_", 1)[1])
+            return max(1, int(name.split("_", 1)[1]))
         except (IndexError, ValueError):
-            number = 1
-        return 1 if number % 2 else 2
-    return 2
+            return 1
+    return 0
 
 
 def photo_slots(beats):
@@ -1862,9 +1922,8 @@ def beat_photo(photos, beat):
 def photo_segments(beats):
     """[(사진 이름, 시작 컷, 끝 컷), ...] — 사진 한 장이 덮는 자막 컷 구간.
 
-    같은 사진이 이어지는 컷은 한 구간으로 묶어 클립을 한 번만 만든다(그 안에서는
-    줌이 끊기지 않고 바뀌는 것은 자막뿐). 본론에서 사진이 번갈아 바뀌므로 구간은
-    intro · 본론 컷 수만큼 · outro 로 늘어난다.
+    컷마다 사진이 한 장이므로 구간도 컷 수만큼 생긴다(1:1). 같은 자리가 이어지면
+    한 구간으로 묶어 클립을 한 번만 만든다.
     """
     segments = []
     keys = []
@@ -2017,10 +2076,10 @@ def fill_act_photos(photos):
 
 
 def prepare_act_photos(script, timeout=25, queries=None):
-    """이 대본의 배경 사진 세 장(intro · 본론 전체 · kill/linger)을 고른다.
+    """이 대본의 배경 사진을 컷마다 한 장씩 고른다(1:1).
 
-    자막 컷이 6~7개여도 사진은 세 장만 바뀐다. 사진 자리마다 그 자리에 속한 자막 컷의
-    검색어를 차례로 쓴다(한 자리에 검색어가 여럿이면 첫 검색어가 비었을 때 다음 것을 본다).
+    B 6컷이면 사진도 6장이다. 사진 자리마다 그 컷의 검색어를 쓴다(한 자리에 검색어가
+    여럿이면 첫 검색어가 비었을 때 다음 것을 본다).
     후보 설명에 다른 종목이 찍혀 있으면(baseball 검색 → golfer 사진) 후보에서 빼고,
     그래도 남는 사진이 없으면 ① 일반 스포츠 예비 검색어 ② 같은 검색어를 다른 스톡
     소스에서 더 찾기 ③ 이미 찾은 다른 컷 사진 재사용 순서로 채운다.
@@ -2030,6 +2089,9 @@ def prepare_act_photos(script, timeout=25, queries=None):
     plan = sanitize_queries(queries or script.get("queries") or script.get("act_queries") or [])
     plan = align_beat_queries(plan, mood=script.get("mood"),
                               fallback=ACT_FALLBACK_QUERIES, beats=beats)
+    if plan:
+        # 첫 사진은 부위 클로즈업 — "무엇에 대한 영상인지"를 글자보다 그림으로 먼저 보여 준다.
+        plan[0] = closeup_query(plan[0])
     slots = photo_slots(beats)
     # 대본 전체가 고른 종목 — 짧게 다듬은 검색어가 종목 낱말을 잃어도 이 값으로 지킨다.
     wanted = _script_sport(plan)
@@ -2051,7 +2113,7 @@ def prepare_act_photos(script, timeout=25, queries=None):
         image, fallback = None, None
         # kill·linger 컷은 '동작하는' 사진만 깐다(장비 진열·상표 사진 금지).
         # Q 형식(짧은 명언)은 두 컷 모두 사진 한 장이 화면을 가득 채우므로 두 자리 다 동작 사진만 쓴다.
-        need_action = slot == "outro" or script_format(script) == Q_FORMAT
+        need_action = slot in ("kill", "linger") or script_format(script) == Q_FORMAT
         for candidate in own_chain + spare_chain:
             found, sporty = _sporty_candidate(
                 search_stock_photos(candidate, 4, timeout=timeout),
@@ -2349,11 +2411,13 @@ def body_cut_lines(lines, cuts=len(BODY_BEATS)):
 def line_limits(source):
     """형식별 화면 규격 — (본론 한 줄 자수, 본론 한 컷 줄 수, kill 한 줄 자수, kill 줄 수).
 
-    Q 형식에서는 본론 자리에 브랜드 맺음이 오고, kill 자리에 같은 맺음말이 온다.
+    M 형식은 컷마다 한 줄(8~16자)이고, B 형식은 컷마다 두 줄(줄당 8~12자), ⑥ kill 은 한 줄이다.
     """
     fmt = script_format(source)
+    if fmt == M_FORMAT:
+        return M_LINE_CHARS, 1, M_LINE_CHARS, 1
     if fmt == B_FORMAT:
-        return B_STORY_LINE_CHARS, 1, B_KILL_LINE_CHARS, B_MAX_KILL_LINES
+        return B_STORY_LINE_CHARS, 2, B_KILL_LINE_CHARS, B_MAX_KILL_LINES
     if fmt == Q_FORMAT:
         return Q_BRAND_LINE_CHARS, 1, Q_BRAND_LINE_CHARS, Q_BRAND_LINES
     return STORY_LINE_CHARS, BODY_LINES_PER_CUT, KILL_LINE_CHARS, MAX_KILL_LINES
@@ -2421,6 +2485,9 @@ def quote_script(quote):
         "build_lines": list(build_lines),
         "story_lines": list(story_lines),
         "body_lines": [list(group) for group in bodies],
+        # B 의 ①상황은 두 줄을 그대로 쓴다(없으면 ko 를 나눈다).
+        "intro_lines": [str(line) for line in quote.get("intro_lines") or []
+                        if str(line).strip()],
         "kill_lines": list(kill_lines),
         "cheer_lines": list(cheer_lines),
         # 화면에 올린 명언 전문(설명란·메타데이터에 그대로 남긴다).
@@ -2440,7 +2507,10 @@ def quote_script(quote):
         "mood_label": preset["label"],
         "bgm": preset["bgm"],
         "tone": {key: preset[key] for key in ("eq", "colorbalance", "zoom", "vignette")},
-        "tags": quote_tags(quote),
+        # M·B 는 운동 정보라 '운동명언·동기부여' 태그를 붙이지 않는다.
+        "tags": [tag for tag in quote_tags(quote)
+                 if script_format(quote) not in (M_FORMAT, B_FORMAT)
+                 or tag not in ("운동명언", "동기부여")],
         "beats": list(beats),
         "queries": list(queries[:len(beats)]),
         "act_queries": list(queries[:len(beats)]),
@@ -2470,6 +2540,18 @@ def load_script(path):
         data = json.load(handle)
     if not isinstance(data, dict):
         raise ValueError("script must be a JSON object: " + path)
+    if str(data.get("format") or "").upper() == M_FORMAT and data.get("cuts"):
+        # 오전 12초 한 동작(3컷) 대본 — 검사기·프롬프트와 같은 모양.
+        quote, problems = action_from_payload(data, day=today_kst(), slot="manual")
+        if problems:
+            print("[Script] 규격 경고: " + " / ".join(problems), flush=True)
+        return quote_script(quote)
+    if str(data.get("format") or "").upper() == B_FORMAT and data.get("cuts"):
+        # 6컷 대본(cuts)을 그대로 받는다 — 검사기·프롬프트와 같은 모양.
+        quote, problems = practical_from_payload(data, day=today_kst(), slot="manual")
+        if problems:
+            print("[Script] 규격 경고: " + " / ".join(problems), flush=True)
+        return quote_script(quote)
     build = data.get("build") or data.get("screen") or data.get("quote") or ""
     if isinstance(build, (list, tuple)):
         build = " ".join(str(line) for line in build)
@@ -2588,16 +2670,23 @@ def attribution(script):
 
 
 def b_caption_lines(script):
-    """B 형식 캡션 3줄 — 훅 한 줄 · 오늘 할 행동 한 줄 · 프로필 링크 한 줄.
+    """B 형식 캡션 — ①~⑤를 그대로 옮기고 프로필 링크로 맺는다.
 
-    예전에는 핵심 답·동작 이름·근육 이름·인용구·키워드·사진 출처를 모두 상단에 올렸는데,
-    그게 TMI 라는 지적(2026-12-15)에 따라 SNS 본문은 세 줄로 줄였다.
+    설명란만 읽어도 해결법을 알 수 있게 다섯 컷을 모두 넣는다(2026-12-16).
+    ⑥ 내일 예고는 영상에서만 보여 준다.
     """
-    hook = _normalize_space(" ".join(script.get("hook_lines") or []))
-    if not hook:
-        hook = _normalize_space(script.get("title") or script.get("ko") or "")
-    action = _normalize_space(" ".join(script.get("kill_lines") or []))
-    return [line for line in (hook, action, PROFILE_LINK_LINE) if line]
+    rows = []
+    intro = [str(line).strip() for line in (script.get("intro_lines") or [])
+             if str(line).strip()]
+    if not intro:
+        intro = _field_lines([script.get("ko") or ""], B_INTRO_CHARS, 2)
+    if intro:
+        rows.append(" ".join(intro))
+    for group in (script.get("body_lines") or [])[:4]:
+        text = _normalize_space(" ".join(str(line) for line in group if str(line).strip()))
+        if text:
+            rows.append(text)
+    return [line for line in rows + [PROFILE_LINK_LINE] if line]
 
 
 def caption_tag_list(script, limit=3):
@@ -2630,6 +2719,23 @@ def build_caption(script):
         brand = _normalize_space(" ".join(script.get("brand_lines") or []))
         if brand:
             blocks.append(brand + " — " + KO_WORDMARK)
+        signoff = _normalize_space(" ".join(script.get("signoff_lines") or []))
+        if signoff:
+            blocks.append(signoff)
+        blocks.append(PROFILE_LINK_LINE)
+        tags = caption_tag_list(script)
+        if tags:
+            blocks.append(" ".join("#" + tag for tag in tags))
+        return "\n\n".join(block for block in blocks if block).strip()
+    if script_format(script) == M_FORMAT:
+        blocks = []
+        intro = _normalize_space(" ".join(script.get("intro_lines") or []))
+        body = _normalize_space(" ".join((script.get("body_lines") or [[]])[0]
+                                         if script.get("body_lines") else []))
+        kill = _normalize_space(" ".join(script.get("kill_lines") or []))
+        rows = [line for line in (intro, body, kill) if line]
+        if rows:
+            blocks.append("\n".join(rows))
         blocks.append(PROFILE_LINK_LINE)
         tags = caption_tag_list(script)
         if tags:
@@ -2688,7 +2794,7 @@ def build_description(script):
     """
     caption = build_caption(script)
     fmt = script_format(script)
-    if fmt == Q_FORMAT:
+    if fmt in (Q_FORMAT, M_FORMAT):
         credits = []
         for image in script.get("images") or []:
             credit = str(image.get("credit") or "").strip()
@@ -2977,11 +3083,23 @@ def act_layers(script, total=None):
     body_specs = [{"name": name, "lines": lines, "center": QUOTE_CENTER_Y,
                    "max_size": BODY_MAX_FONT, "min_size": BODY_MIN_FONT, "box": True}
                   for name, lines in zip(body_names, bodies)]
-    if fmt == Q_FORMAT:
-        # Q 형식(짧은 명언): 위아래 검정 여백 없이 사진이 화면을 가득 채우고,
-        # 명언 두 줄 + "— 인물"은 화면 중앙 바로 아래(0.60)에 둔다. 상단 제목은
-        # pinned_title_layer 가 따로 얹는다(위 12~14% 안전 영역, 검정 띠 없음).
-        # 마지막 컷은 짧은 브랜드 맺음 + "— 유엠스포츠".
+    if fmt == M_FORMAT:
+        # M 형식(오전 한 동작): 3컷 · 컷마다 한 줄. 사진이 화면을 가득 채우고 그 위에 짧은 문장만.
+        intro_line = (_as_lines(script.get("intro_lines") or [script.get("ko") or ""]) or [""])[0]
+        body_line = (_as_lines(script.get("body_lines") or []) or [""])[0]
+        kill_line = _normalize_space(" ".join(script.get("kill_lines") or []))
+        specs = [
+            {"name": name, "lines": [line], "center": M_TEXT_CENTER_Y,
+             "max_size": M_MAX_FONT, "min_size": M_MIN_FONT,
+             "box": True, "box_alpha": 165}
+            for name, line in (("intro", intro_line), ("body_1", body_line),
+                               ("kill", kill_line)) if line
+        ]
+        fades = {"intro": (0.2, 0.25), "body_1": (0.15, 0.2), "kill": (0.2, 0.3)}
+    elif fmt == Q_FORMAT:
+        # Q 형식(한 문장 + 한 동작): 위아래 검정 여백 없이 사진이 화면을 가득 채우고,
+        # 명언 두 줄 + "— 인물"은 화면 중앙 바로 아래(0.60)에 둔다. 상단 제목은 없다(2026-12-16).
+        # 마지막 컷은 '오늘의 동작' 한 줄 + "— 유엠스포츠".
         quote_lines = [str(line) for line in (script.get("lines") or script.get("quote_lines") or [])
                        if str(line).strip()]
         brand_lines = [str(line) for line in (script.get("brand_lines") or []) if str(line).strip()]
@@ -2998,16 +3116,21 @@ def act_layers(script, total=None):
         ]
         fades = {"intro": (0.6, 0.45), "brand": (0.3, 0.0)}
     elif fmt == B_FORMAT:
-        # B 형식(4컷 간증): 인물 소개·아울트로 없이 상황 → 이유·동작 → 오늘 할 행동만.
-        intro_lines = _field_lines([script.get("ko") or script.get("screen") or ""],
-                                   B_INTRO_CHARS, 2)
+        # B 형식(「오늘의 한 동작」 6컷): ①상황 → ②왜 ③무엇을 ④어떻게 ⑤오늘(두 줄) → ⑥내일(한 줄).
+        # 인물 소개·아울트로는 없다. ⑥ 끝에 "— 유엠스포츠"를 작게 붙여 맺는다.
+        intro_lines = [str(line) for line in (script.get("intro_lines") or [])
+                       if str(line).strip()]
+        if not intro_lines:
+            intro_lines = _field_lines([script.get("ko") or script.get("screen") or ""],
+                                       B_INTRO_CHARS, 2)
         specs = [
             {"name": "intro", "lines": intro_lines, "center": INTRO_CENTER_Y,
              "max_size": B_SUBTITLE_MAX_FONT, "min_size": B_SUBTITLE_MIN_FONT,
              "box": True},
             *body_specs,
             {"name": "kill", "lines": kill_lines, "center": KILL_CENTER_Y,
-             "max_size": B_KILL_MAX_FONT, "min_size": B_KILL_MIN_FONT, "box": True},
+             "max_size": B_KILL_MAX_FONT, "min_size": B_KILL_MIN_FONT, "box": True,
+             "sub": "— " + KO_WORDMARK, "sub_size": Q_ATTRIBUTION_SIZE},
         ]
         fades = {"intro": (0.25, 0.3), "kill": (0.2, 0.3)}
     else:
@@ -3160,43 +3283,26 @@ def q_title_lines(script):
 
 
 def top_title_lines(script):
-    """영상 위에 붙는 제목 줄 — Q 형식은 대본 title, A·B 는 훅 두 줄."""
+    """영상 위에 붙는 제목 줄 — 2026-12-16부터 Q·B 는 상단 제목을 쓰지 않는다.
+
+    Q: 위 제목이 자막과 다른 말을 해서 한 영상에 두 개의 번역이 뜨던 문제(12-16).
+    B: ①컷이 상황을 두 줄로 직접 말하므로 훅 제목이 같은 말을 두 번 하게 된다.
+    A(점검용)만 예전처럼 훅 두 줄을 붙인다.
+    """
     if script_format(script) == Q_FORMAT:
-        return q_title_lines(script)
+        return []
     return pinned_title_lines(script)
 
 
 def pinned_title_layer(script, total=None):
     """상단 고정 제목 한 장(0초부터 영상 끝까지). 붙일 문구가 없으면 None.
 
-    A·B: 1줄은 흰색, 2줄은 밝은 시안 — 레퍼런스가 둘째 줄로 시선을 잡는 방식을 따른다.
-    Q 형식(짧은 명언)도 상단 제목을 붙인다 — 다만 사진이 화면을 가득 채우므로
-    두 줄 모두 흰색으로 두고, 위쪽 옅은 그라데이션 위에 얹어 검정 띠 없이 보이게 한다.
+    2026-12-16부터 Q·B 는 상단 제목을 붙이지 않는다 — 화면 글자는 자막뿐이다.
+    A(점검용)만 예전처럼 1줄 흰색, 2줄 시안으로 붙인다.
     """
     fmt = script_format(script)
     if fmt == Q_FORMAT:
-        lines = q_title_lines(script)
-        if not lines:
-            return None
-        total = float(total or scene_total(beats_for(script), fmt))
-        start_after, fade = PINNED_TITLE_FADE
-        return {
-            "name": "title_hook",
-            "lines": list(lines),
-            "line_colors": [(255, 255, 255, 255)] * len(lines),
-            "center": Q_TITLE_CENTER_Y,
-            "max_size": Q_TITLE_MAX_FONT,   # 명언보다 한 단계 작게 — 주인공은 명언
-            "min_size": Q_TITLE_MIN_FONT,
-            "scrim": False,
-            "stroke": 0,
-            "stroke_color": (0, 0, 0, 130),
-            "start": 0.0,
-            "end": total,
-            "fade_in_at": start_after,
-            "fade_in": fade,
-            "fade_out_at": round(max(start_after + fade, total - 0.05), 3),
-            "fade_out": 0.0,
-        }
+        return None          # Q(수동 명언)는 상단 제목 없이 예전 그대로 둔다
     lines = pinned_title_lines(script)
     if not lines:
         return None
@@ -3311,6 +3417,114 @@ def photo_box_rect(width=WIDTH, height=HEIGHT):
     top = int(round(height * PHOTO_BOX_TOP))
     top += top % 2
     return 0, top, width, box_height
+
+
+# ---------------------------------------------------------------------------
+# 움직이는 클립(Veo 등) — 정지 사진 대신 동작 컷에 영상 클립을 깐다 (2026-12-16)
+# ---------------------------------------------------------------------------
+# 정지 사진만 돌리면 '동작'이 보이지 않는다. 클립 폴더(기본 assets/clips)에 mp4 가 있고
+# manifest.json 이 컷 이름을 가리키면 그 컷은 움직이는 영상으로 만든다.
+#   assets/clips/manifest.json  {"body_1": "veo_ankle_brace.mp4"}
+# 대본에 "veo_clip": "경로" 한 줄만 있어도 그 클립을 동작 컷(기본 body_3)에 쓴다.
+# 클립이 없으면 지금처럼 무료 스톡 사진으로 만든다(실패해도 사진으로 계속 간다).
+# ---------------------------------------------------------------------------
+CLIP_DIR = os.environ.get("SHORTS_CLIP_DIR") or os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "assets", "clips")
+CLIP_EXTENSIONS = (".mp4", ".mov", ".m4v", ".webm")
+
+
+def _clip_path(value, clip_dir=None):
+    """클립 경로를 절대 경로로(저장소 기준 상대경로도 받는다)."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if os.path.isabs(text):
+        return text if os.path.isfile(text) else ""
+    for base in (clip_dir or CLIP_DIR, os.path.dirname(os.path.abspath(__file__)),
+                 os.getcwd()):
+        candidate = os.path.join(base, text)
+        if os.path.isfile(candidate):
+            return candidate
+    return ""
+
+
+def load_clip_manifest(clip_dir=None):
+    """클립 폴더의 manifest.json → {컷 이름: 클립 경로}."""
+    folder = clip_dir or CLIP_DIR
+    path = os.path.join(folder, "manifest.json")
+    if not os.path.isfile(path):
+        return {}
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except Exception as exc:      # noqa: BLE001 - 클립이 없어도 사진으로 계속 간다
+        print("[Clip] manifest 를 읽지 못했습니다: " + _short_error(exc), flush=True)
+        return {}
+    mapping = {}
+    for beat, value in (data or {}).items():
+        resolved = _clip_path(value, folder)
+        if resolved:
+            mapping[str(beat)] = resolved
+    return mapping
+
+
+def clip_map_for(script, clip_dir=None, single=None, beat=None):
+    """이 대본에서 움직이는 클립을 쓸 컷 → {컷 이름: 경로}."""
+    mapping = dict(load_clip_manifest(clip_dir))
+    if single:
+        resolved = _clip_path(single, clip_dir)
+        if resolved:
+            mapping[beat or str(script.get("veo_clip_beat") or "body_3")] = resolved
+    elif script.get("veo_clip"):
+        resolved = _clip_path(script.get("veo_clip"), clip_dir)
+        if resolved:
+            mapping[str(script.get("veo_clip_beat") or "body_3")] = resolved
+    return mapping
+
+
+def render_clip_backdrop(clip_path, duration, out_path, gradient=None, grade=None,
+                         full_frame=False):
+    """영상 클립 한 개 → 그 컷 길이에 맞춘 배경 클립(움직임 그대로, 색보정만).
+
+    클립이 짧으면 이어 붙여 길이를 채우고(loop), 길면 잘라 낸다. 소리는 지우고 BGM 만 남긴다.
+    """
+    frames = max(int(round(duration * FPS)), 2)
+    grade = grade or {}
+    if full_frame:
+        frame_width, frame_height = WIDTH, HEIGHT
+    else:
+        _, _top, frame_width, frame_height = photo_box_rect()
+    graph = ("[0:v]scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,"
+             "fps=%d,%s,setsar=1[bg]"
+             % (frame_width, frame_height, frame_width, frame_height, FPS,
+                grade.get("eq") or "eq=saturation=0.82:contrast=1.08:brightness=-0.03"))
+    command = ["ffmpeg", "-y", "-stream_loop", "-1", "-t", "%.3f" % (frames / float(FPS)),
+               "-i", clip_path]
+    index = 1
+    if gradient:
+        command += ["-loop", "1", "-i", gradient]
+        graph += ";[%d:v]format=rgba,scale=%d:%d[ov]" % (index, frame_width, frame_height)
+        if full_frame:
+            graph += ";[bg][ov]overlay=0:0:shortest=1[v]"
+        else:
+            graph += ";[%d:v]format=rgba[blank];[blank][bg]overlay=0:%d:shortest=1[t];"                      "[t][ov]overlay=0:0:shortest=1[v]" % (index + 1, _top_for_overlay())
+            command += ["-f", "lavfi", "-i", "color=c=black:s=%dx%d:d=%.3f"
+                        % (WIDTH, HEIGHT, frames / float(FPS))]
+            index += 1
+        index += 1
+    else:
+        graph += ";[bg]null[v]"
+    command += ["-filter_complex", graph, "-map", "[v]", "-an",
+                "-t", "%.3f" % (frames / float(FPS)), "-r", str(FPS),
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                "-pix_fmt", "yuv420p", out_path]
+    subprocess.run(command, check=True, capture_output=True)
+    return out_path
+
+
+def _top_for_overlay():
+    """사진 박스가 시작하는 y(짝수)."""
+    return photo_box_rect()[1]
 
 
 def render_backdrop(image_path, duration, out_path, gradient=None, zoom=0.07,
@@ -3996,10 +4210,116 @@ def _claude_groups(value):
             for index in range(0, len(flat), BODY_LINES_PER_CUT)]
 
 
+B_CUT_LABELS = ("①상황", "②왜", "③무엇을", "④어떻게", "⑤오늘", "⑥내일")
+
+
+def _joined_lines(lines):
+    """두 줄을 붙인 한 문장(공백 하나)."""
+    return _normalize_space(" ".join(str(line) for line in lines or [] if str(line).strip()))
+
+
+def script_cuts(source):
+    """B 대본의 6컷 줄 목록 — ①상황(intro_lines) + ②~⑤(body_lines) + ⑥(kill)."""
+    source = source or {}
+    intro = [str(line).strip() for line in (source.get("intro_lines") or []) if str(line).strip()]
+    if not intro:
+        ko = _normalize_space(source.get("ko") or "")
+        intro = _field_lines([ko], B_INTRO_CHARS, 2) if ko else []
+    bodies = [[str(line).strip() for line in (group or []) if str(line).strip()]
+              for group in (source.get("body_lines") or [])]
+    kill = [str(line).strip() for line in (source.get("kill") or source.get("kill_lines") or ())
+            if str(line).strip()]
+    return [list(intro)] + bodies + [list(kill)]
+
+
+def _cut_line_problems(label, lines, max_chars, want_lines=(2,), min_chars=B_MIN_LINE_CHARS,
+                       require_period=True):
+    """컷 하나의 줄 수·글자 수·문장 완결성 — 문제 목록."""
+    problems = []
+    lines = [str(line).strip() for line in lines or [] if str(line).strip()]
+    if len(lines) not in want_lines:
+        problems.append("%s 자막은 %s줄이어야 합니다(지금 %d줄)"
+                        % (label, "/".join(str(value) for value in want_lines), len(lines)))
+        return problems
+    for line in lines:
+        if len(line) > max_chars:
+            problems.append("%s 줄이 %d자를 넘습니다: '%s' (%d자)"
+                            % (label, max_chars, line, len(line)))
+        elif len(line) < min_chars:
+            problems.append("%s 줄이 %d자보다 짧습니다: '%s'" % (label, min_chars, line))
+    joined = _joined_lines(lines)
+    bare = joined.rstrip(" .!?")
+    if bare.endswith(B_CONNECTIVE_ENDINGS):
+        problems.append("%s가 연결형으로 끝납니다(문장을 끝까지 쓰세요): '%s'" % (label, joined))
+    elif require_period and not joined.rstrip().endswith((".", "!", "?")):
+        problems.append("%s가 마침표로 끝나지 않습니다: '%s'" % (label, joined))
+    return problems
+
+
+def practical_cut_check(quote):
+    """B 형식 「오늘의 한 동작」 6컷 검사 — 완결성·말투·체험담·숫자를 함께 본다."""
+    quote = quote or {}
+    problems = []
+    cuts = script_cuts(quote)
+    if len(cuts) != 6:
+        problems.append("컷이 6개가 아닙니다(지금 %d개) — ①상황②왜③무엇을④어떻게⑤오늘⑥내일"
+                        % len(cuts))
+    for index, lines in enumerate(cuts[:6]):
+        label = B_CUT_LABELS[index]
+        if index == 5:
+            problems.extend(_cut_line_problems(label, lines, B_KILL_LINE_CHARS, want_lines=(1,)))
+        else:
+            problems.extend(_cut_line_problems(label, lines, B_STORY_LINE_CHARS))
+            joined = _joined_lines(lines)
+            if len(joined) > B_JOINED_MAX_CHARS:
+                problems.append("%s 두 줄을 붙이면 %d자입니다(합 %d자까지): '%s'"
+                                % (label, len(joined), B_JOINED_MAX_CHARS, joined))
+    body = _joined_lines([_joined_lines(lines) for lines in cuts])
+    for tone in B_BANNED_TONES:
+        if tone in body:
+            problems.append("말투가 섞였습니다('%s' 사용) — 한 편은 '~해요/~하세요'체 하나로 씁니다"
+                            % tone)
+    for word in B_FAKE_EXPERIENCE:
+        if word in body:
+            problems.append("지어낸 체험담 표현이 있습니다: '%s'" % word)
+    for word in B_HOSPITAL_WORDS:
+        if word in body:
+            problems.append("병원·치료 이야기가 들어갔습니다: '%s'" % word)
+    numbers = sorted(set(B_NUMBER.findall(body)))
+    if len(numbers) != 1:
+        problems.append("숫자는 영상 전체에 정확히 1개여야 합니다(지금 %d개: %s)"
+                        % (len(numbers), ", ".join(numbers) or "없음"))
+    queries = [str(query).strip() for query in quote.get("queries") or [] if str(query).strip()]
+    if len(queries) != 6:
+        problems.append("사진 검색어(queries)가 6개가 아닙니다(지금 %d개) — 컷 ①~⑥ 에 하나씩 1:1"
+                        % len(queries))
+    hook = [str(line).strip() for line in (quote.get("hook_lines") or []) if str(line).strip()]
+    if len(hook) != PINNED_TITLE_MAX_LINES:
+        problems.append("상단 고정 제목(hook)은 %d줄이어야 합니다(지금 %d줄)"
+                        % (PINNED_TITLE_MAX_LINES, len(hook)))
+    for line in hook:
+        if len(line) > PINNED_TITLE_LINE_CHARS:
+            problems.append("hook 줄이 %d자를 넘습니다: '%s' (%d자)"
+                            % (PINNED_TITLE_LINE_CHARS, line, len(line)))
+        elif len(line) < PINNED_TITLE_MIN_CHARS:
+            problems.append("hook 줄이 %d자보다 짧습니다: '%s'" % (PINNED_TITLE_MIN_CHARS, line))
+    title = _normalize_space(quote.get("title") or "")
+    if not title:
+        problems.append("title 이 비었습니다")
+    elif len(title) > 30:
+        problems.append("title 이 30자를 넘습니다: '%s'" % title)
+    problems.extend(banned_word_problems(title, cuts, hook, quote.get("keywords"),
+                                         quote.get("answer"), quote.get("pose"),
+                                         quote.get("muscles")))
+    return problems
+
+
 def ai_quote_check(quote):
     """대본이 화면 규격(컷 수·줄 수·글자 수)에 맞는지 본다. 문제 목록을 돌려준다."""
     problems = []
     fmt = script_format(quote)
+    if fmt == B_FORMAT:
+        return practical_cut_check(quote)
     story_chars, _, kill_chars, kill_count = line_limits(quote)
     low, high = body_cut_range(fmt)
     # A 형식은 한 컷에 세 줄까지 허용하고 전체 6~8줄, B 형식은 한 컷 한 줄(합 2줄)이다.
@@ -4196,81 +4516,368 @@ def generate_quote_with_claude(recent_entries=(), day=None, slot="",
 
 
 # ---------------------------------------------------------------------------
-# Q 형식(짧은 명언) — 2026-12-15 오전 08:30 슬롯
+# Q 형식(한 문장 + 한 동작) — 2026-12-16 오전 08:30 슬롯
 # ---------------------------------------------------------------------------
-# 민규님이 승인한 Veo 테스트(새벽 트랙 · 10초 · 하단 두 줄 명언)와 같은 톤이다.
-# 12초 두 컷: 명언 두 줄 + "— 인물" → 짧은 브랜드 맺음 + "— 유엠스포츠".
-# 설명·해설·비유·체험담·면책 문구는 넣지 않는다.
-# 대본은 클로드가 실행할 때마다 새로 쓰고(실존 스포츠인이 실제로 남긴 말만), 실패하면
-# 아래 LEAN_QUOTES 백업 명언으로 채운다. 배경은 무료 스톡 사진만 쓴다(유료 Veo 호출 없음).
+# 13.5초 두 컷: ① 화면 가득한 운동 장면 + 한국어 명언 두 줄 + "— 손흥민"
+#               ② 같은 계열 장면 + '오늘의 동작' 한 줄 + "— 유엠스포츠"
+# 상단 제목·아울트로·면책 없음. 화면에 올라가는 글자는 그 두 컷뿐이다.
+#
+# 2026-12-16 개편의 핵심: **AI 는 번역하지 않는다.**
+#   - 12-16 08:33 영상은 위 제목 "쏘지 않으면 아무것도 없다" / 자막 "던지지 않은 슛은
+#     백이면 백 안 들어간다" 로 한 영상에 두 개의 번역이 떴다. "Don't count the days..." 는
+#     뜻(날짜를 세지 말고 하루를 채워라)이 사라졌다.
+#   - 원인은 프롬프트가 "32자 안에 번역하라" 고 시킨 것이다. 그 규칙을 없애고,
+#     사람이 출처까지 확인해 확정한 문장 풀(assets/quote_pool_ko.json)에서 quote_id 로
+#     고르게 한다. AI 가 준 lines 가 풀과 한 글자라도 다르면 반려한다.
+#   - 한국 선수가 한국어로 남긴 말이 1순위, 외국 선수는 정착 번역만.
 # ---------------------------------------------------------------------------
-CLAUDE_LEAN_SYSTEM_PROMPT = """당신은 유엠스포츠(@umsportskorea) 쇼츠 대본을 쓰는 사람이다.
-12초 세로 영상, 두 컷. 스포츠 명언 하나와 짧은 맺음 한 줄만 화면에 올라간다.
+QUOTE_POOL_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "assets", "quote_pool_ko.json")
+_QUOTE_POOL_CACHE = []
+
+
+def load_quote_pool(path=None):
+    """사람이 확정한 명언 풀. 파일이 없으면 빈 목록(부르는 쪽이 백업으로 간다)."""
+    global _QUOTE_POOL_CACHE
+    path = path or QUOTE_POOL_FILE
+    if path == QUOTE_POOL_FILE and _QUOTE_POOL_CACHE:
+        return _QUOTE_POOL_CACHE
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except Exception as exc:   # noqa: BLE001 - 풀이 없어도 앱은 죽지 않는다
+        print("[Pool] 명언 풀을 읽지 못했습니다: " + _short_error(exc), flush=True)
+        return []
+    entries = [row for row in (data.get("entries") or [])
+               if isinstance(row, dict) and str(row.get("id") or "").strip()]
+    if path == QUOTE_POOL_FILE:
+        _QUOTE_POOL_CACHE = entries
+    return entries
+
+
+def quote_pool_entry(quote_id, pool=None):
+    """풀에서 id 로 한 항목(없으면 None)."""
+    key = str(quote_id or "").strip()
+    for row in (pool if pool is not None else load_quote_pool()):
+        if str(row.get("id") or "") == key:
+            return row
+    return None
+
+
+def quote_pool_prompt_text(entries=None):
+    """프롬프트에 넣는 문장 풀 — id | 인물 | 화면 두 줄 | 동작 예."""
+    rows = []
+    for row in (entries if entries is not None else load_quote_pool()):
+        rows.append("- %s | %s | %s | 동작 예: %s"
+                    % (row.get("id"), row.get("author"),
+                       " / ".join(row.get("lines") or []), row.get("action") or "-"))
+    return "\n".join(rows) or "- (빈 풀)"
+
+
+CLAUDE_LEAN_SYSTEM_PROMPT = """당신은 유엠스포츠(@umsportskorea) 쇼츠의 대본을 고르는 사람이다.
+13초 세로 영상, 두 컷. 한국 선수가 한국어로 남긴 문장 하나와, 오늘 바로 해볼 동작 한 줄만 올라간다.
+문장은 새로 쓰지도, 번역하지도 않는다. 아래 [문장 풀]에서 하나를 고르기만 한다.
 
 [이 영상]
-- ① 새벽 트랙을 달리는 사람처럼, 운동 장면을 화면 가득 깔고 그 아래 명언 두 줄.
-  명언 바로 밑에 "— 무하마드 알리" 처럼 인물 이름이 작게 붙는다.
-- ② 같은 분위기의 다른 장면 위에 브랜드 맺음 한 줄, 그 밑에 "— 유엠스포츠".
-- 설명·해설·비유·체험담·면책은 없다. 화면에 올라가는 글자는 그 두 컷뿐이다.
+- ① 운동 장면을 화면 가득 깔고, 그 아래 선수의 문장 두 줄. 문장 밑에 "— 손흥민" 작게.
+- ② 같은 계열의 다른 장면 위에 오늘의 동작 한 줄, 그 밑에 "— 유엠스포츠".
+- 설명·해설·비유·체험담·면책은 넣지 않는다. 화면 글자는 그 두 컷뿐이고 상단 제목도 없다.
 
-[명언 — 이게 전부다]
-- 실존 인물, 특히 스포츠인이 실제로 남긴 말만 쓴다. 창작·각색으로 새 말을 만들지 않는다.
-- 짧고 바로 꽂히는 것. 원문은 한두 문장, 20낱말을 넘기지 않는다.
-- 무하마드 알리·마이클 조던·코비 브라이언트·웨인 그레츠키·빌리 진 킹처럼 널리 인용되는 말을 고른다.
-- 뻔한 격언보다 그 사람이 실제로 한 말을 고른다. 뜻이 분명해야 한다.
-- 최근 영상에 쓴 인물·명언은 다시 쓰지 않는다(아래 [최근 사용] 목록).
+[문장 — 새로 쓰지 않는다]
+- [문장 풀]에 있는 것만 쓴다. 번역하지 않는다. 요약하지 않는다. 낱말을 바꾸지 않는다.
+- 풀의 lines 를 그대로 쓴다(화면에서 두 줄로 나뉜 그대로).
+- 풀에 없는 인물·문장을 만들지 않는다. 확인하지 못한 출처를 지어내지 않는다.
+- [최근 사용] 목록의 id·인물은 다시 쓰지 않는다. 풀에서 아직 안 쓴 것을 고른다.
 
-[번역 — 화면 두 줄]
-- ko: 명언의 한국어 번역. 공백 포함 32자 이내. 반으로 자르지 않고 뜻을 살려 옮긴다.
-- lines: ko 를 그대로 나눈 두 줄. 각 줄 5~16자. 두 줄을 붙이면 ko 와 똑같은 문장이 된다.
-- 영어 어순을 그대로 옮기지 않는다. "You miss 100% of the shots you don't take." →
-  "던지지 않은 슛은 / 백이면 백 안 들어간다." (O)
-  "당신이 하지 않은 슛의 100%를 놓칩니다." (X)
-- "~어요/~거든요/~더라고요" 같은 말끝을 붙여 늘리지 않는다. 명언은 담백하게 끊는다.
-- 직역투로 굳은 말은 한국인이 실제로 쓰는 말로 바꾼다.
-  "Don't count the days, make the days count." → "날짜를 세지 말고, / 하루를 채워라." (O)
-  "날을 가치 있게 만들어라." (X — 원문 낱말을 그대로 옮긴 말)
-- 원문에 없는 말을 덧붙이거나 뜻을 늘리지 않는다.
-
-[맺음말 — 쓰지 않는다]
-브랜드 맺음("핑계 대신 한 발 더.")은 우리가 정해 둔 문구를 붙인다.
-명언을 되풀이하는 맺음말을 모델이 써 와서 뺐다. 이 칸은 만들지 않는다.
+[오늘의 동작 — 한 줄]
+- 6~16자 한 줄. 동작과 숫자만. 예) "오늘 3세트 즐겨요." "오늘 잽 30초."
+- 문장의 뜻과 이어져야 한다. '노력' 문장이면 동작도 한 세트 더 하는 쪽으로 고른다.
+- 숫자는 하나만 쓴다(초 또는 회 또는 세트).
+- 진단·치료·교정·예방을 말하지 않는다. 병원·약·수술 이야기를 넣지 않는다.
 
 [화면 규격]
-- title: 영상 제목. 20자 이내(화면 맨 위에 두 줄로 나뉘어 붙는다). 인물 이름은 넣지 않는다.
-  명언을 그대로 되풀이하지 말고, 첫 화면에서 눈에 들어오는 말로 쓴다.
-- keywords: 핵심 낱말 2~3개(해시태그로 쓴다).
-- queries: 영문 사진 검색어 정확히 2개 — ① 명언 컷 ② 맺음 컷.
-  한 영상은 한 종목·한 장면 계열로 통일한다(예: 둘 다 새벽 트랙). 3~5낱말.
-  사람이 실제로 움직이는 장면이 나오는 흔한 표현을 쓴다.
-  빈 경기장·빈 관중석·의자(empty stadium, empty seats, bleachers, vacant arena) 금지.
-  장비만 늘어선 사진(운동화 선반, 라켓 진열)이 나올 검색어도 쓰지 않는다.
-- mood: warm_piano(위로·다시 일어남) | epic_orchestra(한계 돌파·승부) | quiet_grit(고독한 훈련·버팀)
+- title: 영상 제목. 20자 이내. 인물 이름을 넣지 않는다. 문장을 그대로 되풀이하지 않는다.
+- queries: 영문 사진 검색어 정확히 2개 — ① 문장 컷 ② 동작 컷. 한 영상은 한 종목·한 장면 계열.
+  빈 경기장·빈 관중석·장비 진열(empty stadium, empty seats, bleachers, shoes shelf) 금지.
+- mood: warm_piano | epic_orchestra | quiet_grit
 
 [절대 지킬 선]
 - """ + BANNED_WORDS_RULE + """
 - 확인하지 않은 수치·연구·사례를 지어내지 않는다. 병원·치료 이야기, 면책 문구를 넣지 않는다.
-- 명언 원문에 금지 단어가 들어 있으면 그 명언은 고르지 않는다.
 
 [출력]
 아래 키를 가진 JSON 객체 하나만 출력한다. 설명·인사말·코드블록 표시를 붙이지 않는다.
-- lines 두 줄을 붙인 문장이 ko 와 같아야 한다(공백만 다름).
 {
-  "author": "인물 이름 (한국어)",
-  "author_en": "인물 이름 영문 표기 (모르면 빈 문자열)",
-  "original": "명언 원문",
-  "ko": "한국어 번역 (32자 이내)",
-  "lines": ["첫 줄 (5~16자)", "둘째 줄 (5~16자)"],
-  "source": "출전 한 줄 (모르면 빈 문자열)",
-  "title": "제목 (20자 이내 · 화면 위 두 줄)",
+  "quote_id": "문장 풀의 id",
+  "author": "풀의 인물 이름",
+  "lines": ["풀의 첫 줄", "풀의 둘째 줄"],
+  "action": "오늘의 동작 한 줄 (6~16자, 숫자 하나)",
+  "title": "제목 (20자 이내)",
   "mood": "warm_piano | epic_orchestra | quiet_grit",
   "keywords": ["낱말", "낱말"],
   "queries": ["영문 검색어 1", "영문 검색어 2"]
 }
-
-[내보내기 전]
-두 줄을 붙여 소리 내어 읽는다. 어색한 직역, 주어가 빠진 줄, 뜻이 흐려진 줄은 다시 쓴다.
 """
+
+
+def lean_user_prompt(recent_entries=(), day=None, slot="", pool=None):
+    """Q 형식 요청 — 최근 기록 + 문장 풀. 모델은 풀에서 고르기만 한다."""
+    base = claude_user_prompt(recent_entries, day=day, slot=slot)
+    return (base + "\n\n[문장 풀 — 이 안에서 quote_id 로 하나만 고른다. 새로 쓰지 않는다]\n"
+            + quote_pool_prompt_text(pool))
+
+
+# ---------------------------------------------------------------------------
+# M 형식(오전 「한 동작」) — 12초 세 컷, 명언 없이 오늘 할 동작만
+# ---------------------------------------------------------------------------
+# 인기 운동 채널(피지오스튜디오 12초 180만 회 등)은 한 화면에 한 생각만 담는다.
+# 우리도 오전은 문장 세 개(①상황 ②동작 ③결과)와 숫자 하나로 끝낸다.
+# 상단 고정 제목 2줄(줄당 5~9자)이 후킹을 맡고, 첫 사진은 부위 클로즈업이다.
+# ---------------------------------------------------------------------------
+M_CUT_LABELS = ("①상황", "②동작", "③결과")
+
+CLAUDE_ACTION_SYSTEM_PROMPT = """당신은 유엠스포츠(@umsportskorea) 쇼츠의 대본을 쓰는 사람이다.
+12초 세로 영상, 세 컷. 오늘 바로 따라 할 동작 하나만 다룬다. 명언·비유·설명은 없다.
+
+[이 영상]
+- ① 부위 클로즈업 사진 위에 한 문장 — "너 지금 이렇지?" 하고 자기 몸을 대입하게 만든다.
+- ② 같은 부위의 동작 사진 위에 한 문장 — 무엇을 어떻게 하는지.
+- ③ 결과 사진 위에 한 문장 — 하면 어떻게 되는지.
+- 화면 글자는 이 세 문장과 위 고정 제목 두 줄뿐이다. 인사·자기소개·면책은 없다.
+
+[상단 고정 제목 — 두 줄, 줄당 5~9자]
+- 1줄: 증상이나 상황. 예) "발목이 자꾸 접히면"
+- 2줄: 할 일과 숫자. 예) "3분만 확인해요"
+- 두 줄 모두 9자를 넘기지 않는다. 물음표로 끝내도 된다.
+
+[말투]
+- 전부 "~해요 / ~하세요"체 하나로 쓴다. ("~합니다"체, "~죠", "~거든요", "~더라고요" 금지)
+- 주어를 뺀 결과문을 쓰지 않는다. "엉덩이 힘이 빠져서예요"(X) → "발목이 버티질 못해서예요"(O)
+- 지어낸 체험담("저도 그랬는데", "해봤더니")·병원·약·수술 이야기를 넣지 않는다.
+- 진단하거나 낫는다고 약속하지 않는다.
+
+[숫자 — 하나]
+- 세 문장을 통틀어 아라비아 숫자를 정확히 하나만 쓴다. "3분", "30초", "10회" 가운데 하나.
+- 숫자는 지불할 시간을 먼저 정해 준다(인기 채널의 공통점).
+
+[주제]
+- 오전은 가벼운 스트레칭·생활 습관·장비 점검처럼 부담 없이 따라 할 수 있는 것.
+  (발목·종아리·어깨·손목·허리·발바닥, 양말·신발끈·보호대처럼 매일 쓰는 장비)
+- 최근 영상과 같은 부위를 반복하지 않는다.
+
+[절대 지킬 선]
+- """ + BANNED_WORDS_RULE + """
+- 확인하지 않은 수치·연구를 지어내지 않는다.
+
+[출력]
+아래 키를 가진 JSON 객체 하나만 출력한다. 설명·인사말·코드블록 표시를 붙이지 않는다.
+{
+  "topic": "주제 한 줄",
+  "hook": ["위 제목 1줄 (5~9자)", "위 제목 2줄 (5~9자)"],
+  "cuts": [["① 상황 한 줄 (8~16자)"], ["② 동작 한 줄 (8~16자)"], ["③ 결과 한 줄 (8~16자)"]],
+  "title": "유튜브 제목 (30자 이내)",
+  "mood": "warm_piano | epic_orchestra | quiet_grit",
+  "keywords": ["낱말", "낱말", "낱말"],
+  "queries": ["close up ① 부위 클로즈업", "② 동작 장면", "③ 결과 장면"]
+}
+
+[queries — 사진 검색어]
+3개 — 컷 ①~③ 에 하나씩 1:1. ①은 반드시 "close up"으로 시작하고 부위 명사(ankle, calf, knee,
+shoulder, wrist, foot, sock, lace, insole)를 넣는다. 한 영상은 한 장면 계열로 통일한다.
+빈 경기장·빈 의자(empty stadium, empty seats, bleachers)는 쓰지 않는다.
+"""
+
+
+def action_from_payload(data, day=None, slot=""):
+    """클로드 M 형식 JSON → 명언 항목과 같은 모양의 dict + 문제 목록(세 컷)."""
+    day = day or today_kst()
+    data = data if isinstance(data, dict) else {}
+    raw = data.get("cuts") or []
+    groups = [_claude_lines(cut) for cut in raw] if isinstance(raw, (list, tuple)) else []
+    groups = [group for group in groups if group]
+    intro = groups[0] if len(groups) > 0 else []
+    body = groups[1] if len(groups) > 1 else []
+    kill = groups[2] if len(groups) > 2 else []
+    mood = data.get("mood") if data.get("mood") in MOODS else DEFAULT_MOOD
+    hook = _claude_lines(data.get("hook") or data.get("hook_lines"))[:PINNED_TITLE_MAX_LINES]
+    title = _normalize_space(data.get("title") or "")
+    queries = [query for query in _claude_lines(data.get("queries")) if query]
+    quote = {
+        "id": "ai-action-%s-%s" % (day.strftime("%Y%m%d"), slot or "auto"),
+        "format": M_FORMAT,
+        "author": KO_WORDMARK,
+        "author_en": "",
+        "role": "",
+        "original": "",
+        "ko": _normalize_space(" ".join(intro)),
+        "intro_lines": list(intro),
+        "story": tuple(body),
+        "body_lines": [list(body)] if body else [],
+        "kill": tuple(kill),
+        "kill_lines": list(kill),
+        "context": "",
+        "hook_lines": list(hook),
+        "mood": mood,
+        "title": title or _normalize_space(" ".join(hook)),
+        "keywords": [word for word in _claude_lines(data.get("keywords")) if word][:3],
+        "queries": tuple(align_beat_queries(queries, mood=mood, beats=M_BEATS)),
+        "ai": True,
+    }
+    return quote, action_check(quote)
+
+
+def action_check(quote):
+    """M 형식(오전 한 동작) 검사 — 세 컷·한 줄·완결성·말투·숫자 하나·제목 두 줄."""
+    quote = quote or {}
+    problems = []
+    cuts = [list(quote.get("intro_lines") or []),
+            list((quote.get("body_lines") or [[]])[0] if quote.get("body_lines") else []),
+            list(quote.get("kill_lines") or quote.get("kill") or [])]
+    if any(not cut for cut in cuts):
+        problems.append("세 컷(①상황 ②동작 ③결과)이 모두 차 있어야 합니다")
+    for index, (label, lines) in enumerate(zip(M_CUT_LABELS, cuts), start=1):
+        problems.extend(_cut_line_problems(label, lines, M_LINE_CHARS, want_lines=(1,),
+                                           min_chars=M_MIN_LINE_CHARS,
+                                           require_period=(index == 3)))
+    body = _joined_lines([_normalize_space(" ".join(cut)) for cut in cuts])
+    for tone in B_BANNED_TONES:
+        if tone in body:
+            problems.append("말투가 섞였습니다('%s' 사용) — 한 편은 '~해요/~하세요'체 하나로" % tone)
+    for word in B_FAKE_EXPERIENCE:
+        if word in body:
+            problems.append("지어낸 체험담 표현이 있습니다: '%s'" % word)
+    for word in B_HOSPITAL_WORDS:
+        if word in body:
+            problems.append("병원·치료 이야기가 들어갔습니다: '%s'" % word)
+    numbers = sorted(set(B_NUMBER.findall(body)))
+    if len(numbers) != 1:
+        problems.append("숫자는 영상 전체에 정확히 1개여야 합니다(지금 %d개: %s)"
+                        % (len(numbers), ", ".join(numbers) or "없음"))
+    hook = [str(line).strip() for line in (quote.get("hook_lines") or []) if str(line).strip()]
+    if len(hook) != PINNED_TITLE_MAX_LINES:
+        problems.append("상단 고정 제목(hook)은 %d줄이어야 합니다(지금 %d줄)"
+                        % (PINNED_TITLE_MAX_LINES, len(hook)))
+    for line in hook:
+        if len(line) > PINNED_TITLE_LINE_CHARS:
+            problems.append("hook 줄이 %d자를 넘습니다: '%s' (%d자)"
+                            % (PINNED_TITLE_LINE_CHARS, line, len(line)))
+        elif len(line) < PINNED_TITLE_MIN_CHARS:
+            problems.append("hook 줄이 %d자보다 짧습니다: '%s'" % (PINNED_TITLE_MIN_CHARS, line))
+    title = _normalize_space(quote.get("title") or "")
+    if not title:
+        problems.append("title 이 비었습니다")
+    elif len(title) > 30:
+        problems.append("title 이 30자를 넘습니다: '%s'" % title)
+    queries = [str(query).strip() for query in quote.get("queries") or [] if str(query).strip()]
+    if len(queries) != len(M_BEATS):
+        problems.append("사진 검색어(queries)가 %d개가 아닙니다(지금 %d개)"
+                        % (len(M_BEATS), len(queries)))
+    problems.extend(banned_word_problems(title, cuts, hook, quote.get("keywords")))
+    return problems
+
+
+def generate_action_with_claude(recent_entries=(), day=None, slot="", timeout=CLAUDE_TIMEOUT):
+    """M 형식 대본을 클로드에게 받는다. 실패하면 None(부르는 쪽이 백업으로 간다)."""
+    key = claude_api_key()
+    if not key:
+        print("[AI-M] Skip (no ANTHROPIC_API_KEY)", flush=True)
+        return None
+    day = day or today_kst()
+    entries = list(recent_entries or ())[:CLAUDE_HISTORY_LINES]
+    messages = [{"role": "user",
+                 "content": practical_user_prompt(entries, day=day, slot=slot)}]
+    try:
+        draft = _claude_text(CLAUDE_ACTION_SYSTEM_PROMPT, messages,
+                             timeout=timeout, api_key=key)
+        quote, problems = action_from_payload(parse_claude_json(draft), day=day, slot=slot)
+    except Exception as exc:
+        print("[AI-M] 실패: " + _short_error(exc), flush=True)
+        return None
+    if problems:
+        print("[AI-M] 보정 1회: " + " / ".join(problems), flush=True)
+        messages = messages + [
+            {"role": "assistant", "content": draft},
+            {"role": "user", "content": claude_repair_prompt(problems)},
+        ]
+        try:
+            fixed = _claude_text(CLAUDE_ACTION_SYSTEM_PROMPT, messages,
+                                 timeout=timeout, api_key=key)
+            quote, problems = action_from_payload(parse_claude_json(fixed), day=day, slot=slot)
+        except Exception as exc:
+            print("[AI-M] 보정 실패: " + _short_error(exc), flush=True)
+            return None
+        if problems:
+            print("[AI-M] 보정 뒤에도 규격 위반: " + " / ".join(problems), flush=True)
+            return None
+    print("[AI-M] 작성: %s" % (quote.get("title") or ""), flush=True)
+    return quote
+
+
+ACTION_BACKUPS = (
+    {
+        "id": "m-backup-ankle-sock",
+        "format": M_FORMAT,
+        "author": KO_WORDMARK,
+        "intro_lines": ["발목이 자주 접히는 사람은"],
+        "body_lines": [["양말 바닥을 3분만 봐요."]],
+        "kill": ("미끄러우면 발목이 못 버텨요.",),
+        "kill_lines": ["미끄러우면 발목이 못 버텨요."],
+        "hook_lines": ["발목이 접히면", "3분만 확인해요"],
+        "title": "발목이 자꾸 접히면 양말 바닥부터 확인하세요",
+        "ko": "발목이 자주 접히는 사람은",
+        "mood": "warm_piano",
+        "keywords": ["발목", "양말"],
+        "queries": ("close up ankle sock foot", "close up sock sole floor",
+                    "close up shoe insole inside"),
+    },
+    {
+        "id": "m-backup-calf-30",
+        "format": M_FORMAT,
+        "author": KO_WORDMARK,
+        "intro_lines": ["오래 걸으면 종아리가"],
+        "body_lines": [["벽에 뒤꿈치를 붙여요."]],
+        "kill": ("30초만 버티면 풀려요.",),
+        "kill_lines": ["30초만 버티면 풀려요."],
+        "hook_lines": ["종아리 뻐근할 때", "벽에서 30초"],
+        "title": "오래 걸은 뒤 종아리 뻐근할 때 30초 스트레칭",
+        "ko": "오래 걸으면 종아리가",
+        "mood": "quiet_grit",
+        "keywords": ["종아리", "스트레칭"],
+        "queries": ("close up calf leg runner", "close up heel wall stretch",
+                    "close up calf stretching wall"),
+    },
+    {
+        "id": "m-backup-shoulder-door",
+        "format": M_FORMAT,
+        "author": KO_WORDMARK,
+        "intro_lines": ["하루 앉아 있으면 어깨가"],
+        "body_lines": [["문틀에 팔꿈치를 대고 서요."]],
+        "kill": ("20초만 숨 쉬면 열려요.",),
+        "kill_lines": ["20초만 숨 쉬면 열려요."],
+        "hook_lines": ["어깨가 굳을 때", "문틀에서 20초"],
+        "title": "앉아 있어 어깨가 굳을 때 문틀 스트레칭 20초",
+        "ko": "하루 앉아 있으면 어깨가",
+        "mood": "warm_piano",
+        "keywords": ["어깨", "스트레칭"],
+        "queries": ("close up shoulder neck sitting", "close up elbow doorway stretch",
+                    "close up chest stretch doorway"),
+    },
+)
+
+
+def action_backup_for(day=None, recent=()):
+    """클로드가 실패한 회차에 쓸 M 백업 대본 하나(없으면 None)."""
+    day = day or today_kst()
+    recent = {str(item) for item in (recent or ()) if item}
+    pool = [row for row in ACTION_BACKUPS if not script_banned_words(row)]
+    if not pool:
+        return None
+    start = day.toordinal() % len(pool)
+    for offset in range(len(pool)):
+        row = pool[(start + offset) % len(pool)]
+        if str(row.get("id") or "") not in recent:
+            return row
+    return pool[start]
 
 
 def lean_quote_lines(quote):
@@ -4284,19 +4891,30 @@ def lean_quote_lines(quote):
 
 
 def lean_quote_check(quote):
-    """Q 형식 대본이 화면 규격에 맞는지 본다. 문제 목록을 돌려준다(Q 는 두 컷뿐)."""
+    """Q 형식 대본 검사 — 풀 대조·두 줄·오늘의 동작·금지어.
+
+    AI 가 준 lines 가 풀과 한 글자라도 다르면 반려한다(번역·요약 금지).
+    """
     quote = quote or {}
     problems = []
+    pool = load_quote_pool()
+    entry = quote_pool_entry(quote.get("quote_id") or quote.get("id"), pool) or {}
     author = _normalize_space(quote.get("author") or "")
-    ko = _normalize_space(quote.get("ko") or "")
     lines = [str(line).strip() for line in quote.get("lines") or [] if str(line).strip()]
-    brand = _claude_lines(quote.get("brand"))
-    if not author:
-        problems.append("author 가 비었습니다")
-    if not ko:
-        problems.append("ko(명언 번역)가 비었습니다")
-    elif len(ko) > Q_QUOTE_MAX_CHARS:
-        problems.append("ko 가 %d자입니다(최대 %d자)" % (len(ko), Q_QUOTE_MAX_CHARS))
+    action = _normalize_space(quote.get("action") or "")
+    if not pool:
+        problems.append("명언 풀(assets/quote_pool_ko.json)이 없습니다")
+    elif not entry:
+        problems.append("quote_id 가 풀에 없습니다: '%s'"
+                        % (quote.get("quote_id") or quote.get("id") or ""))
+    else:
+        pool_lines = [str(line).strip() for line in entry.get("lines") or [] if str(line).strip()]
+        if lines and lines != pool_lines:
+            problems.append("lines 가 풀과 다릅니다(한 글자도 바꾸지 않는다): %s / 풀: %s"
+                            % (" / ".join(lines), " / ".join(pool_lines)))
+        pool_author = _normalize_space(entry.get("author") or "")
+        if author and pool_author and author != pool_author:
+            problems.append("author 가 풀의 인물과 다릅니다: '%s' (풀: %s)" % (author, pool_author))
     if len(lines) != Q_QUOTE_LINES:
         problems.append("lines 는 정확히 %d줄이어야 합니다(지금 %d줄)"
                         % (Q_QUOTE_LINES, len(lines)))
@@ -4306,22 +4924,29 @@ def lean_quote_check(quote):
                             % (Q_QUOTE_LINE_CHARS, line, len(line)))
         elif len(line) < 5:
             problems.append("명언 줄이 너무 짧습니다: '%s'" % line)
-    if lines and ko and _normalize_space(" ".join(lines)) != ko:
-        problems.append("lines 두 줄을 붙인 문장이 ko 와 다릅니다")
-    if len(brand) > Q_BRAND_LINES:
-        problems.append("brand 는 %d줄까지만 됩니다(지금 %d줄)" % (Q_BRAND_LINES, len(brand)))
-    for line in brand:
-        if len(line) > Q_BRAND_LINE_CHARS:
-            problems.append("brand 줄이 %d자를 넘습니다: '%s' (%d자)"
-                            % (Q_BRAND_LINE_CHARS, line, len(line)))
+    if lines:
+        joined = _normalize_space(" ".join(lines))
+        if joined.rstrip(" .!?").endswith(B_CONNECTIVE_ENDINGS):
+            problems.append("명언이 연결형으로 끝납니다(문장이 완결되지 않음): '%s'" % joined)
+    if not action:
+        problems.append("오늘의 동작(action)이 비었습니다")
+    elif not (Q_ACTION_MIN_CHARS <= len(action) <= Q_ACTION_LINE_CHARS):
+        problems.append("오늘의 동작이 %d자입니다(%d~%d자): '%s'"
+                        % (len(action), Q_ACTION_MIN_CHARS, Q_ACTION_LINE_CHARS, action))
+    elif not re.search(r"\d", action):
+        problems.append("오늘의 동작에 숫자가 없습니다(초·회·세트 하나): '%s'" % action)
+    for word in B_FAKE_EXPERIENCE:
+        if word in action or word in " ".join(lines):
+            problems.append("지어낸 체험담 표현이 있습니다: '%s'" % word)
+    for word in B_HOSPITAL_WORDS:
+        if word in action or word in " ".join(lines):
+            problems.append("병원·치료 이야기가 들어갔습니다: '%s'" % word)
     title = _normalize_space(quote.get("title") or "")
     if not title:
         problems.append("title 이 비었습니다")
     elif len(title) > 30:
         problems.append("title 이 30자를 넘습니다: '%s'" % title)
-    elif not q_title_lines({"format": Q_FORMAT, "title": title}):
-        problems.append("title 이 화면 위 두 줄에 들어가지 않습니다(20자 이내로): '%s'" % title)
-    elif ko and title == ko:
+    elif lines and title == _normalize_space(" ".join(lines)):
         problems.append("title 이 명언을 그대로 되풀이합니다: '%s'" % title)
     queries = [str(query).strip() for query in quote.get("queries") or []
                if str(query).strip()]
@@ -4333,49 +4958,60 @@ def lean_quote_check(quote):
         if any(word in low for word in EMPTY_VENUE_QUERY_WORDS):
             problems.append("빈 경기장을 부르는 검색어입니다: " + query)
     problems.extend(banned_word_problems(
-        quote.get("title"), quote.get("ko"), lines, brand,
-        quote.get("keywords"), quote.get("context"), quote.get("original")))
+        title, lines, action, quote.get("keywords"), quote.get("context"),
+        quote.get("original")))
     return problems
 
 
 def lean_quote_from_payload(data, day=None, slot="", recent_authors=(), recent_people=None):
-    """클로드가 준 JSON → Q 형식 명언 항목 + 문제 목록.
+    """클로드가 준 JSON → Q 형식 항목 + 문제 목록.
 
-    문제가 있어도 읽을 수 있는 값은 모두 채워 돌려준다(보정 요청에 쓰기 위해서).
+    문장은 풀에서 온다. 모델이 준 lines 는 풀과 맞는지 볼 뿐이고(다르면 problems),
+    화면에 올리는 값은 풀의 값으로 채운다. 모델이 고르는 것은 quote_id·동작·제목·분위기·검색어다.
     """
     day = day or today_kst()
     data = data if isinstance(data, dict) else {}
-    lines = [_normalize_space(str(line)) for line in _claude_lines(data.get("lines"))
-             if str(line).strip()]
-    ko = _normalize_space(data.get("ko") or " ".join(lines))
-    # brand 는 받지 않는다 — 브랜드 맺음말은 brand_signoff_for 가 정해 둔 문구로 붙인다.
+    pool = load_quote_pool()
+    quote_id = str(data.get("quote_id") or "").strip()
+    entry = quote_pool_entry(quote_id, pool) or {}
+    given_lines = [_normalize_space(str(line)) for line in _claude_lines(data.get("lines"))
+                   if str(line).strip()]
+    pool_lines = [_normalize_space(str(line)) for line in entry.get("lines") or []
+                  if str(line).strip()]
+    lines = pool_lines or given_lines
+    action = _normalize_space(data.get("action") or "")
     mood = data.get("mood") if data.get("mood") in MOODS else DEFAULT_MOOD
-    author = _normalize_space(data.get("author") or "")
     quote = {
-        "id": "ai-q-%s-%s" % (day.strftime("%Y%m%d"), slot or "auto"),
+        "id": quote_id or ("ai-q-%s-%s" % (day.strftime("%Y%m%d"), slot or "auto")),
+        "quote_id": quote_id,
         "format": Q_FORMAT,
-        "author": author,
-        "author_en": _normalize_space(data.get("author_en") or ""),
-        "role": "",
-        "original": _normalize_space(data.get("original") or ""),
-        "ko": ko,
+        "author": _normalize_space(entry.get("author") or data.get("author") or ""),
+        "author_en": _normalize_space(entry.get("author_en") or data.get("author_en") or ""),
+        "role": _normalize_space(entry.get("role") or ""),
+        "original": _normalize_space(entry.get("original") or data.get("original") or ""),
+        "ko": _normalize_space(" ".join(lines)),
         "lines": lines,
-        # 설명란에 남기는 출전 한 줄.
-        "context": _normalize_space(data.get("source") or ""),
+        "action": action,
+        # 설명란에 남기는 출전 한 줄 — 풀의 출처를 그대로 쓴다.
+        "context": _normalize_space(entry.get("source") or data.get("source") or ""),
         "mood": mood,
         "title": _normalize_space(data.get("title") or ""),
         "keywords": [word for word in _claude_lines(data.get("keywords")) if word][:3],
         "queries": [query for query in _claude_lines(data.get("queries")) if query],
         "ai": True,
     }
-    problems = lean_quote_check(quote)
+    problems = []
+    if given_lines and pool_lines and given_lines != pool_lines:
+        problems.append("lines 가 풀과 다릅니다(번역·요약 금지): %s"
+                        % (" / ".join(given_lines)))
+    problems.extend(lean_quote_check(quote))
     # 인물 중복은 한글 이름만이 아니라 영문 표기까지 같은 사람으로 보고 막는다.
     banned = {_person_key(name) for name in (recent_authors or ()) if str(name).strip()}
     banned |= {key for key in (recent_people or ()) if key}
     banned.discard("")
-    if banned and (_person_key(author) in banned
+    if banned and (_person_key(quote.get("author")) in banned
                    or _person_key(quote.get("author_en")) in banned):
-        problems.append("최근에 쓴 인물입니다: " + author)
+        problems.append("최근에 쓴 인물입니다: " + quote.get("author", ""))
     return quote, problems
 
 
@@ -4394,8 +5030,9 @@ def generate_lean_quote_with_claude(recent_entries=(), day=None, slot="",
         if name and name not in authors:
             authors.append(name)
     people = _entry_people(entries)
+    # 문장 풀을 프롬프트에 넣는다 — 모델은 번역하지 않고 이 안에서 고르기만 한다.
     messages = [{"role": "user",
-                 "content": claude_user_prompt(entries, day=day, slot=slot)}]
+                 "content": lean_user_prompt(entries, day=day, slot=slot)}]
     try:
         draft = _claude_text(CLAUDE_LEAN_SYSTEM_PROMPT, messages,
                              timeout=timeout, api_key=key)
@@ -4449,8 +5086,17 @@ def lean_quote_script(quote):
     mood = mood_of(quote)
     preset = MOODS[mood]
     lines = lean_quote_lines(quote)
-    brand_lines = _field_lines(quote.get("brand") or brand_signoff_for(),
-                               Q_BRAND_LINE_CHARS, Q_BRAND_LINES)
+    # ②컷은 '오늘의 동작' 한 줄이다. 정해 둔 브랜드 맺음 문구는 화면에서 빠지고
+    # 설명란(캡션)에만 남는다 — 초반 세팅(고정 6문구)은 그대로 유지된다.
+    action = _normalize_space(quote.get("action") or "")
+    signoff = brand_signoff_for()
+    if action:
+        brand_lines = _field_lines([action], Q_ACTION_LINE_CHARS, 1)
+        signoff_lines = _field_lines([signoff], Q_BRAND_LINE_CHARS, Q_BRAND_LINES)
+    else:
+        brand_lines = _field_lines(quote.get("brand") or signoff,
+                                   Q_BRAND_LINE_CHARS, Q_BRAND_LINES)
+        signoff_lines = []
     beats = beats_for({"format": Q_FORMAT})
     queries = align_beat_queries(quote.get("queries") or MOOD_QUERIES[mood],
                                  mood=mood, beats=beats)
@@ -4471,8 +5117,10 @@ def lean_quote_script(quote):
         "quote_lines": list(lines),
         "part1_lines": list(lines),
         "brand_lines": list(brand_lines),
+        "action_lines": list(brand_lines),
+        "signoff_lines": list(signoff_lines),
         "kill": _normalize_space(" ".join(brand_lines)),
-        # kill 자리에 브랜드 맺음이 온다(검사기·캡션이 같은 키를 본다).
+        # kill 자리에 '오늘의 동작'이 온다(검사기·캡션이 같은 키를 본다).
         "kill_lines": list(brand_lines),
         "part2_lines": list(brand_lines),
         "story": "",
@@ -4496,104 +5144,26 @@ def lean_quote_script(quote):
 
 # Q 형식 백업 명언 — 클로드가 대본을 못 쓴 회차에도 오전은 짧은 명언으로 나간다.
 # 실제 발언만 올렸다(창작·각색·왜곡 없음). 규격을 벗어난 항목은 테스트가 잡는다.
-LEAN_QUOTES = (
+# Q 형식 백업 — 문장 풀(assets/quote_pool_ko.json)에서 고른다. 풀은 사람이 출처까지 확인한
+# 문장만 담는다(창작·번역 없음). 풀 파일을 못 읽는 회차를 위해 손흥민 한 편만 코드에 남긴다.
+LEAN_QUOTE_FALLBACK = (
     {
-        "id": "q-ali-training",
-        "format": Q_FORMAT,
-        "author": "무하마드 알리",
-        "author_en": "Muhammad Ali",
-        "role": "프로복싱 헤비급 챔피언",
-        "original": "I hated every minute of training, but I said, don't quit. Suffer now and live the rest of your life as a champion.",
-        "ko": "훈련이 죽도록 싫었지만 그만두진 않았다.",
-        "lines": ["훈련이 죽도록 싫었지만", "그만두진 않았다."],
-        "brand": "핑계 대신 한 발 더.",
-        "context": "훈련에 관한 말",
+        "id": "ko-son-bloody-effort",
+        "author": "손흥민",
+        "author_en": "Son Heung-min",
+        "role": "축구 국가대표 주장",
+        "original": "처음부터 그 지점에서 슈팅을 잘한 게 아니다. 훈련을 정말 많이 했다. "
+                    "좋아하게 만든 위치인데 그야말로 피나는 노력일 뿐",
+        "lines": ["훈련을 정말 많이 했다.", "피나는 노력일 뿐."],
+        "action": "오늘 1세트 더 해요.",
+        "context": "토트넘 통산 100골 기념 인터뷰(2021-01-12) 보도: 데일리안 2021-01-13",
         "mood": "quiet_grit",
-        "title": "훈련이 싫어도 그만두지 않은 이유",
-        "keywords": ["훈련", "의지"],
-        "queries": ("boxer training gym dawn", "boxer shadow boxing gym"),
-    },
-    {
-        "id": "q-gretzky-shots",
-        "format": Q_FORMAT,
-        "author": "웨인 그레츠키",
-        "author_en": "Wayne Gretzky",
-        "role": "아이스하키 역대 득점 1위",
-        "original": "You miss 100% of the shots you don't take.",
-        "ko": "던지지 않은 슛은 백이면 백 안 들어간다.",
-        "lines": ["던지지 않은 슛은", "백이면 백 안 들어간다."],
-        "brand": "오늘 한 번만 더.",
-        "context": "아이스하키에 관한 말",
-        "mood": "epic_orchestra",
-        "title": "던지지 않은 슛은 들어가지 않는다",
-        "keywords": ["도전", "슛"],
-        "queries": ("ice hockey player shooting puck", "hockey player skating puck"),
-    },
-    {
-        "id": "q-jordan-failed",
-        "format": Q_FORMAT,
-        "author": "마이클 조던",
-        "author_en": "Michael Jordan",
-        "role": "NBA 우승 6회",
-        "original": "I've failed over and over and over again in my life. And that is why I succeed.",
-        "ko": "실패하고 또 실패했다. 그래서 이겼다.",
-        "lines": ["실패하고 또 실패했다.", "그래서 이겼다."],
-        "brand": "한 번 더 해보는 것.",
-        "context": "농구에 관한 말",
-        "mood": "quiet_grit",
-        "title": "실패가 이기는 방법이 된 이야기",
-        "keywords": ["실패", "재기"],
-        "queries": ("basketball player shooting court", "basketball player driving hoop"),
-    },
-    {
-        "id": "q-lombardi-getup",
-        "format": Q_FORMAT,
-        "author": "빈스 롬바르디",
-        "author_en": "Vince Lombardi",
-        "role": "미식축구 감독",
-        "original": "It's not whether you get knocked down, it's whether you get up.",
-        "ko": "쓰러졌느냐가 아니라 다시 일어나느냐.",
-        "lines": ["쓰러졌느냐가 아니라", "다시 일어나느냐."],
-        "brand": "다시 일어나면 된다.",
-        "context": "미식축구에 관한 말",
-        "mood": "epic_orchestra",
-        "title": "쓰러진 다음에 관하여",
-        "keywords": ["재기", "그릿"],
-        "queries": ("american football player practice field", "football player sprint drill"),
-    },
-    {
-        "id": "q-king-keep-playing",
-        "format": Q_FORMAT,
-        "author": "빌리 진 킹",
-        "author_en": "Billie Jean King",
-        "role": "테니스 그랜드슬램 39회 우승",
-        "original": "Champions keep playing until they get it right.",
-        "ko": "챔피언은 해낼 때까지 계속 친다.",
-        "lines": ["챔피언은 해낼 때까지", "계속 친다."],
-        "brand": "잘 될 때까지 한다.",
-        "context": "테니스에 관한 말",
-        "mood": "warm_piano",
-        "title": "될 때까지 계속 치는 것",
-        "keywords": ["반복", "연습"],
-        "queries": ("tennis player serve court", "tennis player forehand practice"),
-    },
-    {
-        "id": "q-ali-days",
-        "format": Q_FORMAT,
-        "author": "무하마드 알리",
-        "author_en": "Muhammad Ali",
-        "role": "프로복싱 헤비급 챔피언",
-        "original": "Don't count the days, make the days count.",
-        "ko": "날짜를 세지 말고, 하루를 채워라.",
-        "lines": ["날짜를 세지 말고,", "하루를 채워라."],
-        "brand": "오늘이 그 하루다.",
-        "context": "하루에 관한 말",
-        "mood": "warm_piano",
-        "title": "날짜를 세는 대신 하루를 채우는 법",
-        "keywords": ["오늘", "하루"],
-        "queries": ("runner stretching track morning", "athlete jogging trail sunrise"),
+        "title": "손흥민이 100골을 만든 방법",
+        "keywords": ["훈련", "노력"],
+        "queries": ("soccer player shooting training", "soccer player running training evening"),
     },
 )
+LEAN_QUOTES = tuple(load_quote_pool()) or LEAN_QUOTE_FALLBACK
 
 
 def lean_quote_backup_for(day=None, recent=(), recent_people=None):
@@ -4630,40 +5200,48 @@ def lean_quote_backup_for(day=None, recent=(), recent_people=None):
 # ---------------------------------------------------------------------------
 PRACTICAL_PROMPT_EXAMPLES = (
     {
-        "hook": ["일어설 때", "무릎 뚝 소리"],
-        "ko": "일어날 때 무릎에서 뚝 소리가 나요.",
-        "story": [
-            ["허벅지 앞이 굳어서 그래요."],
-            ["무릎 꿇고 30초만 미세요."],
+        "topic": "계단 오를 때 무릎 앞이 당길 때",
+        "hook": ["계단 오를 때", "무릎이 당길 때"],
+        "cuts": [
+            ["계단 오르면 무릎이", "당겨서 멈춰요."],
+            ["엉덩이 힘을 못 쓰고", "허벅지로 버텨요."],
+            ["의자에 앉아 한 발", "들고 버텨 볼게요."],
+            ["한 발로 10초만", "그대로 서 있어요."],
+            ["계단 앞에서 한 번", "이 자세로 서 봐요."],
+            ["내일은 발목에서 봐요."],
         ],
-        "kill": ["무릎이 한결 편해져요."],
-        "title": "일어날 때 무릎 소리, 이유와 동작",
-        "keywords": ["무릎", "스트레칭"],
+        "title": "계단 오를 때 무릎 당길 때, 한 발로 10초",
+        "keywords": ["무릎", "계단"],
     },
     {
+        "topic": "풋살화 끈이 자꾸 풀릴 때",
         "hook": ["풋살화 끈이", "자꾸 풀릴 때"],
-        "ko": "풋살화 끈이 자꾸 풀려요.",
-        "story": [
-            ["끈이 발등을 못 잡아서요."],
-            ["발등에서 두 바퀴 감아요."],
+        "cuts": [
+            ["풋살화 끈이 자꾸", "풀릴 때 있어요."],
+            ["끈이 발등을 못 잡고", "위로 올라가요."],
+            ["발등 위에서 끈을", "한 바퀴 더 감아요."],
+            ["남은 끈은 발목 뒤로", "10초만 당겨 묶어요."],
+            ["경기 전에 이렇게", "묶으면 안 풀려요."],
+            ["내일은 양말에서 봐요."],
         ],
-        "kill": ["끈이 안 풀려 발이 편해요."],
         "title": "풋살화 끈 안 풀리게 묶는 법",
         "keywords": ["풋살화", "신발끈"],
     },
     {
-        "hook": ["하루 앉으면", "어깨가 굳을 때"],
-        "ko": "하루 앉아 있으면 어깨가 굳어요.",
-        "story": [
-            ["팔을 앞으로만 써서 그래요."],
-            ["팔꿈치를 벽에 대고 돌아요."],
+        "topic": "하루 앉아 있어 어깨가 굳을 때",
+        "hook": ["어깨가 굳을 때", "문틀에서 20초"],
+        "cuts": [
+            ["하루 앉아 있으면", "어깨가 안 올라가요."],
+            ["팔을 앞으로 쓰면", "가슴 앞이 짧아져요."],
+            ["문틀에 팔꿈치를", "대고 앞으로 가요."],
+            ["가슴이 열릴 때까지", "20초만 숨 쉬어요."],
+            ["일어날 때마다 한 번", "문틀 앞에 서요."],
+            ["내일은 허리에서 봐요."],
         ],
-        "kill": ["어깨가 한결 가벼워져요."],
-        "title": "앉아 있으면 어깨 굳는 이유",
+        "title": "앉아 있으면 어깨 굳을 때, 문틀에서 20초",
         "keywords": ["어깨", "스트레칭"],
     },
 )
-
 
 def _example_json_text(example):
     """예시 하나를 읽기 좋은 JSON 모양으로(짧은 배열은 한 줄에)."""
@@ -4675,8 +5253,8 @@ def _example_json_text(example):
     for position, key in enumerate(keys):
         comma = "," if position < len(keys) - 1 else ""
         value = example[key]
-        if key == "story" and value:
-            lines.append('  "story": [')
+        if key in ("story", "cuts") and value:
+            lines.append('  "' + key + '": [')
             for index, group in enumerate(value):
                 tail = "," if index < len(value) - 1 else ""
                 lines.append("    " + inline(group) + tail)
@@ -4691,34 +5269,45 @@ def practical_examples_text(examples=None):
     """프롬프트에 그대로 넣는 예시 블록(예시 JSON + 컷 수)."""
     blocks = []
     for index, example in enumerate(examples or PRACTICAL_PROMPT_EXAMPLES, start=1):
-        cuts = 1 + len(example.get("story") or ()) + 1      # intro + 본론 + kill (여운 제외)
+        cuts = len(example.get("cuts") or [])
         blocks.append("[예시 %d — %d컷]\n%s" % (index, cuts, _example_json_text(example)))
     return "\n\n".join(blocks)
 
 
-CLAUDE_PRACTICAL_SYSTEM_PROMPT = """당신은 유엠스포츠(@umsportskorea) 쇼츠 대본을 쓰는 사람이다.
-15~20초 세로 영상, 4컷. 명언이 아니라 바로 써먹는 생활 속 실용 정보다.
-생활에서 겪는 불편과 스포츠 장비·경기 준비를 함께 다룬다(무릎·손목만 다루지 않는다).
+CLAUDE_PRACTICAL_SYSTEM_PROMPT = """당신은 유엠스포츠(@umsportskorea) 쇼츠의 대본을 쓰는 사람이다.
+26~30초 세로 영상, 여섯 컷. 오늘 하나를 골라 '왜 그런지'와 '어떻게 하는지'를 끝까지 알려 준다.
+운동을 처음 하는 사람도 보면서 그대로 따라 할 수 있어야 한다.
+
+[이 영상의 여섯 컷]
+① 상황  — 누구나 겪는 장면 한 문장 (두 줄, 첫 컷은 3초)
+② 왜    — 몸에서 벌어지는 일 한 문장 (두 줄). 주어를 반드시 쓴다.
+③ 무엇을 — 그래서 무엇을 하면 되는지 (두 줄)
+④ 어떻게 — 자세와 숫자. 30초, 10회, 3세트 가운데 하나만 (두 줄)
+⑤ 오늘  — 오늘 할 일 한 문장 (두 줄)
+⑥ 내일  — "내일은 어깨에서 봐요." 처럼 다음 편 예고 (한 줄)
+
+[상단 고정 제목 — 두 줄, 줄당 5~9자]
+인기 운동 채널은 화면 위 2줄로 시선을 잡는다. 1줄은 상황, 2줄은 할 일과 숫자.
+예) "달리기 끝나고"(7자) / "종아리가 굳을 때"(9자)
 
 [주제 — 이 풀 안에서만 고른다]
 생활: 일어날 때 무릎 소리 · 오래 걸으면 발바닥 · 앉아 있으면 어깨 · 아침에 허리 뻣뻣 ·
-산 내려올 때 무릎 · 휴대폰 보면 손목
+산 내려올 때 무릎 · 휴대폰 보면 손목 · 계단 오를 때 무릎
 스포츠·장비: 풋살화 끈이 안 풀리게 묶는 법 · 논슬립 양말과 보통 양말의 차이 ·
-발목 보호대를 접는 위치 · 러닝 전후 30초 루틴 · 경기 전 물 마시는 타이밍 ·
+발목 보호대를 접는 위치 · 러닝 전후 루틴 · 경기 전 물 마시는 타이밍 ·
 발등 테이핑 감는 순서 · 인솔을 갈아야 할 때 · 양말이 두꺼워 신발이 헐거울 때
 생활과 스포츠 장비를 번갈아 고르고, 최근 영상 제목과 같은 주제는 피한다.
 풀에 없는 주제를 지어내지 않고, 확인하지 않은 제품 효과·수치도 쓰지 않는다.
 
 [말투 — 이게 전부다]
-- 사실대로 담백하게 쓴다. 누구나 바로 알아듣는 한국말로 실용 정보만 짧게 전하며,
-  걱정해 주듯 권하되 가르치려 들지 않는다.
-- 할 말을 다하면 문장을 그대로 끝맺는다. "~거든요", "~더라고요" 같은 말끝을 습관처럼
-  붙여 말을 억지로 잇지 않는다. 늘린 문장은 읽는 사람이 바로 알아챈다.
-- 지어낸 체험담은 쓰지 않는다. "저는 이틀 해보니 좋아졌어요"는 AI 티가 나고 믿음을 깎는다.
-- 보고서체·교과서체 금지. "중요합니다", "~하는 것이 좋습니다", "~입니다"를 쓰지 않는다.
-- 해부학 용어는 한 번만, 영어 괄호 없이. 어려운 말보다 입에 붙는 말.
-- 명언·속담을 빌리지 않는다. 생활에서 본 장면으로 말한다.
-- 첫 문장은 상황부터 던진다. "일어날 때 무릎에서 뚝 소리가 나요."
+- 한 편 안에서 말투를 섞지 않는다. 전부 "~해요 / ~하세요"체로 쓴다.
+  ("~합니다"체, "~죠"체, "~거든요", "~더라고요"를 섞지 않는다.)
+- 각 컷은 앞 컷의 마지막 말을 받아 시작한다. 컷만 따로 읽어도 말이 되게 쓴다.
+- 주어를 뺀 결과문을 쓰지 않는다. "엉덩이 힘이 빠져서예요"(X) → "계단에서 엉덩이 힘을
+  못 써서 그래요"(O)
+- 지어낸 체험담·연구·수치를 쓰지 않는다("저도 그랬는데", "해봤더니" 금지).
+- 병원·약·수술 이야기를 넣지 않는다. 진단하거나 낫는다고 약속하지 않는다.
+- 가르치려 들지 않는다. 옆에서 같이 해 주는 사람처럼 담백하게 쓴다.
 
 [이 말투로 쓴 완성 대본 3편]
 주제만 다를 뿐 말투·호흡·구성이 기준이다. 주제는 베끼지 말고 다른 상황을 고른다.
@@ -4726,35 +5315,36 @@ CLAUDE_PRACTICAL_SYSTEM_PROMPT = """당신은 유엠스포츠(@umsportskorea) �
 """ + practical_examples_text() + """
 
 [규격 — 화면에 그대로 올라간다]
-- hook: 정확히 2줄, 각 5~12자. 1줄은 상황, 2줄은 그 상황의 꼬리. 두 줄을 붙여 읽으면 한 문장.
-  "~보는 영상", "~할 때 보는" 같은 번역투 제목은 쓰지 않는다.
-- ko: 첫 컷(상황) 자막 한 줄, 20자 이내. 짧은 한 문장으로 끝낸다.
-- story: 정확히 2묶음, 묶음마다 1줄, 한 줄 12~15자. 첫 묶음은 이유, 둘째 묶음은 동작.
-- kill: 1줄(길어도 2줄), 한 줄 12~16자. 오늘 해볼 행동과 그 뒤에 달라지는 점을 담백하게.
-- title: 30자 이내.
-- 응원 문구·아울트로("당신의 도전을 응원합니다" 같은 말)는 쓰지 않는다. 화면은 kill 로 끝난다.
+- cut1~cut6: ①~⑤는 정확히 두 줄, ⑥은 한 줄. 한 줄 8~12자(공백 포함), 두 줄 합 24자 이하.
+  두 줄을 붙이면 한 문장이 되고, 그 문장은 마침표로 끝까지 맺는다
+  ("~때", "~면", "~고", "~서"로 끝나면 안 된다).
+- 숫자는 영상 전체에서 정확히 하나. "30초" 또는 "10회" 또는 "3세트" 하나뿐이다
+  (두 개 이상이면 반려되고, 하나도 없으면 반려된다).
+- title: 30자 이내. 부위 + 상황 + 동작이 드러나게. 예) "계단 오를 때 무릎 당길 때, 한 발로 10초"
+- 응원 문구·아울트로("당신의 도전을 응원합니다" 같은 말)는 쓰지 않는다.
+- 상단 제목(hook)은 정확히 두 줄, 줄당 5~9자. 첫 화면에서 이 두 줄이 후킹을 맡는다.
 
 [절대 지킬 선]
 - """ + BANNED_WORDS_RULE + """
 - 확인하지 않은 수치·연구·사례를 지어내지 않는다. 진단하거나 낫는다고 약속하지 않는다.
-- 병원·치료·수술 이야기는 넣지 않는다(매 편 같은 면책 문구가 붙지 않게 한다).
 
 [출력]
 아래 키를 가진 JSON 객체 하나만 출력한다. 설명·인사말·코드블록 표시를 붙이지 않는다.
 {
   "topic": "주제 한 줄",
-  "ko": "첫 컷 상황 자막 한 줄 (20자 이내)",
-  "hook": ["상단 고정 제목 1줄 (5~12자)", "상단 고정 제목 2줄 (5~12자)"],
-  "story": [["본론 1컷 — 이유 한 줄 (12~15자)"], ["본론 2컷 — 동작 한 줄 (12~15자)"]],
-  "kill": ["오늘 할 행동 한 줄 (12~16자)"],
+  "hook": ["위 제목 1줄 (5~9자)", "위 제목 2줄 (5~9자)"],
+  "cuts": [["① 첫 줄", "① 둘째 줄"], ["② 첫 줄", "② 둘째 줄"], ["③ 첫 줄", "③ 둘째 줄"],
+           ["④ 첫 줄", "④ 둘째 줄"], ["⑤ 첫 줄", "⑤ 둘째 줄"], ["⑥ 한 줄"]],
   "title": "유튜브·릴스 제목 (30자 이내)",
   "mood": "warm_piano | epic_orchestra | quiet_grit",
   "keywords": ["핵심 낱말", "핵심 낱말", "핵심 낱말"],
-  "queries": ["영문 검색어", "영문 검색어", "영문 검색어", "영문 검색어", "영문 검색어"]
+  "queries": ["영문 검색어 1", "2", "3", "4", "5", "6"]
 }
 
 [queries — 사진 검색어]
-5개(intro · 본론 1 · 본론 2 · kill · linger). 한 영상은 한 장면 계열(짐·집 안·길거리·트랙)로 통일한다.
+6개 — 컷 ①~⑥ 에 하나씩 1:1. 첫 검색어(①)는 반드시 "close up"으로 시작하고 부위 명사
+(knee, calf, ankle, shoulder, wrist, back, sock, lace)를 넣는다 — 첫 프레임이 부위 클로즈업이어야 한다.
+한 영상은 한 장면 계열(짐·집 안·길거리·트랙)로 통일한다.
 사람이 실제로 동작하는 장면이 나오는 흔한 영문 3~5단어를 쓴다.
 빈 경기장·빈 의자·빈 관중석(empty stadium, empty seats, bleachers, vacant arena)이
 나오는 검색어는 쓰지 않는다.
@@ -4765,20 +5355,42 @@ CLAUDE_PRACTICAL_SYSTEM_PROMPT = """당신은 유엠스포츠(@umsportskorea) �
 
 
 def practical_from_payload(data, day=None, slot=""):
-    """클로드 B 형식 JSON → 명언 항목과 같은 모양의 dict + 문제 목록."""
+    """클로드 B 형식 JSON → 명언 항목과 같은 모양의 dict + 문제 목록.
+
+    2026-12-16 개편: 6컷(cuts)으로 받는다. cuts[0] 이 ①상황(두 줄), cuts[1:5] 가 ②~⑤,
+    cuts[5] 가 ⑥내일 예고(한 줄)다. 예전 payload(ko·story·kill)도 같은 모양으로 옮긴다.
+    """
     day = day or today_kst()
     data = data if isinstance(data, dict) else {}
-    ko = _normalize_space(data.get("ko") or data.get("hook") or "")
-    body_groups = _claude_groups(data.get("story") or data.get("body"))
-    story = [line for group in body_groups for line in group]
-    kill = _claude_lines(data.get("kill"))
+    raw_cuts = data.get("cuts")
+    groups = []
+    if isinstance(raw_cuts, (list, tuple)) and raw_cuts:
+        groups = [_claude_lines(cut) for cut in raw_cuts]
+    elif data.get("intro_lines") or data.get("body_lines"):
+        # 백업 대본(사람이 쓴 6컷)은 컷별 키로 들어 있다 — 그대로 6컷으로 옮긴다.
+        groups = [_claude_lines(data.get("intro_lines"))]
+        groups.extend([_claude_lines(group) for group in data.get("body_lines") or []])
+        groups.append(_claude_lines(data.get("kill")))
+    else:
+        ko = _normalize_space(data.get("ko") or "")
+        if ko:
+            groups.append(_claude_lines(ko))
+        groups.extend(_claude_groups(data.get("story") or data.get("body")))
+        kill = _claude_lines(data.get("kill"))
+        if kill:
+            groups.append(kill)
+    groups = [group for group in groups if group]
+    intro = groups[0] if groups else []
+    bodies = [list(group) for group in groups[1:5]]
+    kill = groups[5] if len(groups) > 5 else []
     mood = data.get("mood") if data.get("mood") in MOODS else DEFAULT_MOOD
     title = _normalize_space(data.get("title") or "")
     queries = [query for query in _claude_lines(data.get("queries")) if query]
     keywords = [word for word in _claude_lines(data.get("keywords")) if word][:4]
+    # 상단 고정 제목 두 줄(줄당 5~9자) — 첫 화면 후킹을 맡는다(벤치마킹 §5).
     hook = _claude_lines(data.get("hook") or data.get("hook_lines")
                          or data.get("pinned_title"))[:PINNED_TITLE_MAX_LINES]
-    beats = beats_for({"format": "B", "body_lines": body_groups})
+    beats = beats_for({"format": "B", "body_lines": bodies})
     quote = {
         "id": "ai-practical-%s-%s" % (day.strftime("%Y%m%d"), slot or "auto"),
         "format": "B",
@@ -4786,9 +5398,10 @@ def practical_from_payload(data, day=None, slot=""):
         "author_en": "",
         "role": "",
         "original": "",
-        "ko": ko,
-        "story": tuple(story),
-        "body_lines": [list(group) for group in body_groups],
+        "ko": _normalize_space(" ".join(intro)),
+        "intro_lines": list(intro),
+        "story": tuple(line for group in bodies for line in group),
+        "body_lines": [list(group) for group in bodies],
         "kill": tuple(kill),
         "context": "",
         "hook_lines": list(hook),
@@ -4796,7 +5409,7 @@ def practical_from_payload(data, day=None, slot=""):
         "pose": _normalize_space(data.get("pose") or ""),
         "muscles": _normalize_space(data.get("muscles") or ""),
         "mood": mood,
-        "title": title or _normalize_space(" ".join(kill or story[:2])),
+        "title": title or _normalize_space(kill[0] if kill else ""),
         "keywords": keywords,
         "themes": [],
         "queries": tuple(align_beat_queries(queries, mood=mood, beats=beats)),
@@ -4872,9 +5485,9 @@ def slot_format(slot_key):
     SHORTS_FORMAT 환경변수(A/B/Q)로 강제할 수 있다(수동 실행·점검용).
     """
     forced = str(os.environ.get("SHORTS_FORMAT") or "").strip().upper()
-    if forced in ("A", "B", Q_FORMAT):
+    if forced in ("A", "B", Q_FORMAT, M_FORMAT):
         return forced
-    return Q_FORMAT if str(slot_key or "").strip() == "morning" else B_FORMAT
+    return M_FORMAT if str(slot_key or "").strip() == "morning" else B_FORMAT
 
 
 # ---------------------------------------------------------------------------
@@ -4883,167 +5496,109 @@ def slot_format(slot_key):
 # ---------------------------------------------------------------------------
 PRACTICAL_BACKUPS = (
     {
-        "id": "b-backup-waist",
+        "id": "b-backup-stairs",
         "format": "B",
         "author": KO_WORDMARK,
-        "ko": "아침에 허리가 뻣뻣해요.",
-        "hook_lines": ["아침에 허리", "뻣뻣할 때"],
+        "ko": "계단 오르면 무릎이 당겨서 멈춰요.",
+        "intro_lines": ["계단 오르면 무릎이", "당겨서 멈춰요."],
+        "hook_lines": ["계단 오를 때", "무릎이 당길 때"],
         "body_lines": [
-            ["밤새 등이 굽은 채 잤어요."],
-            ["무릎 밑에 수건 받쳐요."],
+            ["엉덩이 힘을 못 쓰고", "허벅지로 버텨요."],
+            ["의자에 앉아 한 발", "들고 버텨 볼게요."],
+            ["한 발로 10초만", "그대로 서 있어요."],
+            ["계단 앞에서 한 번", "이 자세로 서 봐요."],
         ],
-        "kill": ("아침이 한결 가벼워져요.",),
-        "title": "아침에 허리 뻣뻣할 때 30초",
+        "kill": ("내일은 발목에서 봐요.",),
+        "title": "계단 오를 때 무릎 당길 때, 한 발로 10초",
         "mood": "warm_piano",
-        "keywords": ["허리", "수면"],
-        "queries": ("athlete lying floor stretching", "athlete stretching mat",
-                    "athlete back stretch floor", "athlete gym stretching",
-                    "runner morning stretching"),
+        "keywords": ["무릎", "계단"],
+        "queries": ("close up knee leg stairs", "person sitting chair leg raise",
+                    "person standing balance exercise", "person doing leg exercise indoor",
+                    "person walking up stairs outdoor", "person stretching morning room"),
     },
     {
-        "id": "b-backup-downhill",
+        "id": "b-backup-calf",
         "format": "B",
         "author": KO_WORDMARK,
-        "ko": "산 내려올 때 무릎이 시큰해요.",
-        "hook_lines": ["산 내려올 때", "무릎 시큰할 때"],
+        "ko": "달리기 끝나면 종아리가 돌처럼 굳어요.",
+        "intro_lines": ["달리기 끝나면 종아리가", "돌처럼 굳어요."],
+        "hook_lines": ["달리기 끝나고", "종아리가 굳을 때"],
         "body_lines": [
-            ["발이 먼저 닿아서 그래요."],
-            ["보폭을 절반으로 줄여요."],
+            ["바로 앉으면 종아리가", "수축한 채 굳어요."],
+            ["먼저 벽을 짚고", "종아리를 늘여요."],
+            ["뒤꿈치를 붙이고", "30초만 버텨요."],
+            ["달리기 뒤엔 앉지 말고", "벽부터 짚어요."],
         ],
-        "kill": ("무릎이 한결 편해져요.",),
-        "title": "산 내려올 때 무릎 아픈 이유",
+        "kill": ("내일은 어깨에서 봐요.",),
+        "title": "달리기 후 종아리 굳을 때, 벽 짚고 30초",
         "mood": "quiet_grit",
-        "keywords": ["등산", "무릎"],
-        "queries": ("trail runner downhill path", "athlete descending trail",
-                    "athlete steps rocks trail", "hiker mountain path walking",
-                    "runner forest trail morning"),
+        "keywords": ["종아리", "스트레칭"],
+        "queries": ("close up calf leg runner", "runner sitting after run track",
+                    "athlete calf stretch wall", "runner heel stretch pavement",
+                    "runner cooling down stretch", "athlete stretching arms wall"),
     },
     {
-        "id": "b-backup-wrist",
+        "id": "b-backup-shoulder",
         "format": "B",
         "author": KO_WORDMARK,
-        "ko": "휴대폰 보면 손목이 뻐근해요.",
-        "hook_lines": ["휴대폰 보면", "손목 뻐근할 때"],
+        "ko": "하루 앉아 있으면 어깨가 안 올라가요.",
+        "intro_lines": ["하루 앉아 있으면", "어깨가 안 올라가요."],
+        "hook_lines": ["어깨가 굳을 때", "문틀에서 20초"],
         "body_lines": [
-            ["엄지를 끝까지 펴서 그래요."],
-            ["엄지를 접고 받쳐 보세요."],
+            ["팔을 앞으로 쓰면", "가슴 앞이 짧아져요."],
+            ["문틀에 팔꿈치를", "대고 앞으로 가요."],
+            ["가슴이 열릴 때까지", "20초만 숨 쉬어요."],
+            ["일어날 때마다 한 번", "문틀 앞에 서요."],
         ],
-        "kill": ("손목이 한결 가벼워져요.",),
-        "title": "휴대폰 보면 손목 아픈 이유",
+        "kill": ("내일은 허리에서 봐요.",),
+        "title": "앉아 있으면 어깨 굳을 때, 문틀에서 20초",
         "mood": "warm_piano",
-        "keywords": ["손목", "휴대폰"],
-        "queries": ("athlete hand grip training", "athlete fingers stretching",
-                    "athlete wrist stretch", "athlete stretching arm wall",
-                    "athlete training indoors"),
+        "keywords": ["어깨", "가슴"],
+        "queries": ("close up shoulder neck sitting", "person typing desk close up",
+                    "person stretching chest doorway", "person breathing stretch indoor",
+                    "person standing doorway stretch", "person lying floor stretching"),
     },
-    # --- 실전 스포츠·장비 주제(2026-12-15 민규님 "무릎/손목만 있냐" 지적 뒤 확장) ---
+    {
+        "id": "b-backup-morning-back",
+        "format": "B",
+        "author": KO_WORDMARK,
+        "ko": "아침에 일어나면 허리가 굽어서 안 펴져요.",
+        "intro_lines": ["아침에 일어나면 허리가", "굽어서 안 펴져요."],
+        "hook_lines": ["아침에 허리가", "뻣뻣할 때"],
+        "body_lines": [
+            ["밤새 옆으로 자면", "허리가 굳어 있어요."],
+            ["누워서 무릎을 세우고", "허리를 붙여요."],
+            ["숨을 내쉬며 5번만", "허리를 눌러요."],
+            ["일어나기 전에 한 번", "이 동작을 해 봐요."],
+        ],
+        "kill": ("내일은 손목에서 봐요.",),
+        "title": "아침에 허리 뻣뻣할 때, 누워서 5번",
+        "mood": "warm_piano",
+        "keywords": ["허리", "아침"],
+        "queries": ("close up lower back lying", "person sleeping side bed",
+                    "person lying floor knees bent", "person breathing floor exercise",
+                    "person getting up bed morning", "person wrist stretch indoor"),
+    },
     {
         "id": "b-backup-futsal-lace",
         "format": "B",
         "author": KO_WORDMARK,
-        "ko": "풋살화 끈이 자꾸 풀려요.",
+        "ko": "풋살화 끈이 뛰다 보면 자꾸 풀려요.",
+        "intro_lines": ["풋살화 끈이 자꾸", "풀릴 때 있어요."],
         "hook_lines": ["풋살화 끈이", "자꾸 풀릴 때"],
         "body_lines": [
-            ["끈이 발등을 못 잡아서요."],
-            ["발등에서 두 바퀴 감아요."],
+            ["끈이 발등을 못 잡고", "위로 올라가요."],
+            ["발등 위에서 끈을", "한 바퀴 더 감아요."],
+            ["남은 끈은 발목 뒤로", "10초만 당겨 묶어요."],
+            ["경기 전에 이렇게", "묶으면 안 풀려요."],
         ],
-        "kill": ("끈이 안 풀려 발이 편해요.",),
+        "kill": ("내일은 양말에서 봐요.",),
         "title": "풋살화 끈 안 풀리게 묶는 법",
         "mood": "quiet_grit",
         "keywords": ["풋살화", "신발끈"],
-        "queries": ("soccer player tying cleats", "soccer player lacing boots",
+        "queries": ("close up soccer cleats laces", "soccer player lacing boots close up",
                     "futsal player indoor court", "soccer player boots close up",
-                    "futsal player dribbling indoor"),
-    },
-    {
-        "id": "b-backup-nonslip-socks",
-        "format": "B",
-        "author": KO_WORDMARK,
-        "ko": "양말이 신발 안에서 미끄러워요.",
-        "hook_lines": ["양말이 자꾸", "미끄러질 때"],
-        "body_lines": [
-            ["보통 양말은 발이 놀아요."],
-            ["바닥에 붙는 양말을 신어요."],
-        ],
-        "kill": ("발이 안 미끄러져 편해요.",),
-        "title": "논슬립 양말, 보통 양말과 뭐가 다를까",
-        "mood": "warm_piano",
-        "keywords": ["논슬립", "양말"],
-        "queries": ("soccer player socks shin guards", "runner putting on socks",
-                    "futsal player indoor court socks", "athlete tying shoes locker",
-                    "soccer player feet close up"),
-    },
-    {
-        "id": "b-backup-ankle-brace",
-        "format": "B",
-        "author": KO_WORDMARK,
-        "ko": "발목 보호대가 자꾸 내려와요.",
-        "hook_lines": ["발목 보호대", "자꾸 내려올 때"],
-        "body_lines": [
-            ["발목뼈 위로 올려 접어요."],
-            ["복사뼈 아래를 감싸요."],
-        ],
-        "kill": ("발목이 흔들리지 않아요.",),
-        "title": "발목 보호대 올바르게 접는 위치",
-        "mood": "quiet_grit",
-        "keywords": ["발목", "보호대"],
-        "queries": ("athlete ankle brace running", "runner ankle support trail",
-                    "athlete ankle wrap close up", "basketball player ankle brace",
-                    "runner tying trail shoes"),
-    },
-    {
-        "id": "b-backup-run-warmup",
-        "format": "B",
-        "author": KO_WORDMARK,
-        "ko": "러닝 전에 몸이 굳어 있어요.",
-        "hook_lines": ["러닝 전에", "몸이 굳을 때"],
-        "body_lines": [
-            ["아침엔 관절이 덜 풀려요."],
-            ["제자리 걷기 30초면 돼요."],
-        ],
-        "kill": ("첫 1km가 가벼워져요.",),
-        "title": "러닝 전후 30초 루틴",
-        "mood": "warm_piano",
-        "keywords": ["러닝", "준비운동"],
-        "queries": ("runner stretching warm up track", "runner dynamic stretching park",
-                    "runner jogging in place", "runner cooling down stretch",
-                    "runner putting on running shoes"),
-    },
-    {
-        "id": "b-backup-pre-water",
-        "format": "B",
-        "author": KO_WORDMARK,
-        "ko": "경기 전에 물을 언제 마실까요.",
-        "hook_lines": ["경기 전 물", "언제 마실까"],
-        "body_lines": [
-            ["한꺼번에 마시면 배가 차요."],
-            ["시작 전 한 컵만 마셔요."],
-        ],
-        "kill": ("후반에 다리가 안 무거워요.",),
-        "title": "경기 전 물 마시는 타이밍",
-        "mood": "epic_orchestra",
-        "keywords": ["수분", "경기준비"],
-        "queries": ("athlete drinking water bottle", "runner drinking water track",
-                    "soccer player water break", "basketball player drinking sideline",
-                    "athlete water bottle gym"),
-    },
-    {
-        "id": "b-backup-taping",
-        "format": "B",
-        "author": KO_WORDMARK,
-        "ko": "발등 테이핑이 자꾸 풀려요.",
-        "hook_lines": ["발등 테이핑", "자꾸 풀릴 때"],
-        "body_lines": [
-            ["발목에서 발등으로 감아요."],
-            ["끝은 발가락 쪽에 붙여요."],
-        ],
-        "kill": ("테이프가 하루 종일 붙어요.",),
-        "title": "발등 테이핑 감는 순서",
-        "mood": "quiet_grit",
-        "keywords": ["테이핑", "발등"],
-        "queries": ("athlete ankle taping", "sports trainer taping ankle",
-                    "runner ankle tape close up", "physio taping athlete foot",
-                    "athlete wrapping ankle"),
+                    "futsal player dribbling indoor", "soccer player socks shin guards"),
     },
 )
 
@@ -5846,11 +6401,12 @@ def log_script_cuts(script, total=None):
 
 
 def publish_check(video_path, script_path, timeout=300):
-    """발행 직전 검사기(check_short.py)를 경고 모드로 돌린다(기준 v2 [4], REPORT 3-2).
+    """발행 직전 검사기(check_short.py)를 돌린다 — 불합격이면 업로드를 막는다.
 
-    저장소 scripts/check_short.py 가 있으면 만든 영상·대본 json 을 검사한다.
-    불합격이어도 이번 발행을 막지 않는다 — 2주 로그로 오탐을 본 뒤 차단(종료코드 1)으로 바꾼다.
-    검사기가 없거나 실행에 실패하면 로그만 남기고 그대로 진행한다.
+    2026-12-16 개편: 경고 모드(|| true)를 없앴다. 12-15 08:31 편은 지어낸 체험담과
+    '병원에 가 보세요'가 들어간 채 검사를 통과해 발행됐고, 나중에 지워졌다.
+    이제 검사기 종료 코드가 0이 아니면(불합격) 업로드하지 않는다.
+    검사기가 없거나 실행 자체가 실패하면(파일 없음·ffmpeg 없음) 로그만 남기고 진행한다.
     """
     if os.environ.get("SHORTS_SKIP_PUBLISH_CHECK", "").strip().lower() in ("1", "true", "yes"):
         print("[Check] 건너뜀 (SHORTS_SKIP_PUBLISH_CHECK=1)", flush=True)
@@ -5871,24 +6427,34 @@ def publish_check(video_path, script_path, timeout=300):
         print("[Check] 검사기 실행 실패(발행은 계속합니다): " + _short_error(exc), flush=True)
         return None
     lines = [line for line in (result.stdout or "").splitlines() if line.strip()]
-    for line in lines[-12:]:
+    for line in lines[-14:]:
         print("[Check] " + line, flush=True)
-    print("[Check] 종료 코드 %d · 리포트 %s (경고 모드 — 이번 발행을 막지 않습니다)"
-          % (result.returncode, report), flush=True)
-    return report
+    if result.returncode == 0:
+        print("[Check] 통과 · 리포트 %s" % report, flush=True)
+        return report
+    if result.returncode != 1:      # 2 = 검사기 사용법/파일 오류 — 검사 자체를 못 한 경우
+        print("[Check] 검사를 마치지 못했습니다(종료 코드 %d) — 이번 발행은 그대로 진행합니다: %s"
+              % (result.returncode, report), flush=True)
+        return None
+    print("[Check] 불합격 · 리포트 %s — 이번 회차는 발행하지 않습니다" % report, flush=True)
+    return False
 
 
 def render(script, out_path, workdir, total=None, bgm=None,
-           bgm_volume=DEFAULT_BGM_VOLUME, photos=None, preview=None):
-    """명언 하나를 이 대본의 컷 수(6~7컷) 세로 영상으로 만든다(나레이션 없음, BGM만).
+           bgm_volume=DEFAULT_BGM_VOLUME, photos=None, preview=None,
+           clip_dir=None, clip=None, clip_beat=None):
+    """대본 하나를 그 컷 수(2~7컷)의 세로 영상으로 만든다(나레이션 없음, BGM만).
 
-    배경은 사진 세 장(intro · 본론 전체 · kill/linger)만 쓴다. 자막 컷이 6~7개로
-    나뉘어도 같은 사진 위에서 줌이 이어지고 글자만 바뀌는 것처럼 보인다.
+    배경 사진은 컷마다 한 장(1:1)이다 — 자막이 말하는 장면과 사진이 어긋나지 않는다.
     """
     beats = beats_for(script)
     fmt = script_format(script)
     weights = beat_weights(beats, fmt)
     total = total or round(sum(weights), 3)
+    # 움직이는 클립이 있는 컷 — 사진 대신 영상으로 깐다.
+    clips_map = clip_map_for(script, clip_dir=clip_dir, single=clip, beat=clip_beat)
+    script["clips"] = clips_map
+    script["clip_beats"] = [name for name in beats if name in clips_map]
     build_lines = script.get("build_lines") or []
     kill_lines = script.get("kill_lines") or []
     if fmt == Q_FORMAT:
@@ -5898,17 +6464,23 @@ def render(script, out_path, workdir, total=None, bgm=None,
         raise ValueError("화면 문구가 비어 있습니다")
 
     tone = dict(script.get("tone") or {})
-    photos = fill_act_photos(photos if photos is not None else prepare_act_photos(script))
-    script["images"] = [photo for photo in photos if photo]
     seconds = act_seconds(total, weights)
     segments = photo_segments(beats)
+    clip_beats = set(script.get("clip_beats") or [])
+    # 움직이는 클립이 있는 컷은 사진을 받아 오지 않는다.
+    if photos is None and all(beats[start] in clip_beats for _, start, _ in segments):
+        photos = []
+    else:
+        photos = photos if photos is not None else prepare_act_photos(script)
+        photos = fill_act_photos(photos)
+    script["images"] = [photo for photo in photos if photo]
     segment_lengths = segment_seconds(seconds, segments)
     durations = clip_durations(segment_lengths)
     gradient = None
     if fmt != B_FORMAT:      # B 형식은 사진을 그대로 보여 준다(자막은 자기 검정 박스 위에).
         try:
             top_alpha, top_fade, bottom_alpha, bottom_start = (
-                Q_GRADIENT if fmt == Q_FORMAT else (70, 0.16, 215, 0.40))
+                Q_GRADIENT if fmt in (Q_FORMAT, M_FORMAT) else (70, 0.16, 215, 0.40))
             gradient = make_gradient(os.path.join(workdir, "gradient.png"),
                                      strength=float(tone.get("vignette", 1.0)),
                                      top_alpha=top_alpha, top_fade=top_fade,
@@ -5916,7 +6488,7 @@ def render(script, out_path, workdir, total=None, bgm=None,
                                      bottom_start=bottom_start)
         except Exception as exc:
             print("[Render] 그라데이션 생략: " + _short_error(exc))
-    full_frame = fmt == Q_FORMAT      # Q 형식은 화면을 사진으로 가득 채운다
+    full_frame = fmt in (Q_FORMAT, M_FORMAT)      # Q·M 형식은 화면을 사진/클립으로 가득 채운다
 
     print("[1/4] 배경 사진 %d장 · 자막 %d컷 (%.0fs: %s)" % (
         len(segments), len(beats), total,
@@ -5924,15 +6496,30 @@ def render(script, out_path, workdir, total=None, bgm=None,
                    for (slot, _, _), length in zip(segments, segment_lengths))))
     base_zoom = float(tone.get("zoom", 0.07) or 0.07)
     clips = []
+    fallback_local = None      # 이미 받아 둔 사진 — 내려받기가 실패한 컷은 이 사진으로 채운다(검정 배경 금지)
     for index, duration in enumerate(durations):
         clip = os.path.join(workdir, "clip_%02d.mp4" % index)
         _, start, end = segments[index]
+        beat_name = beats[start]
+        moving = (script.get("clips") or {}).get(beat_name)
+        if moving:
+            # 움직이는 클립(Veo 등) — 정지 사진보다 먼저 쓴다.
+            print("      [Clip] %s ← %s" % (beat_name, os.path.basename(moving)), flush=True)
+            render_clip_backdrop(moving, duration, clip, gradient=gradient,
+                                 grade=tone, full_frame=full_frame)
+            clips.append(clip)
+            continue
         photo = beat_photo(photos, beats[start])
         local = None
         if photo:
             local = resolve_local_image(photo.get("url"))
             if local is None and photo.get("url"):
                 local = download(photo["url"], os.path.join(workdir, "photo_%02d.jpg" % index))
+        if local:
+            fallback_local = fallback_local or local
+        elif fallback_local:
+            local = fallback_local
+            print("      사진 파일을 받지 못해 다른 컷 사진으로 채웁니다 — %s" % beat_name, flush=True)
         render_backdrop(local, duration, clip, gradient=gradient,
                         zoom=base_zoom * _segment_zoom(beats, start, end),
                         grade=tone, full_frame=full_frame)
@@ -5990,10 +6577,13 @@ def build_parser():
                         help="오늘 이미 올렸어도 다시 만들고 올린다")
     parser.add_argument("--slot", choices=[slot[0] for slot in PUBLISH_SLOTS],
                         help="수동 실행에서 기록할 슬롯을 직접 고른다 (기본: 지금 문을 연 슬롯)")
-    parser.add_argument("--format", choices=["auto", "Q", "A", "B"], default="auto",
-                        help="대본 형식: auto=슬롯별(오전 Q 짧은 명언·저녁 B 실용 정보)")
+    parser.add_argument("--format", choices=["auto", "M", "Q", "A", "B"], default="auto",
+                        help="대본 형식: auto=슬롯별(오전 M 한 동작 12초·저녁 B 오늘의 한 동작 6컷)")
     parser.add_argument("--no-ai", action="store_true",
                         help="클로드 API 로 새로 쓰지 않고 백업 명언 풀에서 고른다")
+    parser.add_argument("--clip-dir", help="움직이는 클립 폴더 (기본: assets/clips)")
+    parser.add_argument("--clip", help="동작 컷 하나에 쓸 mp4 클립 경로")
+    parser.add_argument("--clip-beat", help="그 클립을 깔 컷 이름 (기본: body_3)")
     parser.add_argument("--reels", action="store_true",
                         help="also publish the same MP4 as an Instagram Reel "
                              "(needs IG_UMSPORTS_USER_ID / IG_UMSPORTS_ACCESS_TOKEN)")
@@ -6012,6 +6602,17 @@ def _fallback_quote(args):
         recent=recent_quote_ids(args.quote_state),
         recent_authors=recent_authors(args.quote_state),
         recent_moods=recent_moods(args.quote_state)))
+
+
+def _action_fallback(args):
+    """M 형식(오전 한 동작) 백업 — 클로드가 못 쓴 회차에도 같은 형식으로 채운다."""
+    backup = action_backup_for(recent=recent_quote_ids(args.quote_state))
+    if backup:
+        print("[AI-M] 폴백: M 백업 대본 '%s'"
+              % _normalize_space(backup.get("title") or ""), flush=True)
+        return quote_script(backup)
+    print("[AI-M] 폴백: 쓸 백업 대본이 없습니다", flush=True)
+    return None
 
 
 def _lean_fallback(args):
@@ -6069,6 +6670,12 @@ def _chosen_script(args, slot=None):
         fmt = slot_format(slot[0] if slot else "")
     print("[Format] %s 형식 (%s)" % (fmt, FORMAT_LABELS.get(fmt, "명언")), flush=True)
     if not getattr(args, "no_ai", False):
+        if fmt == M_FORMAT:
+            quote = generate_action_with_claude(
+                recent_rows(args.quote_state), slot=slot[0] if slot else "")
+            if quote:
+                return quote_script(quote)
+            return _action_fallback(args)
         if fmt == Q_FORMAT:
             quote = generate_lean_quote_with_claude(
                 recent_rows(args.quote_state), slot=slot[0] if slot else "")
@@ -6087,6 +6694,8 @@ def _chosen_script(args, slot=None):
             return quote_script(quote)
         print("[AI] 폴백: 백업 명언 풀에서 고릅니다", flush=True)
         return _fallback_quote(args)
+    if fmt == M_FORMAT:
+        return _action_fallback(args)
     if fmt == Q_FORMAT:
         return _lean_fallback(args)
     if fmt == "B":
@@ -6185,7 +6794,8 @@ def main(argv=None):
     workdir = args.work_dir or tempfile.mkdtemp(prefix="short_")
     os.makedirs(workdir, exist_ok=True)
     render(script, out_path, workdir, total=total, bgm=bgm,
-           bgm_volume=args.bgm_volume, preview=args.preview_strip)
+           bgm_volume=args.bgm_volume, preview=args.preview_strip,
+           clip_dir=args.clip_dir, clip=args.clip, clip_beat=args.clip_beat)
     if args.frame:
         # 대표 프레임은 마지막 자막 컷에서 뽑는다(B·A 는 kill, Q 는 브랜드 맺음 컷).
         frame_index = beats.index("kill") if "kill" in beats else len(beats) - 1
@@ -6226,8 +6836,11 @@ def main(argv=None):
     print("[Meta] " + meta_path)
 
     if args.upload:
-        # 발행 직전 기계 검사(경고 모드) — 기준 v2 [4]. 실패해도 발행은 막지 않는다.
-        publish_check(out_path, meta_path)
+        # 발행 직전 기계 검사 — 불합격이면 여기서 멈추고 올리지 않는다(2026-12-16).
+        if publish_check(out_path, meta_path) is False:
+            print("[Check] 검사에 걸려 이번 회차는 올리지 않습니다(다음 정규 실행에서 다시 시도합니다).",
+                  flush=True)
+            return 1
         url, data = upload_video(out_path, title, description,
                                  script.get("tags", []), privacy=args.privacy)
         print("[Upload] " + url + " (" + data["status"]["privacyStatus"] + ")")
