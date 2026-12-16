@@ -62,9 +62,13 @@ DEFAULTS = {
     "flat_ratio": 0.85,      # 한 프레임의 85% 이상이 같은 밝기(±8)면 '단색 판'
     "flat_d": 0.8,           # 단색 판이 이 시간 이상 이어지면 '사진 없음' 구간
     "uniform_dark_mean": 70, # (참고용) 단색 판의 평균 밝기 — 어두운 판/밝은 판 구분
-    "max_line_chars": 12,    # 자막 한 줄 권고 길이(공백 제외). 넘으면 경고
-    "hard_line_chars": 20,   # 렌더러가 접어 주는 한 줄 상한. 넘으면 불합격
-    "max_lines_per_cue": 2,  # 한 자막에 올리는 줄 수 상한
+    "max_line_chars": 16,    # 자막 한 줄 권고 길이(공백 제외). 넘으면 경고
+    "hard_line_chars": 22,   # 렌더러가 여백 안에 그릴 수 있는 한 줄 상한. 넘으면 불합격
+    "max_lines_per_cue": 2,  # 한 자막에 올리는 줄 수 상한(2026-12-16 두 줄 자막이 기본)
+    "min_seconds": 20.0,     # 영상 길이 허용 범위(2026-12-16: 4컷 22초~7컷 38.5초)
+    "max_seconds": 45.0,
+    "min_cuts": 4,           # 컷 수 허용 범위(2026-12-16 한 줄·4컷 제한 해제)
+    "max_cuts": 7,
     "dup_sim": 0.92,         # 문장 유사도가 이 이상이면 '같은 문장'
     "recent_sim": 0.85,      # 최근 편 문장과 이 이상 비슷하면 반복
     "outlier_factor": 2.5,   # 컷 간 색 거리 이상치 배수
@@ -104,6 +108,7 @@ ITEM_ORDER = [
     ("frozen_photo", "사진 정지"),
     ("flat_background", "단색 배경(사진 없음)"),
     ("cut_consistency", "컷 간 화면·인물"),
+    ("duration_window", "길이·컷 구성"),
     ("subtitles", "자막"),
     ("repetition", "명언 반복"),
 ]
@@ -820,7 +825,8 @@ def check_repetition(script, records, opts, video_date=None):
 def build_report(args):
     opts = dict(DEFAULTS)
     for k in ("black_d", "black_pix", "black_pic", "freeze_n", "freeze_d",
-              "max_line_chars", "hard_line_chars", "max_lines_per_cue", "recent_sim", "cuts"):
+              "max_line_chars", "hard_line_chars", "max_lines_per_cue", "recent_sim", "cuts",
+              "min_seconds", "max_seconds", "min_cuts", "max_cuts"):
         if getattr(args, k, None) is not None:
             opts[k] = getattr(args, k)
 
@@ -994,6 +1000,32 @@ def build_report(args):
             "limit": "같은 사진이 여러 컷에 반복되는 것은 이 파이프라인의 정상 동작이다(사진 3장으로 7컷을 채움). "
                      "인물 동일성은 자동 판정하지 않는다 — 색·구조 차이는 참고값이다.",
         },
+    })
+
+    # 4-2) 길이·컷 구성 — 4~7컷 · 20~45초 권고. 벗어나도 멈추지 않고 경고만 한다.
+    dur_windows, _dur_names = cut_windows(script, info["duration"], opts["cuts"])
+    n_cuts = len(dur_windows)
+    dur = float(info["duration"])
+    notes = []
+    if dur < opts["min_seconds"] or dur > opts["max_seconds"]:
+        notes.append(f"길이 {dur:.1f}초 — 권고 {opts['min_seconds']:g}~{opts['max_seconds']:g}초")
+    if n_cuts < opts["min_cuts"] or n_cuts > opts["max_cuts"]:
+        notes.append(f"컷 {n_cuts}개 — 권고 {opts['min_cuts']}~{opts['max_cuts']}개")
+    items.append({
+        "key": "duration_window",
+        "status": "WARN" if notes else "PASS",
+        "summary": (" · ".join(notes) + " (발행은 막지 않는다)") if notes else
+                   (f"{dur:.1f}초 · {n_cuts}컷 — 권고 범위 안 "
+                    f"({opts['min_seconds']:g}~{opts['max_seconds']:g}초 · "
+                    f"{opts['min_cuts']}~{opts['max_cuts']}컷)"),
+        "segments": [],
+        "details": {"seconds": round(dur, 2), "cuts": n_cuts,
+                    "window": {"min_seconds": opts["min_seconds"],
+                               "max_seconds": opts["max_seconds"],
+                               "min_cuts": opts["min_cuts"],
+                               "max_cuts": opts["max_cuts"]},
+                    "note": "한 줄·4컷·17초로 조이던 제한을 풀었다(2026-12-16). "
+                            "권고 범위를 벗어나도 발행은 막지 않는다."},
     })
 
     # 5) 자막
@@ -1257,6 +1289,10 @@ def main(argv=None):
     ap.add_argument("--recent-sim", type=float, dest="recent_sim")
     ap.add_argument("--recent-days", type=int, dest="recent_days", default=DEFAULTS["recent_days"])
     ap.add_argument("--cuts", type=int, dest="cuts")
+    ap.add_argument("--min-seconds", type=float, dest="min_seconds")
+    ap.add_argument("--max-seconds", type=float, dest="max_seconds")
+    ap.add_argument("--min-cuts", type=int, dest="min_cuts")
+    ap.add_argument("--max-cuts", type=int, dest="max_cuts")
     ap.add_argument("--face-model", default=DEFAULT_FACE_MODEL)
     args = ap.parse_args(argv)
 

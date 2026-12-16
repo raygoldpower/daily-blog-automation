@@ -23,9 +23,9 @@ name: YouTube Shorts (오전 한 문장+한 동작 · 저녁 오늘의 한 동�
 # (YouTube Data API v3 + youtube.upload 범위로 발급한 것. Blogger용 GOOGLE_* 토큰은 범위가 달라 쓰지 않는다.)
 # 대본 작성: 저장소 시크릿 ANTHROPIC_API_KEY (블로그 1·2번 워크플로와 같은 시크릿을 쓴다)
 # 지정 대본(2026-12-16 대표님 지시): 구름이가 `gureum-pickle-bridge` 의 shorts_queue/ 에 올린
-#   4컷 15~20초 대본이 있으면 AI 대본보다 먼저 그것을 쓴다. 이 저장소의 shorts_queue/ 사본을
+#   4~7컷 대본(컷당 두 줄까지 · 컷당 5.5초)이 있으면 AI 대본보다 먼저 그것을 쓴다. 이 저장소의 shorts_queue/ 사본을
 #   먼저 보고, `GUREUM_BRIDGE_TOKEN` 시크릿이 있으면 브리지를 직접 조회한다(없어도 동작한다).
-#   규격: shorts_queue/README.md · 검사: make_short.gureum_cut_check(금지어·줄바꿈·길이만)
+#   규격: shorts_queue/README.md · 검사: make_short.gureum_cut_check(금지어·줄 수·렌더 안전 길이만)
 # 인스타 릴스 동시 발행: IG_UMSPORTS_USER_ID / IG_UMSPORTS_ACCESS_TOKEN
 # (유엠스포츠 공식 인스타 @umsportskorea 의 IG 비즈니스 계정 id 와 UM Sports 페이지 액세스 토큰.
 #  블로그 1번용 INSTAGRAM_ACCOUNT_ID / FACEBOOK_ACCESS_TOKEN 과는 다른 계정·다른 시크릿이다.)

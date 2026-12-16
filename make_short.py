@@ -216,23 +216,26 @@ Q_TITLE_MAX_FONT, Q_TITLE_MIN_FONT = 56, 36     # 명언(62px)보다 한 단계 
 DEFAULT_Q_BRAND = "핑계 대신 한 발 더."
 # ---------------------------------------------------------------------------
 # G 형식(구름이 지정 대본) — 2026-12-16 대표님 지시.
-#   구름이가 직접 설계한 대본을 그대로 쓴다: 4컷 15~20초, 컷마다 자막 한 줄,
+#   구름이가 직접 설계한 대본을 그대로 쓴다: 컷 4~7개, 컷마다 자막 **두 줄까지**,
 #   캡션 3줄, 제품 pitch 없음. M(3컷)·B(6컷) 규격은 지정 대본에 강제하지 않는다.
-#   ① 상황+문제 → ② 원인 한 문장 → ③ 행동 하나 + 숫자 하나 → ④ 결과 한 문장
-#   검사는 금지어·줄바꿈(한 줄)·길이 안전만 본다(gureum_cut_check).
+#   한 컷 구성(예): ① 상황+문제 → ② 원인 → ③ 행동+숫자 → ④ 결과.
+#   검사는 금지어·줄 수(두 줄까지)·화면 안전 길이만 본다(gureum_cut_check).
+#   2026-12-16 저녁 지적: "한 줄 12~20자"·"4컷 17초"로 조이던 제한을 없앴다. 그 제한
+#   때문에 "숨은 차지만 말은 되는 속도가 정답이에요"처럼 국어가 망가진 문장이 나갔다.
 # ---------------------------------------------------------------------------
 G_FORMAT = "G"
-G_BEATS = ("intro", "body_1", "body_2", "body_3")
-G_WEIGHTS = (4.5, 4.0, 4.5, 4.0)      # 합 17.0초 — 지정 대본의 15~20초
-G_CUTS = 4
-G_LINE_CHARS = 20          # 화면 한 줄 안전 상한(공백 제외) — 넘으면 반려(렌더러가 접어 버린다)
-G_LINE_WARN_CHARS = 15     # 이보다 길면 경고만(잘리지는 않는다)
+G_CUTS_MIN, G_CUTS_MAX = 4, 7          # 컷 4~7개(한 줄·4컷 제한 해제)
+G_CUT_SECONDS = float(os.environ.get("SHORTS_G_CUT_SECONDS") or 5.5)   # 컷당 5~6초
+G_MIN_SECONDS, G_MAX_SECONDS = 20.0, 45.0    # 컷 수에 따른 총 길이 허용 범위
+G_MAX_LINES_PER_CUT = 2        # 컷당 자막 두 줄까지 — 두 줄이면 한 줄 길이 압박이 사라진다
+G_LINE_CHARS = 22              # 화면 한 줄 렌더 안전 상한(공백 제외) — 넘으면 반려
+G_LINE_WARN_CHARS = 18         # 이보다 길면 경고만(잘리지는 않는다)
 G_TEXT_CHARS = 60          # 내부 처리용 상한 — 지정 대본은 절대 접거나 자르지 않는다
 G_MIN_LINE_CHARS = 4
 G_CAPTION_LINES = 3
 G_PINNED_MAX_CHARS = 14    # 상단 제목 한 줄 권고 폭(넘어도 글자가 잘리지는 않는다)
-G_CUT_LABELS = ("①상황", "②원인", "③행동", "④결과")
-G_SUBTITLE_MAX_FONT, G_SUBTITLE_MIN_FONT = 60, 34
+G_CUT_LABELS = ("①상황", "②원인", "③행동", "④결과", "⑤", "⑥", "⑦")
+G_SUBTITLE_MAX_FONT, G_SUBTITLE_MIN_FONT = 60, 32
 G_TEXT_CENTER_Y = 0.50     # B 와 같은 자리 — 사진 박스 안쪽
 # 제품 pitch(구름이 지정 대본은 제품 이야기를 하지 않는다) — 경고만 남긴다.
 G_PITCH_WORDS = ("보호대", "구매", "구입", "할인", "쿠폰", "가격", "제품",
@@ -375,6 +378,22 @@ ACTION_WORDS = (
     "grip", "gripping", "holds", "holding", "serving", "serve", "swing",
     "swinging", "throwing", "throw",
 )
+# 주제와 다른 운동 사진을 걸러 내는 낱말 (2026-12-16: 러닝·심박수 편에 공원 요가 사진이 깔린 문제).
+# 검색어가 그 낱말을 직접 부르지 않았는데 사진 설명(alt·태그)에 있으면, 그 사진은 다른 운동이다.
+# yoga·pilates 는 SPORT_WORDS 에도 들어 있어 '운동 사진'으로는 통과해 버린다 — 그 구멍을 막는다.
+OFF_TOPIC_STUDIO_WORDS = (
+    "yoga", "yogi", "pilates", "meditation", "meditate", "meditating", "namaste",
+    "tai chi", "tai-chi", "stretching", "stretch", "foam rolling", "foam roller",
+    "mat exercise", "exercise mat", "ballet", "acrobat", "wellness retreat",
+)
+# '뛰는' 검색이면 더더욱 요가·명상 사진을 쓰지 않는다(요가를 부르지 않았을 때만).
+RUNNING_QUERY_WORDS = ("run", "runs", "running", "runner", "runners", "jog", "jogging",
+                       "sprint", "sprinting", "sprinter", "marathon", "treadmill",
+                       "heart rate", "pace", "track")
+RUNNING_CONFLICT_WORDS = ("yoga", "yogi", "pilates", "meditation", "meditate",
+                          "meditating", "namaste", "tai chi", "stretching", "stretch",
+                          "foam rolling", "foam roller", "mat exercise", "exercise mat",
+                          "walking group", "birdwatching")
 # 장비 진열 사진(라켓이 쌓인 매장, 운동화 선반)은 동작이 없어 배경으로 쓰지 않는다.
 # 2026-12-13 킬 컷에 Wilson·HEAD·Babolat 라켓 진열 사진이 깔린 문제(REPORT 3-1 (d)).
 OBJECT_ONLY_PHRASES = (
@@ -508,9 +527,9 @@ def script_format(source):
 
 
 def body_cut_range(fmt="A"):
-    """형식별 본론 컷 범위 — B 는 4컷 고정, G 는 3컷(합 4컷), Q 는 1컷(오늘의 동작), A 는 3~4컷."""
+    """형식별 본론 컷 범위 — B 는 4컷 고정, G 는 3~6컷(합 4~7컷), Q 는 1컷(오늘의 동작), A 는 3~4컷."""
     if str(fmt).upper() == G_FORMAT:
-        return G_CUTS - 1, G_CUTS - 1
+        return G_CUTS_MIN - 1, G_CUTS_MAX - 1
     if str(fmt).upper() == B_FORMAT:
         return B_BODY_CUTS, B_BODY_CUTS
     if str(fmt).upper() in (M_FORMAT, Q_FORMAT):
@@ -558,16 +577,54 @@ def body_cut_count(source):
     return max(low, min(high, count or low))
 
 
+def gureum_cut_groups(source=None):
+    """G 대본의 컷 자막 묶음 — [[첫 컷 줄들], [둘째 컷 줄들], ...].
+
+    body_lines 가 컷 묶음이다(컷마다 한 줄 또는 두 줄). 컷이 하나도 없으면 빈 목록.
+    """
+    source = source or {}
+    groups = [list(group or []) for group in (source.get("body_lines") or [])]
+    intro = [str(line) for line in (source.get("intro_lines") or []) if str(line).strip()]
+    return ([intro] if intro else []) + groups
+
+
+def gureum_cut_count(source=None):
+    """G 대본의 컷 수(4~7) — 본문 묶음 수 + 첫 컷."""
+    groups = gureum_cut_groups(source)
+    count = len(groups) or G_CUTS_MIN
+    return max(G_CUTS_MIN, min(G_CUTS_MAX, count))
+
+
+def gureum_beats(source=None):
+    """G 대본의 컷 이름 — intro + body_1~body_(n-1) (n = 컷 수 4~7)."""
+    count = gureum_cut_count(source)
+    return ("intro",) + tuple("body_%d" % index for index in range(1, count))
+
+
+def gureum_weights(beats=None):
+    """G 대본의 컷별 초 — 컷당 G_CUT_SECONDS(5.5초), 총 길이는 20~45초 안으로 맞춘다.
+
+    컷을 적게 쓰면 컷당 시간이 늘어나 읽을 여유가 생기고, 많이 쓰면 그대로 나간다.
+    """
+    count = len(tuple(beats or ())) or G_CUTS_MIN
+    total = G_CUT_SECONDS * count
+    if total and (total < G_MIN_SECONDS or total > G_MAX_SECONDS):
+        total = max(G_MIN_SECONDS, min(G_MAX_SECONDS, total))
+    per_cut = round(total / count, 3)
+    return tuple(per_cut for _ in range(count))
+
+
 def beats_for(source):
     """그 대본의 컷 이름 목록 — intro + 본론 + kill(+ linger).
 
+    G 형식은 컷 수(4~7)에 따라 intro + body_1~body_(n-1) 이다.
     B 형식은 intro·body_1~4·kill(6컷)이다 — ⑥ kill 이 '내일 예고 + 유엠스포츠' 맺음이다.
     A 형식은 본론 3~4컷 + kill + linger.
     Q 형식은 두 컷뿐이다 — 명언(intro) · 오늘의 동작(brand).
     """
     fmt = script_format(source)
     if fmt == G_FORMAT:
-        return G_BEATS
+        return gureum_beats(source)
     if fmt == M_FORMAT:
         return M_BEATS
     if fmt == Q_FORMAT:
@@ -579,9 +636,9 @@ def beats_for(source):
 
 
 def beat_weights(beats=None, fmt="A"):
-    """컷마다의 길이 비중(초). B 형식은 6컷 30초, Q 형식은 2컷 13.5초, A 는 컷당 5초 안팎."""
+    """컷마다의 길이 비중(초). G 는 컷당 5.5초(4컷 22초 · 7컷 38.5초), B 6컷 30초, Q 2컷 13.5초."""
     if str(fmt).upper() == G_FORMAT:
-        return tuple(G_WEIGHTS)
+        return gureum_weights(beats)
     if str(fmt).upper() == B_FORMAT:
         seconds = {"intro": B_INTRO_SECONDS, "kill": B_KILL_SECONDS,
                    "body_3": B_LATE_BODY_SECONDS, "body_4": B_LATE_BODY_SECONDS}
@@ -607,7 +664,7 @@ def beat_weights(beats=None, fmt="A"):
 
 
 def scene_total(beats=None, fmt="A"):
-    """컷 구성에 따른 영상 길이 — A 6컷 31초·7컷 36초, B 6컷 30초, Q 2컷 13.5초."""
+    """컷 구성에 따른 영상 길이 — G 4~7컷 22~38.5초, A 6컷 31초·7컷 36초, B 6컷 30초, Q 2컷 13.5초."""
     return round(sum(beat_weights(beats, fmt)), 3)
 
 
@@ -1807,6 +1864,7 @@ def pick_photos(queries, count=4, timeout=25):
             images = search_stock_photos(candidate, 4, timeout=timeout)
             fresh = [image for image in images
                      if image.get("url") and image["url"] not in used]
+            fresh, _off_topic = _drop_off_topic(fresh, candidate)
             if fresh:
                 picked.append(fresh[0])
                 used.add(fresh[0]["url"])
@@ -2048,6 +2106,44 @@ def _photo_fits_sport(image, wanted):
     return bool(wanted & shown) if shown else True
 
 
+def _inside_words(needle, haystack):
+    """낱말 단위로 들어 있는지 — ' head ' 처럼 경계를 붙여 본다('headband' 통과)."""
+    return (" " + str(needle or "").strip() + " ") in haystack
+
+
+def _query_words(query):
+    return _words(query)
+
+
+def _photo_off_topic(image, query):
+    """검색어가 부르지 않은 다른 운동(요가·필라테스·명상·스트레칭) 사진인가.
+
+    2026-12-16 지적: '러닝·심박수' 편에 공원 요가 사진(Noval Gani, 40237583)이 깔렸다.
+    alt 에 yoga 가 있어도 SPORT_WORDS 에 걸려 '운동 사진'으로 통과했기 때문이다.
+    규칙은 하나다 — 검색어가 그 낱말을 직접 부르지 않았는데 사진 설명에 있으면 뺀다.
+    """
+    haystack = _photo_haystack(image)
+    if not haystack.strip():
+        return False
+    asked = _query_words(query)
+    for word in OFF_TOPIC_STUDIO_WORDS:
+        if _inside_words(word, haystack) and not _inside_words(word, asked):
+            return True
+    if any(_inside_words(word, asked) for word in RUNNING_QUERY_WORDS):
+        for word in RUNNING_CONFLICT_WORDS:
+            if _inside_words(word, haystack) and not _inside_words(word, asked):
+                return True
+    return False
+
+
+def _drop_off_topic(images, query):
+    """후보 목록에서 다른 운동 사진을 빼고 (남은 사진, 뺀 사진) 을 돌려준다."""
+    kept, dropped = [], []
+    for item in images or ():
+        (dropped if _photo_off_topic(item, query) else kept).append(item)
+    return kept, dropped
+
+
 def _sporty_candidate(images, candidate, used, wanted=(), require_action=False):
     """후보 목록에서 그 자리에 쓸 사진을 고른다(검색어와 맞물리는 것 → 운동 장면).
 
@@ -2063,6 +2159,13 @@ def _sporty_candidate(images, candidate, used, wanted=(), require_action=False):
              and not _is_empty_venue(item)
              and _photo_fits_sport(item, wanted)
              and (not require_action or _has_action_word(item))]
+    # 검색어가 부르지 않은 다른 운동(요가·필라테스·명상·스트레칭) 사진은 어느 자리에도 쓰지 않는다.
+    fresh, off_topic = _drop_off_topic(fresh, candidate)
+    if off_topic:
+        print("[Photo] '%s' — 다른 운동 사진 %d장을 걸렀습니다: %s"
+              % (candidate, len(off_topic),
+                 " | ".join(str(item.get("alt") or "")[:40] for item in off_topic[:2])),
+              flush=True)
     related = [item for item in fresh
                if image_matches_query(item, candidate) and image_is_sports(item)]
     sporty = [item for item in fresh if image_is_sports(item)]
@@ -2450,10 +2553,11 @@ def line_limits(source):
     """형식별 화면 규격 — (본론 한 줄 자수, 본론 한 컷 줄 수, kill 한 줄 자수, kill 줄 수).
 
     M 형식은 컷마다 한 줄(8~16자)이고, B 형식은 컷마다 두 줄(줄당 8~12자), ⑥ kill 은 한 줄이다.
+    G 형식은 컷마다 두 줄까지 — 한 줄 길이는 렌더 안전 상한만 둔다.
     """
     fmt = script_format(source)
     if fmt == G_FORMAT:
-        return G_TEXT_CHARS, 1, G_TEXT_CHARS, 1
+        return G_TEXT_CHARS, G_MAX_LINES_PER_CUT, G_TEXT_CHARS, G_MAX_LINES_PER_CUT
     if fmt == M_FORMAT:
         return M_LINE_CHARS, 1, M_LINE_CHARS, 1
     if fmt == B_FORMAT:
@@ -2585,7 +2689,7 @@ def load_script(path):
     if not isinstance(data, dict):
         raise ValueError("script must be a JSON object: " + path)
     if str(data.get("format") or "").upper() in (G_FORMAT, "GUREUM") and data.get("cuts"):
-        # 구름이 지정 대본(4컷 · 컷당 한 줄 · 캠션 3줄) — 한 글자도 고치지 않고 싣는다.
+        # 구름이 지정 대본(컷 4~7개 · 컷당 두 줄까지 · 캡션 3줄) — 한 글자도 고치지 않고 싣는다.
         quote, problems = gureum_from_payload(data, day=today_kst(),
                                               slot=data.get("slot") or "manual")
         if problems:
@@ -2981,6 +3085,19 @@ def _line_color(value, default=(255, 255, 255, 255)):
     return tuple(max(0, min(255, part)) for part in parts[:4])
 
 
+def subtitle_text_width(width=WIDTH, box=True):
+    """자막 글자가 쓸 수 있는 폭 — 박스가 있으면 좌우 여백+박스 여백까지 뺀다.
+
+    유튜브 쇼츠는 오른쪽에 좋아요·댓글·공유 버튼이 세로로 떠 있다. 자막 박스가 그 자리를
+    침범하지 않도록, 글자 폭과 박스 폭을 모두 SAFE_MARGIN_X(140px) 안에 가둔다
+    (2026-12-16: 긴 자막이 오른쪽 버튼 위까지 차던 문제).
+    """
+    limit = width - 2 * SAFE_MARGIN_X
+    if box:
+        limit -= 2 * SUBTITLE_BOX_PAD_X
+    return max(240, limit)
+
+
 def render_overlay(layer, out_path, width=WIDTH, height=HEIGHT):
     """자막 한 장(투명 PNG). layer = lines · eyebrow · sub · watermark · center · 크기 범위.
 
@@ -3006,7 +3123,8 @@ def render_overlay(layer, out_path, width=WIDTH, height=HEIGHT):
     min_size = int(layer.get("min_size", MIN_FONT_SIZE))
     sub_size = int(layer.get("sub_size") or SUB_SIZE)
     measure = lambda text, size: _load_font(size).getlength(text)  # noqa: E731
-    size = fit_font_size(lines or [eyebrow], width=width - 2 * SAFE_MARGIN_X,
+    text_width = subtitle_text_width(width, box=bool(layer.get("box")))
+    size = fit_font_size(lines or [eyebrow], width=text_width,
                          minimum=min_size, maximum=max_size, measure=measure)
     font = _load_font(size)
     tracking = -round(size * 0.012, 2)      # 큰 글씨는 살짝 조여야 단단해 보인다
@@ -3068,10 +3186,12 @@ def render_overlay(layer, out_path, width=WIDTH, height=HEIGHT):
         draw = ImageDraw.Draw(layer_image)
     if layer.get("box") and rows:
         # 네모는 글자 폭에 맞춰 좁게, 모서리는 살짝만 둥글게(레퍼런스와 같은 모양).
-        text_width = max(
+        block_text_width = max(
             draw.textlength(text, font=row_font)
             + row_tracking * max(len(text) - 1, 0) for text, row_font, _, row_tracking, _, _ in rows)
-        box_width = min(width - 40, text_width + 2 * SUBTITLE_BOX_PAD_X)
+        # 박스는 좌우 안전 여백(140px)을 넘지 않는다 — 오른쪽 쇼츠 버튼을 가리지 않게.
+        box_width = min(width - 2 * SAFE_MARGIN_X,
+                        block_text_width + 2 * SUBTITLE_BOX_PAD_X)
         box_height = total + 2 * SUBTITLE_BOX_PAD_Y
         left = (width - box_width) / 2
         top = height * center - box_height / 2
@@ -3197,13 +3317,13 @@ def act_layers(script, total=None):
         ]
         fades = {"intro": (0.6, 0.45), "brand": (0.3, 0.0)}
     elif fmt == G_FORMAT:
-        # G 형식(구름이 지정 대본): 4컷 · 컷마다 한 줄. B 와 같은 화면 문법(사진 박스 + 자막 박스)을
-        # 쓰되 컷 수와 길이만 4컷 17초로 맞춘다. 인물 소개·아울트로·응원 문구는 없다.
+        # G 형식(구름이 지정 대본): 컷 4~7개 · 컷마다 두 줄까지. B 와 같은 화면 문법(사진 박스 + 자막 박스)을
+        # 쓰되 컷 수와 길이는 지정 대본을 따른다(컷당 5.5초 — 4컷 22초). 인물 소개·아울트로·응원 문구는 없다.
         intro_lines = [str(line) for line in (script.get("intro_lines") or [])
                        if str(line).strip()]
         if not intro_lines:
             intro_lines = _field_lines([script.get("ko") or script.get("screen") or ""],
-                                       G_TEXT_CHARS, 1)
+                                       G_TEXT_CHARS, G_MAX_LINES_PER_CUT)
         specs = [
             {"name": "intro", "lines": intro_lines, "center": G_TEXT_CENTER_Y,
              "max_size": G_SUBTITLE_MAX_FONT, "min_size": G_SUBTITLE_MIN_FONT,
@@ -4443,28 +4563,30 @@ def gureum_cut_problems(quote):
     """G 형식(구름이 지정 대본) 검사 — 문제 목록과 경고 목록.
 
     구름이가 쓴 문장은 고치지 않는다. 막는 것은 세 가지뿐이다:
-      ① 컷이 4개가 아님  ② 한 컷이 두 줄 이상(줄바꿈)  ③ 한 줄이 화면 안전 상한(20자)을 넘음
+      ① 컷이 4~7개가 아님  ② 한 컷이 세 줄 이상  ③ 한 줄이 화면 안전 상한(22자)을 넘음
     그리고 금지어 9개(기준 v2 [4])와 병원·수술 같은 의료 단어는 막는다.
+    한 줄 12~20자·4컷 17초로 조이던 제한은 없앴다(2026-12-16) — 그 제한 때문에 두 줄로
+    나눠야 할 문장을 한 줄에 구겨 넣어 "말은 되는 속도" 같은 이상한 말이 나갔다.
     M·B 의 '숫자 1개·8~12자' 규칙은 지정 대본에 적용하지 않는다(그 규칙은 AI 대본용).
     '관절'과 제품 pitch 낱말은 막지 않고 경고만 남긴다(구름이 대본을 그대로 쓰는 것이 원칙).
     """
     quote = quote or {}
     problems, warnings = [], []
     groups = gureum_cut_lines(quote)
-    if len(groups) != G_CUTS:
-        problems.append("컷이 %d개여야 합니다(지금 %d개) — ①상황 ②원인 ③행동 ④결과"
-                        % (G_CUTS, len(groups)))
+    if not G_CUTS_MIN <= len(groups) <= G_CUTS_MAX:
+        problems.append("컷이 %d~%d개여야 합니다(지금 %d개) — 4컷이면 ①상황 ②원인 ③행동 ④결과"
+                        % (G_CUTS_MIN, G_CUTS_MAX, len(groups)))
     lines = []
-    for index, group in enumerate(groups[:G_CUTS]):
+    for index, group in enumerate(groups):
         label = G_CUT_LABELS[index] if index < len(G_CUT_LABELS) else "%d컷" % (index + 1)
-        if len(group) > 1:
-            problems.append("%s 자막이 %d줄입니다 — 지정 대본은 컷당 한 줄입니다"
+        if len(group) > G_MAX_LINES_PER_CUT:
+            problems.append("%s 자막이 %d줄입니다 — 한 컷은 두 줄까지입니다"
                             % (label, len(group)))
         for line in group:
             lines.append(line)
             compact = re.sub(r"\s+", "", line)
             if "\n" in line:
-                problems.append("%s에 줄바꿈이 들어 있습니다" % label)
+                problems.append("%s에 줄바꿈이 한 줄 안에 들어 있습니다" % label)
             if len(compact) > G_LINE_CHARS:
                 problems.append("%s 줄이 공백을 뺀 %d자를 넘습니다(지금 %d자): '%s'"
                                 % (label, G_LINE_CHARS, len(compact), line))
@@ -4503,7 +4625,7 @@ def gureum_cut_check(quote):
 def gureum_from_payload(data, day=None, slot="", normalized=False):
     """구름이 지정 대본(큐 JSON) → 이 파이프라인의 quote dict + 문제 목록.
 
-    문장은 한 글자도 바꾸지 않는다 — 컷 네 줄·캠션 3줄·상단 제목 2줄을 그대로 싣는다.
+    문장은 한 글자도 바꾸지 않는다 — 컷마다 한 줄 또는 두 줄·캠션 3줄·상단 제목 2줄을 그대로 싣는다.
     normalized=True 면 이미 gureum_queue.normalize 를 거친 dict 를 그대로 쓴다.
     """
     day = day or today_kst()
@@ -4511,10 +4633,14 @@ def gureum_from_payload(data, day=None, slot="", normalized=False):
         raise ValueError("구름이 큐 모듈(gureum_queue.py)이 없습니다")
     payload = data if normalized else gureum_queue.normalize(data, day=day, slot=slot)
     texts = [cut["text"] for cut in payload["cuts"]]
+    # 컷마다의 자막 줄 — 두 줄이면 두 줄 그대로 화면에 올린다.
+    cut_lines = [list(cut.get("lines") or [cut.get("text") or ""])
+                 for cut in payload["cuts"]]
     queries = gureum_queue.guess_queries(payload["cuts"])
     quote = {
-        "id": "gureum-%s-%s" % (day.strftime("%Y%m%d"),
-                                 gureum_queue.slot_key(slot) or "auto"),
+        "id": (str(payload.get("id") or "").strip()
+               or "gureum-%s-%s" % (day.strftime("%Y%m%d"),
+                                    gureum_queue.slot_key(slot) or "auto")),
         "format": G_FORMAT,
         "source": payload.get("source") or "gureum",
         "author": "유엠스포츠",
@@ -4523,9 +4649,10 @@ def gureum_from_payload(data, day=None, slot="", normalized=False):
         "original": "",
         "context": "",
         "ko": texts[0],
-        "intro_lines": [texts[0]],
-        "story": tuple(texts[1:G_CUTS]),
-        "body_lines": [[text] for text in texts[1:G_CUTS]],
+        "intro_lines": cut_lines[0],
+        "story": tuple(texts[1:]),
+        "body_lines": [list(lines) for lines in cut_lines[1:]],
+        "cut_lines": [list(lines) for lines in cut_lines],
         "kill": tuple(),
         "hook_lines": list(payload.get("pinned_title") or []),
         "caption_lines": list(payload.get("caption") or []),
@@ -4536,7 +4663,7 @@ def gureum_from_payload(data, day=None, slot="", normalized=False):
         "title": payload.get("title") or texts[0],
         "keywords": list(payload.get("tags") or [])[:4],
         "themes": [],
-        "queries": tuple(queries[:G_CUTS]),
+        "queries": tuple(queries[:len(texts)]),
         "ai": False,
         "queue_warnings": list(payload.get("warnings") or []),
     }
@@ -6915,8 +7042,10 @@ def _gureum_script(args, slot=None):
         # 대신 AI 대본으로 넘기고, 무엇이 틀렸는지는 로그에 남긴다.
         print("[Queue] 구름이 지정 대본이 규격에 걸렸습니다: " + " / ".join(problems), flush=True)
         return None
-    print("[Queue] 구름이 지정 대본 사용: %s — 4컷 %.0f초 · 캡션 %d줄"
-          % (source, sum(G_WEIGHTS), len(quote.get("caption_lines") or [])), flush=True)
+    print("[Queue] 구름이 지정 대본 사용: %s — %d컷 %.1f초 · 컷당 두 줄까지 · 캡션 %d줄"
+          % (source, gureum_cut_count(quote),
+             sum(gureum_weights(gureum_beats(quote))),
+             len(quote.get("caption_lines") or [])), flush=True)
     return quote_script(quote)
 
 

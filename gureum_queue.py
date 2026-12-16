@@ -4,6 +4,10 @@
 `shorts_queue/YYYY-MM-DD-am.json` · `YYYY-MM-DD-pm.json` 에 대본을 올리면,
 `make_short.py` 가 AI 대본보다 **먼저** 그 대본을 읽어 렌더링·발행한다.
 
+2026-12-16 대표님 지시로 한 줄·4컷 제한을 풀었다 — 컷은 4~7개, 컷마다 자막은
+**두 줄까지** 쓴다. 억지로 한 줄에 구겨 넣느라 "말은 되는 속도" 같은 이상한
+문장이 나왔기 때문이다. 컷 문장은 **한 글자도 고치지 않고** 쓴다.
+
 읽는 곳은 두 군데다(위에서부터 먼저 있는 것을 쓴다):
 1. 이 저장소의 `shorts_queue/` — 브리지 감시 작업이 구름이 대본을 그대로 복사해 둔 사본.
    (공개 저장소라 GitHub Actions 안에서 토큰 없이 읽힌다.)
@@ -22,7 +26,8 @@ import urllib.request
 
 QUEUE_DIR = "shorts_queue"
 DEFAULT_REPO = "raygoldpower/gureum-pickle-bridge"
-GUREUM_CUTS = 4                 # 4컷: ①상황+문제 ②원인 ③행동+숫자 ④결과
+GUREUM_CUT_MIN, GUREUM_CUT_MAX = 4, 7    # 4~7컷(2026-12-16 한 줄·4컷 제한 해제)
+GUREUM_MAX_LINES_PER_CUT = 2             # 컷당 두 줄까지 — 자연스러운 두 줄 자막
 CAPTION_LINES = 3               # 캡션 3줄(셋째 줄에 해시태그)
 SLOT_KEYS = ("am", "pm")
 SLOT_LABELS = {"am": "오전", "pm": "저녁"}
@@ -81,32 +86,36 @@ def _hashtags(lines):
 def normalize(data, day=None, slot=""):
     """구름이 JSON → 이 파이프라인이 쓰는 모양.
 
-    반환 dict: slot · day · cuts([{text, search}]) · caption([줄]) · tags · pinned_title ·
-              title · warnings([사람이 읽는 메모])
-    컷은 **한 줄**로 맞춘다 — 구름이 대본의 줄바꿈은 화면에서 두 줄이 되면 안 된다.
+    반환 dict: slot · day · id · cuts([{text, lines, search}]) · caption([줄]) · tags ·
+              pinned_title · title · warnings([사람이 읽는 메모])
+    컷은 **두 줄까지** 그대로 둔다(2026-12-16 한 줄 제한 해제). 줄을 붙이거나 자르지 않는다 —
+    화면에 올라가는 문장은 구름이가 쓴 그대로다.
     """
     if not isinstance(data, dict):
         raise ValueError("대본 JSON 은 객체여야 합니다")
     warnings = []
     raw_cuts = data.get("cuts")
     if not isinstance(raw_cuts, (list, tuple)) or not raw_cuts:
-        raise ValueError("cuts 가 비었습니다 — 4컷 대본을 넣어 주세요")
+        raise ValueError("cuts 가 비었습니다 — 4~7컷 대본을 넣어 주세요")
     cuts = []
     for index, raw in enumerate(raw_cuts):
         if isinstance(raw, dict):
             text = raw.get("text") or raw.get("line") or raw.get("subtitle") or ""
+            given = _lines(raw.get("lines"))
             search = raw.get("search") or raw.get("query") or raw.get("stock") or ""
         else:
-            text, search = raw, ""
-        lines = _lines(text)
+            text, given, search = raw, [], ""
+        lines = given or _lines(text)
         if not lines:
             raise ValueError("%d번째 컷이 비었습니다" % (index + 1))
-        if len(lines) > 1:
-            warnings.append("%d번째 컷의 줄바꿈을 한 줄로 붙였습니다" % (index + 1))
-        cuts.append({"text": " ".join(lines), "search": " ".join(_lines(search))})
-    if len(cuts) != GUREUM_CUTS:
-        raise ValueError("컷은 %d개여야 합니다(지금 %d개) — ①상황 ②원인 ③행동 ④결과"
-                         % (GUREUM_CUTS, len(cuts)))
+        if len(lines) > GUREUM_MAX_LINES_PER_CUT:
+            warnings.append("%d번째 컷이 %d줄입니다 — 한 컷은 두 줄까지 씁니다"
+                            % (index + 1, len(lines)))
+        cuts.append({"text": " ".join(lines), "lines": lines,
+                     "search": " ".join(_lines(search))})
+    if not GUREUM_CUT_MIN <= len(cuts) <= GUREUM_CUT_MAX:
+        raise ValueError("컷은 %d~%d개여야 합니다(지금 %d개) — 4컷이면 ①상황 ②원인 ③행동 ④결과"
+                         % (GUREUM_CUT_MIN, GUREUM_CUT_MAX, len(cuts)))
     caption = _lines(data.get("caption") or data.get("captions"))
     if len(caption) > CAPTION_LINES:
         warnings.append("캡션이 %d줄이라 앞 %d줄만 씁니다" % (len(caption), CAPTION_LINES))
@@ -125,6 +134,8 @@ def normalize(data, day=None, slot=""):
     title = " ".join(_lines(data.get("title"))) or cuts[0]["text"]
     return {
         "slot": slot_key(data.get("slot") or slot),
+        # 대본이 스스로 정한 id(quote_id)를 그대로 쓴다 — 재발행본은 -v2 처럼 따로 적는다.
+        "id": str(data.get("quote_id") or data.get("id") or "").strip(),
         "day": (day.strftime("%Y-%m-%d") if hasattr(day, "strftime") else str(day or "")) or "",
         "source": str(data.get("source") or "gureum").strip() or "gureum",
         "format": str(data.get("format") or "G").strip().upper() or "G",
@@ -250,7 +261,7 @@ def _hint(text, table, fallback):
 
 
 def guess_queries(cuts):
-    """컷 문장으로 배경 사진 검색어 네 개를 만든다(구름이가 검색어를 안 줬을 때).
+    """컷 문장으로 배경 사진 검색어를 만든다(구름이가 검색어를 안 줬을 때).
 
     반환: 컷 수와 같은 길이의 문자열 목록. 각 컷의 `search` 가 있으면 그것을 먼저 쓴다.
     """

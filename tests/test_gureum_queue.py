@@ -1,13 +1,15 @@
 """구름이 지정 대본 큐 테스트 (네트워크·ffmpeg·업로드 없음).
 
-2026-12-16 대표님 지시: 구름이가 직접 설계한 대본(4컷 15~20초 · 컷당 한 줄 ·
-캡션 3줄 · 제품 pitch 없음 · 금지어 9개 + 관절 제외)을 그대로 받아 쓰는 통로.
+2026-12-16 대표님 지시: 구름이가 직접 설계한 대본(컷 4~7개 · 컷당 두 줄까지 · 캡션 3줄 ·
+제품 pitch 없음 · 금지어 9개 + 관절 제외)을 그대로 받아 쓰는 통로.
+한 줄 12~20자·4컷 17초로 조이던 제한은 없앴다 — 그 제한 때문에 두 줄로 나눠야 할 문장을
+한 줄에 구겨 넣어 "숨은 차지만 말은 되는 속도가 정답이에요" 같은 이상한 말이 나갔다.
 
 확인하는 것
-  1) 큐 JSON 을 읽어 컷 네 줄·캡션 3줄을 **한 글자도 고치지 않고** 옮기는가
-  2) 4컷 전용 검사가 금지어·줄바꿈·길이만 막고, M·B 의 6컷/숫자 1개 규칙은 적용하지 않는가
+  1) 큐 JSON 을 읽어 컷 자막 줄·캡션 3줄을 **한 글자도 고치지 않고** 옮기는가
+  2) 컷 검사가 금지어·줄 수(두 줄까지)·길이만 막고, M·B 의 6컷/숫자 1개 규칙은 적용하지 않는가
   3) 지정 대본이 있을 때 AI 대본보다 먼저 쓰이는가(없거나 규격 위반이면 AI 로 넘어가는가)
-  4) 4컷 17초로 렌더 준비(beats·초·캡션)가 맞는가 · 발행 전 검사기(경고/불합격)에서 막히지 않는가
+  4) 컷 수에 따른 렌더 준비(beats·초·캡션)가 맞는가 · 발행 전 검사기에서 막히지 않는가
 """
 
 import json
@@ -90,12 +92,28 @@ class NormalizeTests(unittest.TestCase):
         self.assertEqual(payload["caption"], list(GUREUM_SCRIPTS[0]["caption"]))
         self.assertEqual(payload["slot"], "pm")
 
-    def test_linebreak_inside_a_cut_is_joined_into_one_line(self):
+    def test_a_two_line_cut_keeps_both_lines(self):
+        """2026-12-16: 컷당 두 줄을 그대로 쓴다(한 줄로 붙이지 않는다)."""
         data = dict(GUREUM_SCRIPTS[0])
         data["cuts"] = ["달리기 끝나고\n종아리가 굳어요"] + list(GUREUM_SCRIPTS[0]["cuts"][1:])
         payload = gureum_queue.normalize(data, day="2026-12-16", slot="pm")
+        self.assertEqual(payload["cuts"][0]["lines"], ["달리기 끝나고", "종아리가 굳어요"])
         self.assertEqual(payload["cuts"][0]["text"], "달리기 끝나고 종아리가 굳어요")
-        self.assertTrue(any("줄바꿈" in note for note in payload["warnings"]))
+        self.assertEqual(payload["warnings"], [])
+
+    def test_a_cut_can_give_its_lines_as_a_list(self):
+        data = dict(GUREUM_SCRIPTS[0])
+        data["cuts"] = [{"lines": ["열심히 뛰는데", "살이 안 빠져요"]},
+                        *list(GUREUM_SCRIPTS[0]["cuts"][1:])]
+        payload = gureum_queue.normalize(data, day="2026-12-16", slot="pm")
+        self.assertEqual(payload["cuts"][0]["lines"], ["열심히 뛰는데", "살이 안 빠져요"])
+
+    def test_three_lines_in_one_cut_only_warns(self):
+        data = dict(GUREUM_SCRIPTS[0])
+        data["cuts"] = ["하나\n둘\n셋"] + list(GUREUM_SCRIPTS[0]["cuts"][1:])
+        payload = gureum_queue.normalize(data, day="2026-12-16", slot="pm")
+        self.assertEqual(len(payload["cuts"][0]["lines"]), 3)
+        self.assertTrue(any("두 줄까지" in note for note in payload["warnings"]))
 
     def test_a_cut_object_can_carry_a_search_query(self):
         data = {
@@ -119,6 +137,25 @@ class NormalizeTests(unittest.TestCase):
         data["cuts"] = list(GUREUM_SCRIPTS[0]["cuts"])[:3]
         with self.assertRaises(ValueError):
             gureum_queue.normalize(data, day="2026-12-16", slot="pm")
+
+    def test_four_to_seven_cuts_are_accepted(self):
+        base = list(GUREUM_SCRIPTS[0]["cuts"])
+        for count in (4, 5, 6, 7):
+            with self.subTest(cuts=count):
+                data = dict(GUREUM_SCRIPTS[0], cuts=(base * 2)[:count])
+                payload = gureum_queue.normalize(data, day="2026-12-16", slot="pm")
+                self.assertEqual(len(payload["cuts"]), count)
+
+    def test_eight_cuts_is_refused(self):
+        base = list(GUREUM_SCRIPTS[0]["cuts"])
+        data = dict(GUREUM_SCRIPTS[0], cuts=(base * 2)[:8])
+        with self.assertRaises(ValueError):
+            gureum_queue.normalize(data, day="2026-12-16", slot="pm")
+
+    def test_quote_id_from_the_queue_is_kept(self):
+        payload = gureum_queue.normalize(dict(GUREUM_SCRIPTS[0], quote_id="gureum-20261216-pm-v2"),
+                                         day="2026-12-16", slot="pm")
+        self.assertEqual(payload["id"], "gureum-20261216-pm-v2")
 
     def test_an_empty_cut_is_refused(self):
         data = dict(GUREUM_SCRIPTS[0])
@@ -160,12 +197,17 @@ class DifficultyTests(unittest.TestCase):
         _, problems, _ = self._problems(data)
         self.assertEqual(problems, [])
 
-    def test_one_line_per_cut_is_required(self):
+    def test_two_lines_per_cut_is_fine_and_three_is_refused(self):
         quote = make_short.gureum_from_payload(
             GUREUM_SCRIPTS[0], day=make_short.datetime.date(2026, 12, 16), slot="pm")[0]
-        quote["body_lines"] = [["한 줄", "두 줄"], ["한 줄"], ["한 줄"]]
+        quote["body_lines"] = [["짧은 첫 줄입니다", "짧은 둘째 줄입니다"],
+                              ["짧은 문장입니다"], ["짧은 문장입니다"]]
         problems, _ = make_short.gureum_cut_problems(quote)
-        self.assertTrue(any("한 줄" in problem for problem in problems))
+        self.assertEqual(problems, [])
+        quote["body_lines"] = [["짧은 첫 줄입니다", "짧은 둘째 줄입니다", "짧은 셋째 줄입니다"],
+                              ["짧은 문장입니다"], ["짧은 문장입니다"]]
+        problems, _ = make_short.gureum_cut_problems(quote)
+        self.assertTrue(any("두 줄까지" in problem for problem in problems))
 
     def test_too_long_line_is_refused(self):
         data = dict(GUREUM_SCRIPTS[0])
@@ -194,13 +236,33 @@ class ScriptTests(unittest.TestCase):
             data, day=make_short.datetime.date(2026, 12, 16), slot=slot)[0]
         return quote, make_short.quote_script(quote)
 
-    def test_four_cuts_seventeen_seconds(self):
+    def test_four_cuts_twenty_two_seconds(self):
+        """2026-12-16: 4컷 17초 제한을 없앴다 — 컷당 5~6초(4컷 22초)."""
         _, script = self._script(GUREUM_SCRIPTS[0])
         self.assertEqual(make_short.script_format(script), make_short.G_FORMAT)
         self.assertEqual(make_short.beats_for(script),
                          ("intro", "body_1", "body_2", "body_3"))
         total = sum(make_short.beat_weights(make_short.beats_for(script), "G"))
-        self.assertTrue(15 <= total <= 20, total)
+        self.assertTrue(20 <= total <= 24, total)
+        self.assertLessEqual(make_short.G_CUT_SECONDS, 6.0)
+
+    def test_six_cuts_get_six_cut_names_and_seconds(self):
+        data = dict(GUREUM_SCRIPTS[0])
+        data["cuts"] = list(GUREUM_SCRIPTS[0]["cuts"]) + ["하나 더", "둘 더"]
+        _, script = self._script(data)
+        beats = make_short.beats_for(script)
+        self.assertEqual(beats, ("intro", "body_1", "body_2", "body_3", "body_4", "body_5"))
+        total = sum(make_short.beat_weights(beats, "G"))
+        self.assertTrue(make_short.G_MIN_SECONDS <= total <= make_short.G_MAX_SECONDS, total)
+
+    def test_two_line_cut_becomes_two_screen_lines(self):
+        data = dict(GUREUM_SCRIPTS[0])
+        data["cuts"] = [{"lines": ["열심히 뛰는데", "살이 안 빠져요"]},
+                        *list(GUREUM_SCRIPTS[0]["cuts"][1:])]
+        _, script = self._script(data)
+        layers = make_short.act_layers(script)
+        self.assertEqual(layers[0]["lines"], ["열심히 뛰는데", "살이 안 빠져요"])
+        self.assertEqual(len(layers), 4)
 
     def test_screen_lines_are_the_designated_lines(self):
         _, script = self._script(GUREUM_SCRIPTS[0])
@@ -369,6 +431,85 @@ class PublishCheckTests(unittest.TestCase):
         self.assertEqual(summary["tone_mix"], [])
         self.assertEqual(summary["hospital"], [])
         self.assertEqual(summary["fake_experience"], [])
+
+
+class PhotoTopicTests(unittest.TestCase):
+    """2026-12-16: 러닝·심박수 편에 공원 요가 사진이 깔린 문제 — 다른 운동 사진을 거른다."""
+
+    YOGA = {
+        "url": "https://images.pexels.com/photos/40237583/pexels-photo-40237583.jpeg",
+        "credit": "사진: Pexels / Noval Gani",
+        "alt": "A group practicing yoga outdoors in a Jakarta park, promoting wellness and mindfulness.",
+        "fit": "cover",
+    }
+    JOG = {
+        "url": "https://images.pexels.com/photos/8533790/pexels-photo-8533790.jpeg",
+        "credit": "사진: Pexels / KoolShooters",
+        "alt": "Adult man jogging on an outdoor track surrounded by greenery on a sunny day.",
+        "fit": "cover",
+    }
+    TREADMILL = {
+        "url": "https://images.pexels.com/photos/5411023/pexels-photo-5411023.jpeg",
+        "credit": "사진: Pexels / Pietro Saura",
+        "alt": "Treadmills in a gym facing large windows with nature view outdoors.",
+        "fit": "cover",
+    }
+
+    def test_yoga_photo_is_dropped_for_a_running_query(self):
+        self.assertTrue(make_short._photo_off_topic(self.YOGA, "runner jogging park close up"))
+
+    def test_running_photo_is_kept(self):
+        self.assertFalse(make_short._photo_off_topic(self.JOG, "runner jogging park close up"))
+        self.assertFalse(make_short._photo_off_topic(self.TREADMILL, "runner treadmill close up"))
+
+    def test_a_yoga_query_may_use_a_yoga_photo(self):
+        self.assertFalse(make_short._photo_off_topic(self.YOGA, "yoga stretching close up"))
+
+    def test_stretching_is_dropped_for_a_running_query(self):
+        photo = dict(self.JOG, alt="Runner stretching before a race on the track.")
+        self.assertTrue(make_short._photo_off_topic(photo, "runner jogging park close up"))
+
+    def test_candidate_picks_the_running_photo_not_the_yoga_one(self):
+        found, _sporty = make_short._sporty_candidate(
+            [self.YOGA, self.JOG], "runner jogging park close up", set())
+        self.assertIsNotNone(found)
+        self.assertEqual(found["url"], self.JOG["url"])
+
+    def test_only_off_topic_candidates_leave_the_slot_empty(self):
+        found, sporty = make_short._sporty_candidate(
+            [self.YOGA], "runner jogging park close up", set())
+        self.assertIsNone(found)
+        self.assertIsNone(sporty)
+
+
+class SubtitleBoxTests(unittest.TestCase):
+    """두 줄 자막 박스가 오른쪽 쇼츠 버튼 영역을 침범하지 않는가(실제 PNG 픽셀로 확인)."""
+
+    LINES = ["숨은 차지만 옆 사람과", "대화는 할 수 있는 속도예요"]
+
+    def _bbox(self, box=True):
+        layer = {"name": "intro", "lines": self.LINES, "center": make_short.G_TEXT_CENTER_Y,
+                 "max_size": make_short.G_SUBTITLE_MAX_FONT,
+                 "min_size": make_short.G_SUBTITLE_MIN_FONT, "box": box}
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "layer.png")
+            with redirect_stdout(StringIO()):
+                make_short.render_overlay(layer, path)
+            from PIL import Image
+            image = Image.open(path)
+            return image.split()[-1].getbbox()
+
+    def test_box_stays_inside_the_safe_margins(self):
+        left, top, right, bottom = self._bbox(box=True)
+        self.assertGreaterEqual(left, make_short.SAFE_MARGIN_X - 2)
+        self.assertLessEqual(right, make_short.WIDTH - make_short.SAFE_MARGIN_X + 2)
+        # 오른쪽 버튼 열(대략 940px 부터)을 넘지 않는다.
+        self.assertLessEqual(right, make_short.WIDTH - make_short.SAFE_MARGIN_X)
+
+    def test_two_lines_are_drawn_in_two_rows(self):
+        _left, top, _right, bottom = self._bbox(box=True)
+        # 두 줄이면 박스 높이가 한 줄(글자 1개 높이)보다 확실히 크다.
+        self.assertGreater(bottom - top, make_short.G_SUBTITLE_MIN_FONT * 2)
 
 
 if __name__ == "__main__":

@@ -3,13 +3,14 @@
   "format": "G",
   "slot": "pm",
   "date": "2026-12-16",
+  "quote_id": "gureum-20261216-pm-v2",
   "title": "지방이 타는 심박수, 따로 있습니다",
   "pinned_title": ["살이 안 빠지는", "심박수가 있어요"],
   "cuts": [
-    {"text": "열심히 뛰는데 살이 안 빠져요", "search": "runner sweating close up"},
-    {"text": "너무 세게 뛰면 지방 대신 당을 태워요", "search": "runner heart rate watch close up"},
-    {"text": "최대심박수 60~70%로 30분만 뛰세요", "search": "runner treadmill pace close up"},
-    {"text": "숨은 차지만 말은 되는 속도가 정답이에요", "search": "runner breathing park close up"}
+    {"lines": ["열심히 뛰는데", "살이 안 빠져요"], "search": "runner sweating close up"},
+    {"lines": ["너무 세게 뛰면", "지방 대신 당을 태워요"], "search": "runner heart rate watch close up"},
+    {"lines": ["최대심박수 60~70%로", "30분만 뛰세요"], "search": "runner treadmill pace close up"},
+    {"lines": ["숨은 차지만 옆 사람과", "대화는 할 수 있는 속도예요"], "search": "runner jogging park close up"}
   ],
   "caption": [
     "지방이 타는 심박수 구간이 따로 있어요",
