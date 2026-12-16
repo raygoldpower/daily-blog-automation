@@ -1,0 +1,19 @@
+{
+  "source": "gureum",
+  "format": "G",
+  "slot": "am",
+  "date": "2026-12-17",
+  "title": "전력질주 30초, 젖산이 쌓이는 이유",
+  "cuts": [
+    {"text": "전력질주 30초면 다리에 불이 나요", "search": "sprinter start blocks close up"},
+    {"text": "크레아틴 연료가 떨어지고 젖산이 쌓여요", "search": "sprinter legs muscles close up"},
+    {"text": "30초 뛰고 90초 쉬는 인터벌로 하세요", "search": "runner interval track close up"},
+    {"text": "젖산을 다시 연료로 쓰는 몸이 돼요", "search": "runner recovery breathing close up"}
+  ],
+  "caption": [
+    "다리가 타는 건 젖산이 쌓이는 신호예요",
+    "쉬는 시간이 훈련의 절반이에요",
+    "#유엠스포츠 #인터벌 #스프린트"
+  ],
+  "tags": ["유엠스포츠", "인터벌", "스프린트"]
+}

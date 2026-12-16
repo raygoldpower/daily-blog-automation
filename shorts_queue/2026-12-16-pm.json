@@ -1,0 +1,20 @@
+{
+  "source": "gureum",
+  "format": "G",
+  "slot": "pm",
+  "date": "2026-12-16",
+  "title": "지방이 타는 심박수, 따로 있습니다",
+  "pinned_title": ["살이 안 빠지는", "심박수가 있어요"],
+  "cuts": [
+    {"text": "열심히 뛰는데 살이 안 빠져요", "search": "runner sweating close up"},
+    {"text": "너무 세게 뛰면 지방 대신 당을 태워요", "search": "runner heart rate watch close up"},
+    {"text": "최대심박수 60~70%로 30분만 뛰세요", "search": "runner treadmill pace close up"},
+    {"text": "숨은 차지만 말은 되는 속도가 정답이에요", "search": "runner breathing park close up"}
+  ],
+  "caption": [
+    "지방이 타는 심박수 구간이 따로 있어요",
+    "220에서 나이 빼고 60~70% 계산해보세요",
+    "#유엠스포츠 #러닝 #심박수"
+  ],
+  "tags": ["유엠스포츠", "러닝", "심박수"]
+}

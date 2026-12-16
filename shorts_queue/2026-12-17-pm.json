@@ -1,0 +1,19 @@
+{
+  "source": "gureum",
+  "format": "G",
+  "slot": "pm",
+  "date": "2026-12-17",
+  "title": "벤치프레스 어깨가 찌릿할 때, 흉추부터",
+  "cuts": [
+    {"text": "벤치프레스만 하면 어깨가 찌릿해요", "search": "bench press shoulder close up"},
+    {"text": "어깨가 아니라 굳은 흉추가 범인이에요", "search": "athlete upper back close up"},
+    {"text": "폼롤러로 등 위쪽을 60초 굴려보세요", "search": "foam roller upper back close up"},
+    {"text": "등이 펴지면 어깨 공간이 열려요", "search": "athlete shoulder stretch close up"}
+  ],
+  "caption": [
+    "어깨 통증의 시작은 등일 수 있어요",
+    "운동 전에 흉추부터 풀어보세요",
+    "#유엠스포츠 #벤치프레스 #어깨"
+  ],
+  "tags": ["유엠스포츠", "벤치프레스", "어깨"]
+}

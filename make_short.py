@@ -110,6 +110,11 @@ import publish_gate
 from content_rules import (BANNED_WORDS_RULE, banned_word_problems,
                            find_banned_words)
 
+try:                      # 구름이 지정 대본 큐(2026-12-16). 없으면 AI 대본으로 그대로 간다.
+    import gureum_queue
+except Exception:         # noqa: BLE001 - 큐 모듈이 없어도 자동 발행은 계속돼야 한다
+    gureum_queue = None
+
 DEFAULT_QUOTE_STATE = os.environ.get("SHORTS_QUOTE_STATE", "assets/recent_quotes.txt")
 # 워크플로는 매시간 돌고, 슬롯마다 그 시각(한국시간)이 지난 뒤 그날 처음 도는 실행만 만든다.
 PUBLISH_TARGET = os.environ.get("SHORTS_TARGET") or "08:30"
@@ -209,6 +214,29 @@ Q_TITLE_CENTER_Y = 0.115     # 상단 제목 블록 중심 — 위 12~14% 안전
 Q_TITLE_LINE_CHARS = 14      # 제목 한 줄 — 좌우 여백(140px) 안에 들어가는 폭
 Q_TITLE_MAX_FONT, Q_TITLE_MIN_FONT = 56, 36     # 명언(62px)보다 한 단계 작게
 DEFAULT_Q_BRAND = "핑계 대신 한 발 더."
+# ---------------------------------------------------------------------------
+# G 형식(구름이 지정 대본) — 2026-12-16 대표님 지시.
+#   구름이가 직접 설계한 대본을 그대로 쓴다: 4컷 15~20초, 컷마다 자막 한 줄,
+#   캡션 3줄, 제품 pitch 없음. M(3컷)·B(6컷) 규격은 지정 대본에 강제하지 않는다.
+#   ① 상황+문제 → ② 원인 한 문장 → ③ 행동 하나 + 숫자 하나 → ④ 결과 한 문장
+#   검사는 금지어·줄바꿈(한 줄)·길이 안전만 본다(gureum_cut_check).
+# ---------------------------------------------------------------------------
+G_FORMAT = "G"
+G_BEATS = ("intro", "body_1", "body_2", "body_3")
+G_WEIGHTS = (4.5, 4.0, 4.5, 4.0)      # 합 17.0초 — 지정 대본의 15~20초
+G_CUTS = 4
+G_LINE_CHARS = 20          # 화면 한 줄 안전 상한(공백 제외) — 넘으면 반려(렌더러가 접어 버린다)
+G_LINE_WARN_CHARS = 15     # 이보다 길면 경고만(잘리지는 않는다)
+G_TEXT_CHARS = 60          # 내부 처리용 상한 — 지정 대본은 절대 접거나 자르지 않는다
+G_MIN_LINE_CHARS = 4
+G_CAPTION_LINES = 3
+G_PINNED_MAX_CHARS = 14    # 상단 제목 한 줄 권고 폭(넘어도 글자가 잘리지는 않는다)
+G_CUT_LABELS = ("①상황", "②원인", "③행동", "④결과")
+G_SUBTITLE_MAX_FONT, G_SUBTITLE_MIN_FONT = 60, 34
+G_TEXT_CENTER_Y = 0.50     # B 와 같은 자리 — 사진 박스 안쪽
+# 제품 pitch(구름이 지정 대본은 제품 이야기를 하지 않는다) — 경고만 남긴다.
+G_PITCH_WORDS = ("보호대", "구매", "구입", "할인", "쿠폰", "가격", "제품",
+                 "링크", "주문", "사러", "세일")
 # 브랜드 맺음말 — 광고 문구는 AI 가 쓰지 않는다. 정해 둔 짧은 문구를 날짜로 돌려 쓴다.
 # (이번 실행에서 클로드가 "오늘 하루를 채워라."로 명언을 그대로 되풀이했다 — 그 자리를 없앤다.)
 BRAND_SIGNOFFS = (
@@ -221,6 +249,7 @@ BRAND_SIGNOFFS = (
 )
 # 로그·요약에 쓰는 형식 이름.
 FORMAT_LABELS = {M_FORMAT: "한 동작", Q_FORMAT: "짧은 명언", B_FORMAT: "오늘의 한 동작",
+                  G_FORMAT: "구름이 지정 대본",
                  "A": "명언"}
 BEAT_SECONDS = (5.5, 5.0, 5.0, 5.0, 5.5, 5.0)  # 합 31초 — 여는 컷·킬 포인트에 시간을 더 준다
 INTRO_SECONDS, BODY_SECONDS = 3.0, 5.0      # 첫 컷 3초 — 인기 채널은 1~2초에 후킹한다(벤치마킹 §8-2)
@@ -465,8 +494,10 @@ def _fresh_query(candidates, used):
 
 
 def script_format(source):
-    """그 대본의 형식 — M(오전 한 동작) · B(저녁 오늘의 한 동작) · Q(짧은 명언, 수동) · A(긴 명언, 점검용)."""
+    """그 대본의 형식 — G(구름이 지정 대본) · M(오전 한 동작) · B(저녁 오늘의 한 동작) · Q(짧은 명언, 수동) · A(긴 명언, 점검용)."""
     value = str((source or {}).get("format") or "A").strip().upper()
+    if value in (G_FORMAT, "GUREUM", "구름이"):
+        return G_FORMAT
     if value == B_FORMAT:
         return B_FORMAT
     if value == M_FORMAT:
@@ -477,7 +508,9 @@ def script_format(source):
 
 
 def body_cut_range(fmt="A"):
-    """형식별 본론 컷 범위 — B 는 4컷 고정, Q 는 1컷(오늘의 동작), A 는 3~4컷."""
+    """형식별 본론 컷 범위 — B 는 4컷 고정, G 는 3컷(합 4컷), Q 는 1컷(오늘의 동작), A 는 3~4컷."""
+    if str(fmt).upper() == G_FORMAT:
+        return G_CUTS - 1, G_CUTS - 1
     if str(fmt).upper() == B_FORMAT:
         return B_BODY_CUTS, B_BODY_CUTS
     if str(fmt).upper() in (M_FORMAT, Q_FORMAT):
@@ -533,6 +566,8 @@ def beats_for(source):
     Q 형식은 두 컷뿐이다 — 명언(intro) · 오늘의 동작(brand).
     """
     fmt = script_format(source)
+    if fmt == G_FORMAT:
+        return G_BEATS
     if fmt == M_FORMAT:
         return M_BEATS
     if fmt == Q_FORMAT:
@@ -545,6 +580,8 @@ def beats_for(source):
 
 def beat_weights(beats=None, fmt="A"):
     """컷마다의 길이 비중(초). B 형식은 6컷 30초, Q 형식은 2컷 13.5초, A 는 컷당 5초 안팎."""
+    if str(fmt).upper() == G_FORMAT:
+        return tuple(G_WEIGHTS)
     if str(fmt).upper() == B_FORMAT:
         seconds = {"intro": B_INTRO_SECONDS, "kill": B_KILL_SECONDS,
                    "body_3": B_LATE_BODY_SECONDS, "body_4": B_LATE_BODY_SECONDS}
@@ -2314,7 +2351,7 @@ def quote_for_mood(mood, day=None, recent=(), recent_authors=()):
     return pool[start]
 def quote_tags(quote, limit=6):
     """발행 해시태그. B 형식(실용 정보)에는 '운동명언'을 달지 않는다(2026-12-14)."""
-    practical = str((quote or {}).get("format") or "A").strip().upper() == "B"
+    practical = str((quote or {}).get("format") or "A").strip().upper() in ("B", G_FORMAT)
     base = ["운동정보", "생활운동", "유엠스포츠"] if practical else [
         "운동명언", "동기부여", "유엠스포츠"]
     tags = []
@@ -2340,6 +2377,7 @@ def script_banned_words(source):
         source.get("context"), source.get("keywords"), source.get("tags"),
         source.get("author"), source.get("role"),
         source.get("hook_lines"), source.get("hook"),
+        source.get("caption_lines"),
     )
 
 
@@ -2414,6 +2452,8 @@ def line_limits(source):
     M 형식은 컷마다 한 줄(8~16자)이고, B 형식은 컷마다 두 줄(줄당 8~12자), ⑥ kill 은 한 줄이다.
     """
     fmt = script_format(source)
+    if fmt == G_FORMAT:
+        return G_TEXT_CHARS, 1, G_TEXT_CHARS, 1
     if fmt == M_FORMAT:
         return M_LINE_CHARS, 1, M_LINE_CHARS, 1
     if fmt == B_FORMAT:
@@ -2480,6 +2520,10 @@ def quote_script(quote):
         "build": build,
         # 상단 고정 제목(AI가 쓴 두 줄 훅). 없으면 그릴 때 이미 있는 문구에서 뽑는다.
         "hook_lines": _pinned_given(quote),
+        # 구름이 지정 대본(G)이면 캡션 3줄을 그대로 쓴다 — 한 글자도 고치지 않는다.
+        "source": quote.get("source") or "",
+        "caption_lines": [str(line) for line in quote.get("caption_lines") or []
+                          if str(line).strip()],
         "story": _normalize_space(" ".join(story_lines)),
         "kill": kill,
         "build_lines": list(build_lines),
@@ -2540,6 +2584,21 @@ def load_script(path):
         data = json.load(handle)
     if not isinstance(data, dict):
         raise ValueError("script must be a JSON object: " + path)
+    if str(data.get("format") or "").upper() in (G_FORMAT, "GUREUM") and data.get("cuts"):
+        # 구름이 지정 대본(4컷 · 컷당 한 줄 · 캠션 3줄) — 한 글자도 고치지 않고 싣는다.
+        quote, problems = gureum_from_payload(data, day=today_kst(),
+                                              slot=data.get("slot") or "manual")
+        if problems:
+            print("[Script] 지정 대본 문제: " + " / ".join(problems), flush=True)
+        return quote_script(quote)
+    if (data.get("cuts") and not (data.get("build") or data.get("screen") or data.get("quote"))
+            and str(data.get("format") or "").upper() not in (M_FORMAT, B_FORMAT)):
+        # format 없이 cuts 네 줄만 있는 파일도 구름이 지정 대본으로 읽는다.
+        quote, problems = gureum_from_payload(data, day=today_kst(),
+                                              slot=data.get("slot") or "manual")
+        if problems:
+            print("[Script] 지정 대본 문제: " + " / ".join(problems), flush=True)
+        return quote_script(quote)
     if str(data.get("format") or "").upper() == M_FORMAT and data.get("cuts"):
         # 오전 12초 한 동작(3컷) 대본 — 검사기·프롬프트와 같은 모양.
         quote, problems = action_from_payload(data, day=today_kst(), slot="manual")
@@ -2699,6 +2758,25 @@ def caption_tag_list(script, limit=3):
     return tags[:limit]
 
 
+def gureum_caption_lines(script):
+    """G 형식 캡션 — 구름이가 준 3줄을 한 글자도 고치지 않는다.
+
+    캡션이 없으면 화면 컷 네 줄에서 앞 세 줄을 그대로 옮긴다(지어내지 않는다).
+    """
+    lines = [str(line).strip() for line in (script.get("caption_lines") or [])
+             if str(line).strip()]
+    if lines:
+        return lines[:G_CAPTION_LINES]
+    rows = [str(line).strip() for line in (script.get("intro_lines") or [])
+            if str(line).strip()]
+    for group in script.get("body_lines") or []:
+        for line in group or []:
+            text = str(line).strip()
+            if text:
+                rows.append(text)
+    return rows[:G_CAPTION_LINES]
+
+
 def build_caption(script):
     """SNS(인스타·페북·스레드) 캡션.
 
@@ -2727,6 +2805,9 @@ def build_caption(script):
         if tags:
             blocks.append(" ".join("#" + tag for tag in tags))
         return "\n\n".join(block for block in blocks if block).strip()
+    if script_format(script) == G_FORMAT:
+        # 구름이 지정 대본: 캡션 3줄 그대로. 링트·해시태그를 덧붙이지 않는다.
+        return "\n".join(gureum_caption_lines(script)).strip()
     if script_format(script) == M_FORMAT:
         blocks = []
         intro = _normalize_space(" ".join(script.get("intro_lines") or []))
@@ -2801,7 +2882,7 @@ def build_description(script):
             if credit and credit not in credits:
                 credits.append(credit)
         return caption + ("\n\n" + " | ".join(credits) if credits else "")
-    if fmt not in (B_FORMAT, M_FORMAT):
+    if fmt not in (B_FORMAT, M_FORMAT, G_FORMAT):
         return caption
     credits = []
     for image in script.get("images") or []:
@@ -3115,6 +3196,21 @@ def act_layers(script, total=None):
              "sub_size": Q_ATTRIBUTION_SIZE},
         ]
         fades = {"intro": (0.6, 0.45), "brand": (0.3, 0.0)}
+    elif fmt == G_FORMAT:
+        # G 형식(구름이 지정 대본): 4컷 · 컷마다 한 줄. B 와 같은 화면 문법(사진 박스 + 자막 박스)을
+        # 쓰되 컷 수와 길이만 4컷 17초로 맞춘다. 인물 소개·아울트로·응원 문구는 없다.
+        intro_lines = [str(line) for line in (script.get("intro_lines") or [])
+                       if str(line).strip()]
+        if not intro_lines:
+            intro_lines = _field_lines([script.get("ko") or script.get("screen") or ""],
+                                       G_TEXT_CHARS, 1)
+        specs = [
+            {"name": "intro", "lines": intro_lines, "center": G_TEXT_CENTER_Y,
+             "max_size": G_SUBTITLE_MAX_FONT, "min_size": G_SUBTITLE_MIN_FONT,
+             "box": True},
+            *body_specs,
+        ]
+        fades = {"intro": (0.25, 0.3)}
     elif fmt == B_FORMAT:
         # B 형식(「오늘의 한 동작」 6컷): ①상황 → ②왜 ③무엇을 ④어떻게 ⑤오늘(두 줄) → ⑥내일(한 줄).
         # 인물 소개·아울트로는 없다. ⑥ 끝에 "— 유엠스포츠"를 작게 붙여 맺는다.
@@ -3291,6 +3387,9 @@ def top_title_lines(script):
     """
     if script_format(script) == Q_FORMAT:
         return []
+    if script_format(script) == G_FORMAT:
+        # 구름이 지정 대본은 자막 네 줄이 전부다 — 상단 제목은 지정 대본이 준 두 줄만 쓴다.
+        return _pinned_given(script)
     return pinned_title_lines(script)
 
 
@@ -3303,6 +3402,8 @@ def pinned_title_layer(script, total=None):
     fmt = script_format(script)
     if fmt == Q_FORMAT:
         return None          # Q(수동 명언)는 상단 제목 없이 예전 그대로 둔다
+    if fmt == G_FORMAT and not _pinned_given(script):
+        return None          # 지정 대본은 자막 네 줄만 — 제목을 지어내지 않는다
     lines = pinned_title_lines(script)
     if not lines:
         return None
@@ -3471,6 +3572,12 @@ def load_clip_manifest(clip_dir=None):
 def clip_map_for(script, clip_dir=None, single=None, beat=None):
     """이 대본에서 움직이는 클립을 쓸 컷 → {컷 이름: 경로}."""
     mapping = dict(load_clip_manifest(clip_dir))
+    if script_format(script) == G_FORMAT:
+        # 구름이 지정 대본은 컷마다 다른 부위·상황을 말한다. 저장소에 고정으로 들어 있는
+        # 클립(발목 보호대 장면)을 어느 주제에나 깔면 사진과 말이 어긋난다.
+        # 그래서 지정 대본에서는 그 슬롯에 직접 지정된 클립만 쓰고, 나머지는 스톡 사진으로 채운다.
+        mapping = {name: path for name, path in mapping.items()
+                   if name in (script.get("clip_beats") or ())}
     if single:
         resolved = _clip_path(single, clip_dir)
         if resolved:
@@ -3513,7 +3620,12 @@ def render_clip_backdrop(clip_path, duration, out_path, gradient=None, grade=Non
             index += 1
         index += 1
     else:
-        graph += ";[bg]null[v]"
+        if full_frame:
+            graph += ";[bg]null[v]"
+        else:
+            # 그라데이션 없이도 사진 박스는 1080x1920 화면 안에 들어가야 한다.
+            # (박스 크기 클립을 그대로 내보내면 사진 컷과 크기가 달라 크로스페이드가 깨졌다 — 2026-12-16)
+            graph += ";[bg]pad=%d:%d:0:%d:color=black[v]" % (WIDTH, HEIGHT, _top_for_overlay())
     command += ["-filter_complex", graph, "-map", "[v]", "-an",
                 "-t", "%.3f" % (frames / float(FPS)), "-r", str(FPS),
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
@@ -4314,10 +4426,130 @@ def practical_cut_check(quote):
     return problems
 
 
+def gureum_cut_lines(quote):
+    """G 대본의 컷 네 줄 — ① intro_lines + ②~④ body_lines(컷당 한 줄)."""
+    quote = quote or {}
+    intro = [str(line).strip() for line in (quote.get("intro_lines") or []) if str(line).strip()]
+    if not intro:
+        ko = _normalize_space(quote.get("ko") or "")
+        intro = [ko] if ko else []
+    groups = [intro]
+    groups.extend([[str(line).strip() for line in (group or []) if str(line).strip()]
+                   for group in (quote.get("body_lines") or [])])
+    return [group for group in groups if group]
+
+
+def gureum_cut_problems(quote):
+    """G 형식(구름이 지정 대본) 검사 — 문제 목록과 경고 목록.
+
+    구름이가 쓴 문장은 고치지 않는다. 막는 것은 세 가지뿐이다:
+      ① 컷이 4개가 아님  ② 한 컷이 두 줄 이상(줄바꿈)  ③ 한 줄이 화면 안전 상한(20자)을 넘음
+    그리고 금지어 9개(기준 v2 [4])와 병원·수술 같은 의료 단어는 막는다.
+    M·B 의 '숫자 1개·8~12자' 규칙은 지정 대본에 적용하지 않는다(그 규칙은 AI 대본용).
+    '관절'과 제품 pitch 낱말은 막지 않고 경고만 남긴다(구름이 대본을 그대로 쓰는 것이 원칙).
+    """
+    quote = quote or {}
+    problems, warnings = [], []
+    groups = gureum_cut_lines(quote)
+    if len(groups) != G_CUTS:
+        problems.append("컷이 %d개여야 합니다(지금 %d개) — ①상황 ②원인 ③행동 ④결과"
+                        % (G_CUTS, len(groups)))
+    lines = []
+    for index, group in enumerate(groups[:G_CUTS]):
+        label = G_CUT_LABELS[index] if index < len(G_CUT_LABELS) else "%d컷" % (index + 1)
+        if len(group) > 1:
+            problems.append("%s 자막이 %d줄입니다 — 지정 대본은 컷당 한 줄입니다"
+                            % (label, len(group)))
+        for line in group:
+            lines.append(line)
+            compact = re.sub(r"\s+", "", line)
+            if "\n" in line:
+                problems.append("%s에 줄바꿈이 들어 있습니다" % label)
+            if len(compact) > G_LINE_CHARS:
+                problems.append("%s 줄이 공백을 뺀 %d자를 넘습니다(지금 %d자): '%s'"
+                                % (label, G_LINE_CHARS, len(compact), line))
+            elif len(compact) > G_LINE_WARN_CHARS:
+                warnings.append("%s 줄이 %d자입니다(권고 %d자 이하)"
+                                % (label, len(compact), G_LINE_WARN_CHARS))
+            if len(compact) < G_MIN_LINE_CHARS:
+                problems.append("%s 줄이 %d자보다 짧습니다: '%s'"
+                                % (label, G_MIN_LINE_CHARS, line))
+    problems.extend(banned_word_problems(
+        quote.get("title"), groups, quote.get("hook_lines"), quote.get("caption_lines"),
+        quote.get("keywords"), quote.get("tags")))
+    whole = " ".join(lines)
+    for word in B_HOSPITAL_WORDS:
+        if word in whole:
+            problems.append("병원·치료 이야기가 들어갔습니다: '%s'" % word)
+    for word in list(B_FAKE_EXPERIENCE) + ["관절"]:
+        if word in whole:
+            warnings.append("주의 낱말이 있습니다: '%s'" % word)
+    for word in G_PITCH_WORDS:
+        if word in whole:
+            warnings.append("제품 pitch 낱말이 있습니다: '%s'" % word)
+    hook = [str(line).strip() for line in (quote.get("hook_lines") or []) if str(line).strip()]
+    for line in hook:
+        if len(line) > G_PINNED_MAX_CHARS:
+            warnings.append("상단 제목 줄이 %d자입니다(권고 %d자): '%s'"
+                            % (len(line), G_PINNED_MAX_CHARS, line))
+    return problems, warnings
+
+
+def gureum_cut_check(quote):
+    """G 형식 검사 — 문제 목록만(ai_quote_check 가 이 함수를 쓴다)."""
+    return gureum_cut_problems(quote)[0]
+
+
+def gureum_from_payload(data, day=None, slot="", normalized=False):
+    """구름이 지정 대본(큐 JSON) → 이 파이프라인의 quote dict + 문제 목록.
+
+    문장은 한 글자도 바꾸지 않는다 — 컷 네 줄·캠션 3줄·상단 제목 2줄을 그대로 싣는다.
+    normalized=True 면 이미 gureum_queue.normalize 를 거친 dict 를 그대로 쓴다.
+    """
+    day = day or today_kst()
+    if gureum_queue is None:
+        raise ValueError("구름이 큐 모듈(gureum_queue.py)이 없습니다")
+    payload = data if normalized else gureum_queue.normalize(data, day=day, slot=slot)
+    texts = [cut["text"] for cut in payload["cuts"]]
+    queries = gureum_queue.guess_queries(payload["cuts"])
+    quote = {
+        "id": "gureum-%s-%s" % (day.strftime("%Y%m%d"),
+                                 gureum_queue.slot_key(slot) or "auto"),
+        "format": G_FORMAT,
+        "source": payload.get("source") or "gureum",
+        "author": "유엠스포츠",
+        "author_en": "",
+        "role": "",
+        "original": "",
+        "context": "",
+        "ko": texts[0],
+        "intro_lines": [texts[0]],
+        "story": tuple(texts[1:G_CUTS]),
+        "body_lines": [[text] for text in texts[1:G_CUTS]],
+        "kill": tuple(),
+        "hook_lines": list(payload.get("pinned_title") or []),
+        "caption_lines": list(payload.get("caption") or []),
+        "answer": "",
+        "pose": "",
+        "muscles": "",
+        "mood": DEFAULT_MOOD,
+        "title": payload.get("title") or texts[0],
+        "keywords": list(payload.get("tags") or [])[:4],
+        "themes": [],
+        "queries": tuple(queries[:G_CUTS]),
+        "ai": False,
+        "queue_warnings": list(payload.get("warnings") or []),
+    }
+    problems = gureum_cut_check(quote)
+    return quote, problems
+
+
 def ai_quote_check(quote):
     """대본이 화면 규격(컷 수·줄 수·글자 수)에 맞는지 본다. 문제 목록을 돌려준다."""
     problems = []
     fmt = script_format(quote)
+    if fmt == G_FORMAT:
+        return gureum_cut_check(quote)
     if fmt == B_FORMAT:
         return practical_cut_check(quote)
     story_chars, _, kill_chars, kill_count = line_limits(quote)
@@ -6477,7 +6709,7 @@ def render(script, out_path, workdir, total=None, bgm=None,
     segment_lengths = segment_seconds(seconds, segments)
     durations = clip_durations(segment_lengths)
     gradient = None
-    if fmt != B_FORMAT:      # B 형식은 사진을 그대로 보여 준다(자막은 자기 검정 박스 위에).
+    if fmt not in (B_FORMAT, G_FORMAT):      # B·G 형식은 사진을 그대로 보여 준다(자막은 자기 검정 박스 위에).
         try:
             top_alpha, top_fade, bottom_alpha, bottom_start = (
                 Q_GRADIENT if fmt in (Q_FORMAT, M_FORMAT) else (70, 0.16, 215, 0.40))
@@ -6581,6 +6813,9 @@ def build_parser():
                         help="대본 형식: auto=슬롯별(오전 M 한 동작 12초·저녁 B 오늘의 한 동작 6컷)")
     parser.add_argument("--no-ai", action="store_true",
                         help="클로드 API 로 새로 쓰지 않고 백업 명언 풀에서 고른다")
+    parser.add_argument("--no-queue", action="store_true",
+                        help="구름이 지정 대본 큐(shorts_queue/)를 보지 않고 AI 대본으로 만든다")
+    parser.add_argument("--queue-dir", help="구름이 지정 대본 큐 폴더 (기본: shorts_queue)")
     parser.add_argument("--clip-dir", help="움직이는 클립 폴더 (기본: assets/clips)")
     parser.add_argument("--clip", help="동작 컷 하나에 쓸 mp4 클립 경로")
     parser.add_argument("--clip-beat", help="그 클립을 깔 컷 이름 (기본: body_3)")
@@ -6650,6 +6885,41 @@ def _practical_fallback(args):
     return None
 
 
+def _gureum_script(args, slot=None):
+    """구름이 지정 대본 큐에서 그 슬롯 대본을 찾는다(없으면 None).
+
+    큐는 이 저장소 `shorts_queue/` 사본을 먼저 보고, 토큰이 있으면 브리지 저장소를 직접 본다.
+    2026-12-16 대표님 지시: 구름이 지정 대본이 있으면 AI 생성보다 먼저 그것을 쓴다.
+    """
+    if gureum_queue is None or getattr(args, "no_queue", False):
+        return None
+    if str(os.environ.get("SHORTS_GUREUM_QUEUE", "on")).strip().lower() in (
+            "0", "off", "false", "no", "끔"):
+        return None
+    slot_name = (slot[0] if slot else "") or getattr(args, "slot", "") or publish_slot()[0]
+    slot_key = gureum_queue.slot_key(slot_name)
+    try:
+        source, payload = gureum_queue.load_for_slot(
+            today_kst(), slot_key, queue_dir=getattr(args, "queue_dir", None))
+    except Exception as exc:      # noqa: BLE001 - 큐를 못 읽어도 AI 대본으로 계속 간다
+        print("[Queue] 구름이 지정 대본을 읽지 못했습니다: " + _short_error(exc), flush=True)
+        return None
+    if not payload:
+        return None
+    quote, problems = gureum_from_payload(payload, day=today_kst(), slot=slot_key,
+                                          normalized=True)
+    for note in quote.get("queue_warnings") or []:
+        print("[Queue] 참고: " + note, flush=True)
+    if problems:
+        # 지정 대본이 규격을 어기면 그리지 않는다 — 문장을 고치지 않는 것이 원칙이라
+        # 대신 AI 대본으로 넘기고, 무엇이 틀렸는지는 로그에 남긴다.
+        print("[Queue] 구름이 지정 대본이 규격에 걸렸습니다: " + " / ".join(problems), flush=True)
+        return None
+    print("[Queue] 구름이 지정 대본 사용: %s — 4컷 %.0f초 · 캡션 %d줄"
+          % (source, sum(G_WEIGHTS), len(quote.get("caption_lines") or [])), flush=True)
+    return quote_script(quote)
+
+
 def _chosen_script(args, slot=None):
     """--script / --quote-id / --mood / 클로드 API / 백업 대본 순서로 오늘의 대본을 정한다.
 
@@ -6665,6 +6935,10 @@ def _chosen_script(args, slot=None):
             args.mood,
             recent=recent_quote_ids(args.quote_state),
             recent_authors=recent_authors(args.quote_state)))
+    # 구름이 지정 대본이 있으면 AI·백업보다 먼저 쓴다(2026-12-16).
+    queued = _gureum_script(args, slot=slot)
+    if queued:
+        return queued
     fmt = getattr(args, "format", "auto") or "auto"
     if fmt == "auto":
         fmt = slot_format(slot[0] if slot else "")
