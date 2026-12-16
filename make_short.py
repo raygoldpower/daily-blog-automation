@@ -2794,14 +2794,14 @@ def build_description(script):
     """
     caption = build_caption(script)
     fmt = script_format(script)
-    if fmt in (Q_FORMAT, M_FORMAT):
+    if fmt == Q_FORMAT:      # Q(수동 명언)만 면책 없이 사진 출처만 붙인다
         credits = []
         for image in script.get("images") or []:
             credit = str(image.get("credit") or "").strip()
             if credit and credit not in credits:
                 credits.append(credit)
         return caption + ("\n\n" + " | ".join(credits) if credits else "")
-    if fmt != B_FORMAT:
+    if fmt not in (B_FORMAT, M_FORMAT):
         return caption
     credits = []
     for image in script.get("images") or []:
