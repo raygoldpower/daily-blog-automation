@@ -550,9 +550,16 @@ def script_cues(script):
     if isinstance(screen, list) and screen == quote:
         screen = None          # quote 와 같은 값을 두 번 세지 않는다(중복 경고 방지)
     # make_short.py meta 는 quote · screen_lines · body_lines · kill 을 남긴다.
+    fmt = str(script.get("format") or "").strip().upper()
     for key, value in (("quote", quote), ("screen_lines", screen)):
-        for text in _script_cue_lines(value):
-            add([text], key)
+        text_lines = _script_cue_lines(value)
+        if fmt == "G" and len(text_lines) > 1:
+            # G(구름이 지정 대본)의 화면 두 줄은 한 컷의 한 문장이다 — 줄마다 따로 보면
+            # 렌더가 17자 폭에서 나눈 첫 줄("전력질주 30초면")이 끊긴 문장으로 걸린다.
+            add(text_lines, key)
+        else:
+            for text in text_lines:
+                add([text], key)
     body = script.get("body_lines")
     if isinstance(body, list) and body and all(isinstance(group, (list, tuple))
                                                for group in body):
