@@ -1,4 +1,5 @@
 # 최근 사용한 명언 (최신이 위) — 날짜 · id · 인물 · 분위기 · 영상 URL · 슬롯 · 영문명 · 제목 · 형식(A 명언/B 실용 정보)
+2026-12-17	gureum-20261217-am	유엠스포츠	warm_piano	https://youtu.be/XBaryi_Hp-o	morning		전력질주 30초, 젖산이 쌓이는 이유	G
 2026-12-16	gureum-20261216-pm-v2	유엠스포츠	warm_piano	https://youtu.be/ycd4eiDDi1c	evening		지방이 타는 심박수, 따로 있습니다	G
 2026-12-16	gureum-20261216-pm	유엠스포츠	warm_piano	https://youtu.be/lr5XfLApbCU	evening		지방이 타는 심박수, 따로 있습니다	G
 2026-12-16	ai-q-20261216-morning	웨인 그레츠키 (Wayne Gretzky)	epic_orchestra	https://youtu.be/P9r0w62K-hU	morning	Wayne Gretzky	쏘지 않으면 아무것도 없다	Q
