@@ -73,6 +73,10 @@ Environment (all optional)
     SHORTS_SECONDS (default 31)        영상 길이(초, 30~33 권장)
     SHORTS_BGM_VOLUME (default 1.0)
     SHORTS_QUOTE_STATE (default assets/recent_quotes.txt)   최근 명언 기록
+    SHORTS_LINKS_FILE (default assets/shorts_links.json)    설명란 맨 위 재생목록 링크
+        (assets/shorts_links.json 의 playlist_url·playlist_title 두 줄로 설명란 첫 줄이 된다.
+         둘째 줄은 recent_quotes.txt 의 가장 최근 영상 — oEmbed 로 열리는지 확인해 지워진 영상은 건너뛴다.
+         인스타·페이스북·스레드 본문은 build_caption 그대로라 링크가 들어가지 않는다.)
 """
 
 import argparse
@@ -90,6 +94,7 @@ import urllib.parse
 
 import requests
 
+import content_rules
 import publish_gate
 
 DEFAULT_QUOTE_STATE = os.environ.get("SHORTS_QUOTE_STATE", "assets/recent_quotes.txt")
@@ -1893,6 +1898,21 @@ def build_caption(script):
     return "\n\n".join(block for block in blocks if block).strip()
 
 
+def build_youtube_description(script, caption=None, state_file=None, links_file=None,
+                              fetch=None):
+    """유튜브 설명란 = 맨 위 링크 두 줄 + 빈 줄 + 캡션(본문).
+
+    링크 두 줄은 캡션보다 앞, 곧 설명란 첫 줄에 온다(2026-12-17 대표님 지시).
+    인스타 릴스·페이스북 릴스·스레드 본문에는 링크가 눌리지 않고 글자만 남으므로
+    그쪽은 링크가 없는 build_caption(caption)을 그대로 쓴다.
+    """
+    body = str(caption if caption is not None else build_caption(script) or "").strip()
+    links = series_link_lines(state_file=state_file, links_file=links_file, fetch=fetch)
+    if not links:
+        return body
+    return "\n".join(links) + "\n\n" + body
+
+
 # ---------------------------------------------------------------------------
 # Typography (rendered with PIL from the shipped Pretendard ExtraBold)
 # ---------------------------------------------------------------------------
@@ -2468,6 +2488,114 @@ def already_published_today(state_file=None, day=None):
     """오늘 날짜로 올린 기록이 있는지."""
     day = (day or today_kst()).isoformat()
     return any(row["date"] == day for row in read_recent_quotes(state_file))
+
+
+# ---------------------------------------------------------------------------
+# 설명란 맨 위 링크 — 재생목록 · 지난 편 (2026-12-17 대표님 지시)
+# ---------------------------------------------------------------------------
+# 첫 줄은 늘 재생목록(같은 자리, 같은 문장), 둘째 줄은 지난 편이다. 둘 다 유튜브 안에서
+# 도는 주소라(자사몰·판매처 같은 바깥 주소가 아니다) 설명란에 넣어도 12-16 정리한
+# 바이마 심사 소지와 무관하다. 재생목록 주소는 assets/shorts_links.json 에서 읽는다.
+DEFAULT_SHORTS_LINKS = os.environ.get("SHORTS_LINKS_FILE", "assets/shorts_links.json")
+OEMBED_ENDPOINT = "https://www.youtube.com/oembed"
+PREVIOUS_LOOKBACK = 6      # 지난 편을 찾을 때 거슬러 보는 기록 수(지워진 영상은 건너뛴다)
+
+
+def _repo_path(path, default):
+    """저장소 기준 파일 경로 — 상대 경로는 이 파일이 있는 곳(repo 루트)에서 찾는다."""
+    name = str(path or default)
+    if os.path.isabs(name):
+        return name
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), name)
+
+
+def load_shorts_links(links_file=None):
+    """assets/shorts_links.json — {"playlist_url", "playlist_title"}. 없거나 깨졌으면 {}. """
+    path = _repo_path(links_file, DEFAULT_SHORTS_LINKS)
+    try:
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+_VIDEO_ID_RE = re.compile(r"(?:youtu\.be/|/shorts/|/embed/|[?&]v=)([A-Za-z0-9_-]{6,})")
+
+
+def youtube_video_id(url):
+    """https://youtu.be/ID · /shorts/ID · watch?v=ID → ID (모르는 형식이면 '')."""
+    match = _VIDEO_ID_RE.search(str(url or ""))
+    return match.group(1) if match else ""
+
+
+def oembed_title(video_id, fetch=None, timeout=8):
+    """(제목, 아직 열리는지) — 공개 영상이면 제목, 지워졌거나 비공개면 ('', False).
+
+    설명란에 죽은 링크를 남기지 않으려고 oEmbed(공개 조회, 인증 없음)로 확인한다.
+    401·404만 '없는 영상'으로 본다. 403이나 연결 실패는 확인하지 못한 것뿐이므로
+    링크는 그대로 쓰고 제목만 비운다(그 영상이 지워졌다고 단정하지 않는다).
+    """
+    if fetch is not None:
+        return fetch(video_id)
+    try:
+        response = requests.get(
+            OEMBED_ENDPOINT,
+            params={"url": "https://www.youtube.com/watch?v=" + video_id,
+                    "format": "json"},
+            timeout=timeout)
+    except requests.RequestException:
+        return "", True
+    if response.status_code in (401, 404):
+        return "", False
+    if response.status_code >= 400:
+        return "", True
+    try:
+        return str((response.json() or {}).get("title") or ""), True
+    except ValueError:
+        return "", True
+
+
+def _previous_title(title):
+    """지난 편 제목에서 채널 이름 꼬리와 해시태그를 덜어 낸다."""
+    text = re.sub(r"\s*#\S+", "", str(title or ""))
+    text = re.sub(r"\s*[—\-–]\s*유엠스포츠\s*$", "", text)
+    return text.strip()
+
+
+def previous_short(state_file=None, fetch=None, limit=PREVIOUS_LOOKBACK):
+    """설명란 둘째 줄에 넣을 지난 편 — 가장 최근에 올린, 아직 열리는 (제목, URL)."""
+    for row in read_recent_quotes(state_file)[:limit]:
+        url = str(row.get("url") or "").strip()
+        video_id = youtube_video_id(url)
+        if not video_id:
+            continue
+        title, alive = oembed_title(video_id, fetch=fetch)
+        if not alive:
+            print("[Link] 지난 편이 열리지 않아 건너뜁니다: " + url, flush=True)
+            continue
+        return _previous_title(title), url
+    return "", ""
+
+
+def series_link_lines(state_file=None, links_file=None, fetch=None):
+    """설명란 맨 위 두 줄 — ① 재생목록 ② 지난 편. 넣을 것이 없으면 빈 목록.
+
+    금지어(content_rules.BANNED_WORDS)가 섞인 줄은 넣지 않는다 — 발행물 검사와 같은 규칙이다.
+    """
+    lines = []
+    links = load_shorts_links(links_file)
+    playlist_url = str(links.get("playlist_url") or "").strip()
+    if playlist_url:
+        label = str(links.get("playlist_title") or "").strip()
+        lines.append("▶ " + (label or "전체 편 모아보기") + ": " + playlist_url)
+    title, url = previous_short(state_file=state_file, fetch=fetch)
+    if url:
+        lines.append("▷ 지난 편 이어보기: " + ((title + " ") if title else "") + url)
+    kept = [line for line in lines if not content_rules.find_banned_words(line)]
+    for line in kept:
+        print("[Link] " + line, flush=True)
+    return kept
 
 
 def published_in_slot(state_file=None, slot="", day=None):
@@ -3684,6 +3812,9 @@ def build_parser():
                         choices=["private", "unlisted", "public"])
     parser.add_argument("--quote-state", default=DEFAULT_QUOTE_STATE,
                         help="최근 쓴 명언 기록 파일 (default: %s)" % DEFAULT_QUOTE_STATE)
+    parser.add_argument("--links-file", default=DEFAULT_SHORTS_LINKS,
+                        help="설명란 맨 위 재생목록 링크 파일 (default: %s)"
+                             % DEFAULT_SHORTS_LINKS)
     parser.add_argument("--force", action="store_true",
                         help="오늘 이미 올렸어도 다시 만들고 올린다")
     parser.add_argument("--slot", choices=[slot[0] for slot in PUBLISH_SLOTS],
@@ -3787,7 +3918,10 @@ def main(argv=None):
                           "seconds": total,
                           "beats": list(BEATS),
                           "beat_windows": act_windows(total, BEAT_SECONDS),
-                          "caption": build_caption(script)},
+                          "caption": build_caption(script),
+                          "description": build_youtube_description(
+                              script, state_file=args.quote_state,
+                              links_file=args.links_file)},
                          ensure_ascii=False, indent=2))
         return 0
 
@@ -3804,9 +3938,13 @@ def main(argv=None):
         print("[Frame] " + args.frame)
     # render가 실제로 쓴 사진의 credit을 채운 뒤 캡션을 만든다.
     caption = build_caption(script)
+    # 유튜브 설명란은 캡션 앞에 재생목록·지난 편 링크 두 줄을 붙인다(다른 채널은 캡션 그대로).
+    description = build_youtube_description(script, caption=caption,
+                                            state_file=args.quote_state,
+                                            links_file=args.links_file)
     meta_path = os.path.splitext(out_path)[0] + ".json"
     with open(meta_path, "w", encoding="utf-8") as handle:
-        json.dump({"title": title, "caption": caption,
+        json.dump({"title": title, "caption": caption, "description": description,
                    "quote_id": script.get("id", ""),
                    "quote": script.get("quote_lines", []),
                    "screen": script.get("screen", ""),
@@ -3826,7 +3964,7 @@ def main(argv=None):
     print("[Meta] " + meta_path)
 
     if args.upload:
-        url, data = upload_video(out_path, title, caption,
+        url, data = upload_video(out_path, title, description,
                                  script.get("tags", []), privacy=args.privacy)
         print("[Upload] " + url + " (" + data["status"]["privacyStatus"] + ")")
         # 업로드에 성공한 뒤에만 기록한다(다음 날 다른 명언을 고르도록).
