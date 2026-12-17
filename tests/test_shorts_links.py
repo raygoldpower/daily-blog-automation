@@ -4,11 +4,13 @@
     python3 -m unittest tests.test_shorts_links -v
 """
 
+import io
 import json
 import os
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -24,12 +26,12 @@ OLDER_URL = "https://youtu.be/OlDeR999999"
 
 STATE = (
     "# 최근 사용한 명언 (최신이 위)\n"
-    "2026-12-17\tgureum-20261217-pm\t유엠스포츠\twarm_piano\t" + PREV_URL + "\tevening\n"
-    "2026-12-17\tgureum-20261217-am\t유엠스포츠\twarm_piano\t" + OLDER_URL + "\tmorning\n"
+    "2026-12-17\tgureum-20261217-pm\t유엠스포츠\twarm_piano\t" + PREV_URL + "\tevening\t\t지난 편 제목\tG\n"
+    "2026-12-17\tgureum-20261217-am\t유엠스포츠\twarm_piano\t" + OLDER_URL + "\tmorning\t\t그 전 편\tG\n"
 )
 
 SCRIPT = {"title": "발목이 자꾸 접질리면", "quote": "발목이 자꾸 접질리면 걷기가 불편해져요.",
-          "tags": ["유엠스포츠", "발목", "운동"], "keywords": ["발목"]}
+          "tags": ["유엠스포츠", "발목", "운동"], "keywords": ["발목"], "format": "B"}
 
 
 class LinkCase(unittest.TestCase):
@@ -65,21 +67,19 @@ class LinkCase(unittest.TestCase):
 
 class FirstLineTests(LinkCase):
     def test_the_first_line_is_the_playlist_link(self):
-        description = self.description()
-        first = description.splitlines()[0]
+        first = self.description().splitlines()[0]
         self.assertEqual(first, "▶ 실전 운동 쇼츠 전체 보기: " + PLAYLIST_URL)
 
     def test_the_second_line_is_the_previous_episode(self):
         lines = self.description().splitlines()
         self.assertEqual(lines[1], "▷ 지난 편 이어보기: 지난 편 제목 " + PREV_URL)
 
-    def test_the_caption_body_stays_below_a_blank_line(self):
+    def test_the_description_body_stays_below_a_blank_line(self):
         description = self.description()
-        self.assertIn("\n\n", description)
         head, body = description.split("\n\n", 1)
         self.assertEqual(head.count("\n"), 1)          # 링크는 두 줄뿐이다
-        self.assertIn(SCRIPT["quote"], body)
         self.assertNotIn("지난 편 제목", body)
+        self.assertEqual(body, make_short.build_description(dict(SCRIPT)).strip())
 
     def test_the_channel_name_tail_is_trimmed_from_the_previous_title(self):
         title, _url = make_short.previous_short(
@@ -95,10 +95,14 @@ class PreviousPickTests(LinkCase):
         self.assertIn(OLDER_URL, description)
         self.assertNotIn(PREV_URL, description)
 
+    def test_the_recorded_title_is_used_when_the_lookup_has_no_title(self):
+        description = self.description({"AbCdEf12345": ("", True)})
+        self.assertIn("▷ 지난 편 이어보기: 지난 편 제목 " + PREV_URL, description)
+
     def test_no_live_previous_video_leaves_only_the_playlist(self):
-        description = self.description(
-            {"AbCdEf12345": ("", False), "OlDeR999999": ("", False)})
-        head = description.split("\n\n", 1)[0]
+        head = self.description(
+            {"AbCdEf12345": ("", False), "OlDeR999999": ("", False)}
+        ).split("\n\n", 1)[0]
         self.assertEqual(head, "▶ 실전 운동 쇼츠 전체 보기: " + PLAYLIST_URL)
 
     def test_video_ids_are_read_from_every_short_url_shape(self):
@@ -112,8 +116,7 @@ class PreviousPickTests(LinkCase):
 
 class SafetyTests(LinkCase):
     def test_a_banned_word_in_the_previous_title_drops_the_whole_line(self):
-        description = self.description(
-            {"AbCdEf12345": ("균형 감각을 잡는 법", True)})
+        description = self.description({"AbCdEf12345": ("균형 감각을 잡는 법", True)})
         self.assertNotIn("지난 편 이어보기", description)
         self.assertEqual(description.splitlines()[0],
                          "▶ 실전 운동 쇼츠 전체 보기: " + PLAYLIST_URL)
@@ -138,19 +141,14 @@ class FallbackTests(LinkCase):
         self.assertTrue(description.startswith("▷ 지난 편 이어보기: "))
         self.assertNotIn(PLAYLIST_URL, description)
 
-    def test_without_any_link_the_description_is_the_caption(self):
+    def test_without_any_link_the_description_is_the_plain_description(self):
         empty_state = os.path.join(self.tmp.name, "빈기록.txt")
         with open(empty_state, "w", encoding="utf-8") as handle:
             handle.write("# 최근 사용한 명언\n")
         description = make_short.build_youtube_description(
             dict(SCRIPT), state_file=empty_state,
             links_file=os.path.join(self.tmp.name, "없는파일.json"), fetch=self.fetch({}))
-        self.assertEqual(description, make_short.build_caption(dict(SCRIPT)))
-
-    def test_a_failed_lookup_keeps_the_link_without_a_title(self):
-        # 연결 실패는 '지워졌다'가 아니므로 링크는 그대로 쓰고 제목만 비운다.
-        description = self.description({"AbCdEf12345": ("", True)})
-        self.assertIn("▷ 지난 편 이어보기: " + PREV_URL, description)
+        self.assertEqual(description, make_short.build_description(dict(SCRIPT)).strip())
 
 
 class DryRunTests(LinkCase):
@@ -164,13 +162,12 @@ class DryRunTests(LinkCase):
         self.assertIn(payload["caption"], payload["description"])
 
     def _dry_run(self):
-        import io
-        from contextlib import redirect_stdout
         buffer = io.StringIO()
         with redirect_stdout(buffer):
             make_short.main(["--dry-run", "--no-ai", "--slot", "morning",
                              "--quote-state", self.state, "--links-file", self.links])
-        return json.loads(buffer.getvalue()[buffer.getvalue().index("{"):])
+        text = buffer.getvalue()
+        return json.loads(text[text.index("{"):])
 
 
 class UploadTests(LinkCase):
@@ -183,6 +180,7 @@ class UploadTests(LinkCase):
 
         out = os.path.join(self.tmp.name, "short.mp4")
         with mock.patch.object(make_short, "render", lambda *a, **k: None), \
+                mock.patch.object(make_short, "publish_check", lambda *a, **k: True), \
                 mock.patch.object(make_short, "upload_video", fake_upload), \
                 mock.patch.object(make_short, "oembed_title",
                                   lambda video_id, fetch=None, timeout=8:
@@ -194,6 +192,42 @@ class UploadTests(LinkCase):
         self.assertTrue(description.startswith("▶ 실전 운동 쇼츠 전체 보기: " + PLAYLIST_URL))
         self.assertIn("▷ 지난 편 이어보기: 지난 편 제목 " + PREV_URL, description)
         self.assertNotIn("https://umsports.kr", description)
+
+
+class AiNoticeTests(unittest.TestCase):
+    def test_the_upload_marks_the_video_as_synthetic_media(self):
+        """AI 고지 — videos.insert 의 status.containsSyntheticMedia 를 True 로 보낸다."""
+        sent = {}
+
+        class FakeResponse:
+            def __init__(self, payload=None, headers=None):
+                self._payload = payload or {}
+                self.headers = headers or {}
+
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return self._payload
+
+        def fake_post(url, params=None, headers=None, json=None, timeout=None):
+            sent["json"] = json
+            return FakeResponse(headers={"Location": "https://upload.example/put"})
+
+        def fake_put(url, data=None, headers=None, timeout=None):
+            return FakeResponse({"id": "NeWNeW12345", "status": {"privacyStatus": "public"}})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            video = os.path.join(tmp, "short.mp4")
+            with open(video, "wb") as handle:
+                handle.write(b"0" * 32)
+            with mock.patch.object(make_short, "access_token_from_refresh", lambda: "t"), \
+                    mock.patch.object(make_short.requests, "post", fake_post), \
+                    mock.patch.object(make_short.requests, "put", fake_put):
+                url, _data = make_short.upload_video(video, "제목", "설명", ["#태그"])
+        self.assertEqual(url, "https://youtu.be/NeWNeW12345")
+        self.assertIs(sent["json"]["status"]["containsSyntheticMedia"], True)
+        self.assertEqual(sent["json"]["status"]["privacyStatus"], "public")
 
 
 if __name__ == "__main__":
