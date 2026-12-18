@@ -50,11 +50,12 @@ name: YouTube Shorts (오전 한 문장+한 동작 · 저녁 오늘의 한 동�
 # bgm_quiet_grit.mp3 (모두 자체 생성 오리지널, assets/BGM_LICENSE.md 참고).
 
 on:
-  schedule:
-    # 매시간 돈다(UTC 30분 = KST 30분). 실제 제작·업로드는 make_short.py 게이트가 정한다:
-    # 지금 차례의 슬롯(오전 08:30 · 저녁 20:00 KST)을 오늘 아직 안 올렸을 때만 만들고,
-    # 그 외에는 [Skip] 으로 끝난다.
-    - cron: "30 * * * *"
+  # 2026-12-18 구름이 인수인계 요청으로 자체 schedule 비활성화 (구버전 스톡 쇼츠 오발행 방지, workflow_dispatch만 유지)
+  # schedule:
+  #   # 매시간 돈다(UTC 30분 = KST 30분). 실제 제작·업로드는 make_short.py 게이트가 정한다:
+  #   # 지금 차례의 슬롯(오전 08:30 · 저녁 20:00 KST)을 오늘 아직 안 올렸을 때만 만들고,
+  #   # 그 외에는 [Skip] 으로 끝난다.
+  #   - cron: "30 * * * *"
   workflow_dispatch:
     inputs:
       privacy:
