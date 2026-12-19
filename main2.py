@@ -1244,6 +1244,25 @@ def pick_stock_images(queries, count=MAX_STOCK_IMAGES_PER_POST, timeout=15):
     return found
 
 
+def korean_stock_alt(issue_title, image_item=None):
+    """스톡 사진 alt 를 한국어 글로 만든다.
+
+    2026-12-19 점검: Unsplash·Pexels 의 alt_description 은 영어라
+    (예: "hospital bed near couch") 한국어 검색과 화면읽기 프로그램에
+    도움이 되지 않았다. 글 제목으로 한국어 alt 를 만들고, 제목이 없을 때만
+    원래 설명을 그대로 쓴다.
+    """
+    title = re.sub(r"\s+", " ", (issue_title or "")).strip()
+    if title:
+        alt = title + " 관련 사진"
+    else:
+        alt = ((image_item or {}).get("alt") or "").strip()
+    alt = alt.replace('"', "'")
+    if len(alt) > 90:
+        alt = alt[:87].rstrip() + "..."
+    return alt
+
+
 def make_stock_image_html(image_item, issue_title):
     """스톡 사진 1장을 정확한 출처·라이선스 캡션이 붙은 figure로 감쌉니다."""
     if not image_item:
@@ -1254,7 +1273,7 @@ def make_stock_image_html(image_item, issue_title):
     credit = image_item.get("credit") or ("Photo by Unknown on " + image_item.get("source", "Stock"))
     page_url = image_item.get("source_url", "")
     license_name = image_item.get("license", "")
-    alt_text = html_lib.escape((image_item.get("alt") or issue_title or "")[:90], quote=True)
+    alt_text = html_lib.escape(korean_stock_alt(issue_title, image_item), quote=True)
 
     html = '<figure style="margin:28px 0;text-align:center;">'
     html += '<img src="' + html_lib.escape(image_url, quote=True) + '" alt="' + alt_text + '" loading="lazy" style="max-width:100%;height:auto;border-radius:8px;"/>'
@@ -1360,6 +1379,75 @@ def body_to_html(body, post_data):
     return html
 
 
+def get_recent_posts_by_label(label, limit=2, exclude_title="", access_token=None):
+    """같은 라벨의 최근 글(내부 링크용). 실패하면 빈 목록을 돌려준다.
+
+    2026-12-19 점검: 블로그 2번 글 본문에는 내부 링크가 하나도 없었다(블로그 1번은
+    2026-12-15 같은 라벨 최근 글 2개를 붙인다). 크롤러가 같은 주제의 다른 글로
+    이어 들어오게, 같은 라벨의 최근 글을 본문 끝에 연결한다.
+    """
+    label = (label or "").strip()
+    if not label:
+        return []
+    if access_token is None:
+        if not (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET and GOOGLE_REFRESH_TOKEN):
+            return []
+        try:
+            access_token = get_access_token()
+        except Exception as e:
+            print("[Internal] Label lookup skipped: " + str(e))
+            return []
+    try:
+        response = requests.get(
+            "https://www.googleapis.com/blogger/v3/blogs/" + BLOG_ID + "/posts",
+            headers={"Authorization": "Bearer " + access_token},
+            params={
+                "labels": label,
+                "maxResults": limit + 3,
+                "status": "live",
+                "fields": "items(title,url)",
+            },
+            timeout=20,
+        )
+    except Exception as e:
+        print("[Internal] Label lookup failed: " + str(e))
+        return []
+    if response.status_code != 200:
+        print("[Internal] Label lookup failed: HTTP " + str(response.status_code))
+        return []
+    posts = []
+    for item in response.json().get("items", []):
+        post_title = (item.get("title") or "").strip()
+        post_url = (item.get("url") or "").strip()
+        if not post_title or not post_url or post_title == exclude_title:
+            continue
+        if any(post_url == kept["url"] for kept in posts):
+            continue
+        posts.append({"title": post_title, "url": post_url})
+        if len(posts) >= limit:
+            break
+    return posts
+
+
+def related_posts_html(posts, label=""):
+    """같은 주제 글 더 보기 상자(내부 링크). 연결할 글이 없으면 빈 문자열."""
+    posts = list(posts or [])
+    if not posts:
+        return ""
+    heading = "📎 " + (html_lib.escape(label) + " " if label else "") + "다른 기사도 보세요"
+    html = ('<div style="background:#f7f9ff;border:1px solid #dde3f0;border-radius:12px;'
+            'padding:18px 22px;margin:32px 0;">'
+            '<p style="margin:0 0 10px 0;font-size:15px;font-weight:700;color:#1565c0;">'
+            + heading + "</p>")
+    for post in posts:
+        html += ('<p style="margin:6px 0;font-size:15px;line-height:1.7;">'
+                 '<a href="' + html_lib.escape(post["url"], quote=True) + '" '
+                 'style="color:#1a1a2e;text-decoration:none;">'
+                 '• ' + html_lib.escape(post["title"]) + "</a></p>")
+    html += "</div>\n"
+    return html
+
+
 def get_access_token():
     response = requests.post(
         "https://oauth2.googleapis.com/token",
@@ -1419,6 +1507,13 @@ def post_to_blogger(post_data, retry=2):
         try:
             access_token = get_access_token()
             body_html = body_to_html(post_data["body"], post_data)
+            # 같은 라벨의 최근 글 2개를 본문 끝에 연결한다(내부 링크 — 검색 크롤러·체류시간).
+            related = get_recent_posts_by_label(labels[0] if labels else "",
+                                                exclude_title=post_data["title"],
+                                                access_token=access_token)
+            if related:
+                body_html += related_posts_html(related, labels[0] if labels else "")
+                print("[Internal] 같은 라벨 글 " + str(len(related)) + "개 연결")
             url = "https://www.googleapis.com/blogger/v3/blogs/" + BLOG_ID + "/posts?isDraft=false"
             headers = {"Authorization": "Bearer " + access_token, "Content-Type": "application/json"}
             payload = {

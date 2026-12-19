@@ -735,5 +735,66 @@ class LengthRetryTest(unittest.TestCase):
         self.assertIn("분량이 모자랐습니다", hinted)
 
 
+class StockAltTests(unittest.TestCase):
+    """스톡 사진 alt — 영어 설명 대신 한국어 글 제목(2026-12-19 점검)."""
+
+    def _stock(self):
+        return {"url": "https://images.unsplash.com/a1.jpg", "alt": "city street",
+                "source": "Unsplash", "author": "Jane Doe",
+                "credit": "Photo by Jane Doe on Unsplash"}
+
+    def test_alt_uses_korean_issue_title(self):
+        alt = main2.korean_stock_alt("췌장암 조기 발견이 어려운 이유", self._stock())
+        self.assertIn("췌장암 조기 발견이 어려운 이유", alt)
+        self.assertNotIn("city street", alt)
+
+    def test_alt_falls_back_to_source_description_without_title(self):
+        self.assertEqual(main2.korean_stock_alt("", self._stock()), "city street")
+
+    def test_alt_drops_double_quotes_and_caps_length(self):
+        alt = main2.korean_stock_alt('"따옴표" 제목 ' + "가" * 120, self._stock())
+        self.assertNotIn('"', alt)
+        self.assertLessEqual(len(alt), 90)
+
+    def test_stock_figure_uses_korean_alt(self):
+        html = main2.make_stock_image_html(self._stock(), "기사 제목")
+        self.assertIn('alt="기사 제목 관련 사진"', html)
+        self.assertNotIn("city street", html)
+
+
+class RelatedPostsTests(unittest.TestCase):
+    """같은 라벨 최근 글로 만드는 내부 링크(2026-12-19 점검)."""
+
+    def test_html_links_each_post(self):
+        html = main2.related_posts_html(
+            [{"title": "기사 하나", "url": "https://insaplayer.blogspot.com/2026/12/a.html"},
+             {"title": "기사 둘", "url": "https://insaplayer.blogspot.com/2026/12/b.html"}],
+            "경제")
+        self.assertIn("https://insaplayer.blogspot.com/2026/12/a.html", html)
+        self.assertIn("https://insaplayer.blogspot.com/2026/12/b.html", html)
+        self.assertIn("경제", html)
+
+    def test_html_is_empty_without_posts(self):
+        self.assertEqual(main2.related_posts_html([], "경제"), "")
+
+    def test_label_lookup_skips_own_title_and_respects_limit(self):
+        response = mock.Mock(status_code=200)
+        response.json.return_value = {"items": [
+            {"title": "오늘 쓴 글", "url": "https://x/1.html"},
+            {"title": "어제 쓴 글", "url": "https://x/2.html"},
+            {"title": "그제 쓴 글", "url": "https://x/3.html"},
+        ]}
+        with mock.patch.object(main2.requests, "get", return_value=response) as getter:
+            posts = main2.get_recent_posts_by_label("경제", limit=2, exclude_title="오늘 쓴 글",
+                                                    access_token="token")
+        self.assertEqual([p["title"] for p in posts], ["어제 쓴 글", "그제 쓴 글"])
+        self.assertEqual(getter.call_args.kwargs["params"]["labels"], "경제")
+
+    def test_label_lookup_returns_empty_on_http_error(self):
+        response = mock.Mock(status_code=500)
+        with mock.patch.object(main2.requests, "get", return_value=response):
+            self.assertEqual(main2.get_recent_posts_by_label("경제", access_token="t"), [])
+
+
 if __name__ == "__main__":
     unittest.main()
