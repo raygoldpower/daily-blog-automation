@@ -111,8 +111,10 @@ import urllib.parse
 import requests
 
 import publish_gate
-from content_rules import (BANNED_WORDS_RULE, banned_word_problems,
-                           find_banned_words)
+import content_standard_v3 as content_v3
+from content_rules import (BANNED_WORDS_RULE, EXAGGERATION_RULE, banned_word_problems,
+                           exaggeration_problems, find_banned_words, find_exaggerations)
+from content_standard_v3 import THUMBS_AXIS_RULE
 
 try:                      # 구름이 지정 대본 큐(2026-12-16). 없으면 AI 대본으로 그대로 간다.
     import gureum_queue
@@ -2469,14 +2471,13 @@ def quote_tags(quote, limit=6):
     return tags[:limit]
 
 
-def script_banned_words(source):
-    """대본에서 발행물로 나가는 텍스트만 모아 금지 단어를 찾는다(기준 v2 [4]).
+def _script_published_texts(source):
+    """대본에서 발행물로 나가는 텍스트만 모은다(제목·자막·설명란 재료·키워드·태그).
 
-    제목·자막(intro/body/kill)·설명란 재료(답 블록·배경·키워드·태그)를 본다.
     프롬프트 지시문이나 내부 메모는 발행물이 아니므로 보지 않는다.
     """
     source = source or {}
-    return find_banned_words(
+    return (
         source.get("title"), source.get("ko"), source.get("screen"),
         source.get("quote"), source.get("story"), source.get("body_lines"),
         source.get("story_lines"), source.get("kill"), source.get("kill_lines"),
@@ -2486,6 +2487,16 @@ def script_banned_words(source):
         source.get("hook_lines"), source.get("hook"),
         source.get("caption_lines"),
     )
+
+
+def script_banned_words(source):
+    """대본에서 발행물로 나가는 텍스트만 모아 금지 단어를 찾는다(기준 v2 [4])."""
+    return find_banned_words(*_script_published_texts(source))
+
+
+def script_exaggerations(source):
+    """대본에서 발행물로 나가는 텍스트만 모아 과장·공포 표현을 찾는다(기준 v3, 2026-12-19)."""
+    return find_exaggerations(*_script_published_texts(source))
 
 
 def quote_screen(quote):
@@ -4417,6 +4428,11 @@ JSON 을 쓰기 전에 대본을 처음부터 소리 내어 읽어 보고, 아�
 
 [절대 금지 단어]
 """ + BANNED_WORDS_RULE + """
+
+""" + EXAGGERATION_RULE + """
+
+[형식 경계 — 기준 v3]
+이 A 형식은 명언 감성만 다룬다 — 얕은 운동 상식·운동 팁을 섞지 않는다. 자동 발행에는 쓰지 않는다.
 """
 
 
@@ -4665,6 +4681,10 @@ def practical_cut_check(quote):
     problems.extend(banned_word_problems(title, cuts, hook, quote.get("keywords"),
                                          quote.get("answer"), quote.get("pose"),
                                          quote.get("muscles")))
+    # 기준 v3(2026-12-19): 과장·공포 표현 차단 — '찢어진다/날아간다/무너진다' 류
+    problems.extend(exaggeration_problems(title, cuts, hook, quote.get("keywords"),
+                                          quote.get("answer"), quote.get("pose"),
+                                          quote.get("muscles")))
     return problems
 
 
@@ -4721,6 +4741,24 @@ def gureum_cut_problems(quote):
     problems.extend(banned_word_problems(
         quote.get("title"), groups, quote.get("hook_lines"), quote.get("caption_lines"),
         quote.get("keywords"), quote.get("tags")))
+    problems.extend(exaggeration_problems(
+        quote.get("title"), groups, quote.get("hook_lines"), quote.get("caption_lines"),
+        quote.get("keywords"), quote.get("tags")))
+    # 기준 v3(2026-12-19): 4기둥·엄지 축 연결·컷별 프롬프트(실물 양말 스펙)
+    problems.extend(content_v3.pillar_problems(quote.get("pillar")))
+    if not str(quote.get("pillar") or "").strip():
+        warnings.append("[v3] 4기둥(제품·이론·운동법·팀)이 적혀 있지 않습니다 — 기획서에 하나를 정해 주세요")
+    if not str(quote.get("axis_link") or "").strip():
+        warnings.append("[v3] 엄지 축 연결 문장(axis_link)이 없습니다 — 모든 영상은 엄지 축에 연결돼야 합니다")
+    prompts = [str(item or "") for item in (quote.get("cut_prompts") or [])
+               if str(item or "").strip()]
+    if not prompts:
+        warnings.append("[v3] 컷별 생성 프롬프트가 없습니다 — 양말이 나오면 실물 스펙(발목 커프 가로·태극)을 꼭 넣어 주세요")
+    for index, prompt in enumerate(prompts, start=1):
+        problems.extend("%d컷 %s" % (index, note)
+                        for note in content_v3.sock_prompt_problems(prompt))
+        warnings.extend("%d컷 %s" % (index, note)
+                        for note in content_v3.sock_prompt_warnings(prompt))
     whole = " ".join(lines)
     for word in B_HOSPITAL_WORDS:
         if word in whole:
@@ -4765,6 +4803,10 @@ def gureum_from_payload(data, day=None, slot="", normalized=False):
                                     gureum_queue.slot_key(slot) or "auto")),
         "format": G_FORMAT,
         "source": payload.get("source") or "gureum",
+        # 기준 v3(2026-12-19): 4기둥·엄지 축 연결 문장·컷별 생성 프롬프트
+        "pillar": payload.get("pillar") or "",
+        "axis_link": payload.get("axis_link") or "",
+        "cut_prompts": [str(cut.get("prompt") or "") for cut in payload["cuts"]],
         "author": "유엠스포츠",
         "author_en": "",
         "role": "",
@@ -4866,6 +4908,11 @@ def ai_quote_check(quote):
             problems.append("hook 줄이 %d자보다 짧습니다: '%s'"
                             % (PINNED_TITLE_MIN_CHARS, line))
     problems.extend(banned_word_problems(
+        quote.get("title"), quote.get("ko"), quote.get("story"),
+        quote.get("body_lines"), quote.get("kill"), quote.get("context"),
+        quote.get("keywords"), quote.get("answer"), quote.get("pose"),
+        quote.get("muscles"), quote.get("hook_lines")))
+    problems.extend(exaggeration_problems(
         quote.get("title"), quote.get("ko"), quote.get("story"),
         quote.get("body_lines"), quote.get("kill"), quote.get("context"),
         quote.get("keywords"), quote.get("answer"), quote.get("pose"),
@@ -5085,6 +5132,7 @@ CLAUDE_LEAN_SYSTEM_PROMPT = """당신은 유엠스포츠(@umsportskorea) 쇼츠�
 [절대 지킬 선]
 - """ + BANNED_WORDS_RULE + """
 - 확인하지 않은 수치·연구·사례를 지어내지 않는다. 병원·치료 이야기, 면책 문구를 넣지 않는다.
+""" + EXAGGERATION_RULE + """
 
 [출력]
 아래 키를 가진 JSON 객체 하나만 출력한다. 설명·인사말·코드블록 표시를 붙이지 않는다.
@@ -5145,6 +5193,10 @@ CLAUDE_ACTION_SYSTEM_PROMPT = """당신은 유엠스포츠(@umsportskorea) 쇼�
 - 오전은 가벼운 스트레칭·생활 습관·장비 점검처럼 부담 없이 따라 할 수 있는 것.
   (발목·종아리·어깨·손목·허리·발바닥, 양말·신발끈·보호대처럼 매일 쓰는 장비)
 - 최근 영상과 같은 부위를 반복하지 않는다.
+
+""" + THUMBS_AXIS_RULE + """
+
+""" + EXAGGERATION_RULE + """
 
 [절대 지킬 선]
 - """ + BANNED_WORDS_RULE + """
@@ -5254,6 +5306,7 @@ def action_check(quote):
         problems.append("사진 검색어(queries)가 %d개가 아닙니다(지금 %d개)"
                         % (len(M_BEATS), len(queries)))
     problems.extend(banned_word_problems(title, cuts, hook, quote.get("keywords")))
+    problems.extend(exaggeration_problems(title, cuts, hook, quote.get("keywords")))
     return problems
 
 
@@ -5439,6 +5492,9 @@ def lean_quote_check(quote):
         if any(word in low for word in EMPTY_VENUE_QUERY_WORDS):
             problems.append("빈 경기장을 부르는 검색어입니다: " + query)
     problems.extend(banned_word_problems(
+        title, lines, action, quote.get("keywords"), quote.get("context"),
+        quote.get("original")))
+    problems.extend(exaggeration_problems(
         title, lines, action, quote.get("keywords"), quote.get("context"),
         quote.get("original")))
     return problems
@@ -5794,6 +5850,10 @@ CLAUDE_PRACTICAL_SYSTEM_PROMPT = """당신은 유엠스포츠(@umsportskorea) �
 주제만 다를 뿐 말투·호흡·구성이 기준이다. 주제는 베끼지 말고 다른 상황을 고른다.
 
 """ + practical_examples_text() + """
+
+""" + THUMBS_AXIS_RULE + """
+
+""" + EXAGGERATION_RULE + """
 
 [규격 — 화면에 그대로 올라간다]
 - cut1~cut6: ①~⑤는 정확히 두 줄, ⑥은 한 줄. 한 줄 8~12자(공백 포함), 두 줄 합 24자 이하.
@@ -7173,6 +7233,9 @@ def _gureum_script(args, slot=None):
           % (source, gureum_cut_count(quote),
              sum(gureum_weights(gureum_beats(quote))),
              len(quote.get("caption_lines") or [])), flush=True)
+    if quote.get("pillar") or quote.get("axis_link"):
+        print("[Queue] 기준 v3 기둥: %s · 엄지 축 연결: %s"
+              % (quote.get("pillar") or "-", quote.get("axis_link") or "-"), flush=True)
     return quote_script(quote)
 
 
@@ -7269,6 +7332,12 @@ def main(argv=None):
     if banned:
         print("[Gate] 금지 단어가 있어 이번 회차 발행을 중단합니다: "
               + ", ".join(banned), flush=True)
+        return 1
+    # 기준 v3(2026-12-19): 과장·공포 표현도 발행 전에 막는다.
+    exaggerated = script_exaggerations(script)
+    if exaggerated:
+        print("[Gate] 과장·공포 표현이 있어 이번 회차 발행을 중단합니다: "
+              + ", ".join(exaggerated), flush=True)
         return 1
     beats = beats_for(script)
     weights = beat_weights(beats, script_format(script))

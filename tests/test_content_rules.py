@@ -14,6 +14,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 import content_rules  # noqa: E402
+import content_standard_v3  # noqa: E402
 import main  # noqa: E402
 import make_short  # noqa: E402
 
@@ -52,6 +53,105 @@ class BannedWordTests(unittest.TestCase):
         caption = make_short.build_caption({"title": "제목", "quote": "명언"})
         self.assertTrue(caption.endswith(make_short.PROFILE_LINK_LINE))
         self.assertEqual(content_rules.find_banned_words(caption), [])
+
+
+class ExaggerationTests(unittest.TestCase):
+    """기준 v3 (2026-12-19): 과장·공포 표현은 검사기에서 막는다."""
+
+    def test_exaggeration_terms_are_flagged(self):
+        cases = [
+            ("발바닥이 찢어진다", ["찢어진다"]),
+            ("무릎이 찢어져요", ["찢어진다"]),
+            ("엄지가 뜨면 첫 스텝도 날아간다", ["날아간다"]),
+            ("엉덩이가 잠들면 무릎이 무너진다", ["무너진다"]),
+            ("허리가 부러질 것 같아요", ["부러진다"]),
+            ("가슴이 터진다", ["터진다"]),
+            ("고관절이 박살난다", ["박살"]),
+        ]
+        for text, expected in cases:
+            self.assertEqual(content_rules.find_exaggerations(text), expected, text)
+
+    def test_plain_or_negative_phrasing_passes(self):
+        for text in ("무릎이 안쪽으로 무너지지 않게 버텨요",
+                     "찢어지지 않게 조심해요",
+                     "무너진 뒤에 다시 서는 팀",
+                     "발목이 잘 버텨요"):
+            self.assertEqual(content_rules.find_exaggerations(text), [], text)
+
+    def test_problems_shape_and_prompt_rule(self):
+        problems = content_rules.exaggeration_problems("발바닥이 찢어진다")
+        self.assertTrue(any("과장·공포" in p and "찢어진다" in p for p in problems))
+        for word in ("찢어진다", "날아간다", "무너진다"):
+            self.assertIn(word, content_rules.EXAGGERATION_RULE)
+
+
+class ContentStandardV3Tests(unittest.TestCase):
+    """기준 v3 (2026-12-19): thUMbs 축·4기둥·실물 양말 스펙·프레이밍·폴백."""
+
+    def test_axis_and_pillars(self):
+        self.assertEqual(content_standard_v3.PILLARS, ("제품", "이론", "운동법", "팀"))
+        rule = content_standard_v3.THUMBS_AXIS_RULE
+        for word in ("사소한 1초 공감(POV)", "3초 체감 원리", "대화체 존댓말 구어",
+                     "axis_link", "4기둥", "섞지 않는다", "지어내지 않는다"):
+            self.assertIn(word, rule)
+
+    def test_sock_spec_follows_the_real_photos(self):
+        spec = content_standard_v3.TAVISPORTS_SOCK_SPEC
+        self.assertIn("1:4", spec["toe_split"])
+        self.assertIn("3중 곡선 아치", spec["instep_symbol"])
+        self.assertIn("가로", spec["ankle_logo"])
+        self.assertIn("back ankle cuff", spec["ankle_logo"])
+        self.assertIn("태극", spec["ankle_logo"])
+        self.assertIn("세로", spec["ankle_logo"])
+        self.assertIn("4구역", spec["sole"])
+        self.assertIn("실리콘", spec["sole"])
+
+    def test_cut_prompt_separates_close_up_and_action_framing(self):
+        first = content_standard_v3.build_cut_prompt(1, "턴할 때 발이 밀려요", "plants big toe")
+        self.assertIn("low-angle real product close-up", first)
+        self.assertIn("back ankle cuff bottom", first)
+        self.assertIn("taegeuk", first)
+        self.assertIn("script line this cut must match", first)
+        second = content_standard_v3.build_cut_prompt(2, "둘째 컷", "turns left")
+        self.assertIn("waist-down", second)
+        self.assertIn("feet always in frame", second)
+
+    def test_vertical_calf_logo_is_flagged_but_corrected_prompt_passes(self):
+        wrong = ("[Subject] Korean amateur futsal player, black tabi socks (big toe separated only, "
+                 "arch logo on instep, blank ankle front, UM SPORTS vertical on back calf, "
+                 "silicone grip dots on sole, NO sole logo, NO five-toe)")
+        self.assertTrue(content_standard_v3.sock_prompt_problems(wrong))
+        good = content_standard_v3.build_cut_prompt(1, "자막", "action")
+        self.assertEqual(content_standard_v3.sock_prompt_problems(good), [])
+        self.assertEqual(content_standard_v3.sock_prompt_warnings(good), [])
+        self.assertEqual(content_standard_v3.pillar_problems("제품"), [])
+        self.assertTrue(content_standard_v3.pillar_problems("명언"))
+
+    def test_fallback_rule_lists_photo_and_card_news(self):
+        self.assertIn("고화질 실사 사진", content_standard_v3.FALLBACK_RULE)
+        self.assertIn("카드뉴스", content_standard_v3.FALLBACK_RULE)
+        self.assertEqual(content_standard_v3.FALLBACK_LADDER[-1], "카드뉴스(4컷 정지 카드)")
+
+    def test_prompts_carry_v3_axis_and_exaggeration_rule(self):
+        for prompt in (make_short.CLAUDE_PRACTICAL_SYSTEM_PROMPT,
+                       make_short.CLAUDE_ACTION_SYSTEM_PROMPT):
+            self.assertIn("사소한 1초 공감(POV)", prompt)
+            self.assertIn(content_rules.EXAGGERATION_RULE, prompt)
+        for prompt in (make_short.CLAUDE_SYSTEM_PROMPT,
+                       make_short.CLAUDE_LEAN_SYSTEM_PROMPT):
+            self.assertIn(content_rules.EXAGGERATION_RULE, prompt)
+
+    def test_exaggeration_is_refused_by_script_checks_and_main_gate(self):
+        quote, problems = make_short.gureum_from_payload(
+            {"cuts": ["엉덩이가 잠들면 무릎이 무너진다", "엉덩이 힘을 못 써서 그래요",
+                       "밴드 걸고 15회 밀어내요", "엉덩이로 버텨요"],
+             "caption": ["한 줄", "두 줄", "#유엠스포츠"]},
+            day=make_short.datetime.date(2026, 12, 19), slot="pm")
+        self.assertTrue(any("과장·공포" in p and "무너진다" in p for p in problems), problems)
+        self.assertEqual(make_short.script_exaggerations(
+            {"title": "무릎이 무너진다", "body_lines": [["한 줄"]]}), ["무너진다"])
+        self.assertEqual(make_short.script_banned_words(
+            {"title": "무릎이 무너진다"}), [])
 
 
 class BlogGateTests(unittest.TestCase):

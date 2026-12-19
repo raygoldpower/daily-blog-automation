@@ -83,6 +83,11 @@ def _hashtags(lines):
     return tags
 
 
+def _normalize_str(value):
+    """문자열 한 줄로 정리(앞뒤 공백·줄바꿈 제거)."""
+    return re.sub(r"\s+", " ", str(value or "")).strip()
+
+
 def normalize(data, day=None, slot=""):
     """구름이 JSON → 이 파이프라인이 쓰는 모양.
 
@@ -103,8 +108,11 @@ def normalize(data, day=None, slot=""):
             text = raw.get("text") or raw.get("line") or raw.get("subtitle") or ""
             given = _lines(raw.get("lines"))
             search = raw.get("search") or raw.get("query") or raw.get("stock") or ""
+            prompt = str(raw.get("prompt") or raw.get("video_prompt") or "").strip()
+            framing = _normalize_str(raw.get("framing"))
         else:
             text, given, search = raw, [], ""
+            prompt, framing = "", ""
         lines = given or _lines(text)
         if not lines:
             raise ValueError("%d번째 컷이 비었습니다" % (index + 1))
@@ -112,7 +120,9 @@ def normalize(data, day=None, slot=""):
             warnings.append("%d번째 컷이 %d줄입니다 — 한 컷은 두 줄까지 씁니다"
                             % (index + 1, len(lines)))
         cuts.append({"text": " ".join(lines), "lines": lines,
-                     "search": " ".join(_lines(search))})
+                     "search": " ".join(_lines(search)),
+                     # 기준 v3(2026-12-19): 컷별 생성 프롬프트·프레이밍 — 있으면 그대로 보존한다.
+                     "prompt": prompt, "framing": framing})
     if not GUREUM_CUT_MIN <= len(cuts) <= GUREUM_CUT_MAX:
         raise ValueError("컷은 %d~%d개여야 합니다(지금 %d개) — 4컷이면 ①상황 ②원인 ③행동 ④결과"
                          % (GUREUM_CUT_MIN, GUREUM_CUT_MAX, len(cuts)))
@@ -139,6 +149,9 @@ def normalize(data, day=None, slot=""):
         "day": (day.strftime("%Y-%m-%d") if hasattr(day, "strftime") else str(day or "")) or "",
         "source": str(data.get("source") or "gureum").strip() or "gureum",
         "format": str(data.get("format") or "G").strip().upper() or "G",
+        # 기준 v3(2026-12-19): 4기둥(제품·이론·운동법·팀)과 엄지 축 연결 문장 — 선택 키, 있으면 보존.
+        "pillar": str(data.get("pillar") or "").strip(),
+        "axis_link": str(data.get("axis_link") or "").strip(),
         "cuts": cuts,
         "caption": caption,
         "tags": tags,

@@ -512,5 +512,86 @@ class SubtitleBoxTests(unittest.TestCase):
         self.assertGreater(bottom - top, make_short.G_SUBTITLE_MIN_FONT * 2)
 
 
+class StandardV3QueueTests(unittest.TestCase):
+    """기준 v3 (2026-12-19) — 4기둥·엄지 축·컷별 프롬프트(실물 양말 스펙)·과장 표현."""
+
+    def _problems(self, data):
+        quote, problems = make_short.gureum_from_payload(
+            data, day=make_short.datetime.date(2026, 12, 19), slot="pm")
+        return quote, problems, make_short.gureum_cut_problems(quote)[1]
+
+    def test_pillar_axis_and_cut_prompt_are_kept(self):
+        prompt = make_short.content_v3.build_cut_prompt(1, "자막", "turns left")
+        data = dict(GUREUM_SCRIPTS[0],
+                    pillar="운동법",
+                    axis_link="엄지가 바닥을 잡아야 스텝이 흔들리지 않는다",
+                    cuts=[{"text": GUREUM_SCRIPTS[0]["cuts"][0], "framing": "low-angle close-up",
+                           "prompt": prompt}] + list(GUREUM_SCRIPTS[0]["cuts"][1:]))
+        payload = gureum_queue.normalize(data, day="2026-12-19", slot="pm")
+        self.assertEqual(payload["pillar"], "운동법")
+        self.assertEqual(payload["axis_link"], "엄지가 바닥을 잡아야 스텝이 흔들리지 않는다")
+        self.assertEqual(payload["cuts"][0]["prompt"], prompt)
+        self.assertEqual(payload["cuts"][0]["framing"], "low-angle close-up")
+        quote, problems, warnings = self._problems(data)
+        self.assertEqual(problems, [])
+        self.assertEqual(quote["pillar"], "운동법")
+        self.assertEqual(quote["cut_prompts"][0], prompt)
+        self.assertFalse(any("4기둥" in note for note in warnings), warnings)
+
+    def test_missing_v3_fields_only_warn(self):
+        _, problems, warnings = self._problems(GUREUM_SCRIPTS[0])
+        self.assertEqual(problems, [])
+        self.assertTrue(any("4기둥" in note for note in warnings), warnings)
+        self.assertTrue(any("axis_link" in note for note in warnings), warnings)
+
+    def test_wrong_pillar_is_refused(self):
+        data = dict(GUREUM_SCRIPTS[0], pillar="명언")
+        _, problems, _ = self._problems(data)
+        self.assertTrue(any("4기둥" in p for p in problems), problems)
+
+    def test_vertical_calf_logo_in_cut_prompt_is_refused(self):
+        wrong = ("[Subject] black tabi socks (big toe separated only, arch logo on instep, "
+                 "blank ankle front, UM SPORTS vertical on back calf, NO sole logo)")
+        data = dict(GUREUM_SCRIPTS[0],
+                    cuts=[{"text": GUREUM_SCRIPTS[0]["cuts"][0], "prompt": wrong}]
+                    + list(GUREUM_SCRIPTS[0]["cuts"][1:]))
+        _, problems, _ = self._problems(data)
+        self.assertTrue(any("종아리 세로" in p for p in problems), problems)
+
+    def test_exaggeration_in_designated_script_is_refused(self):
+        data = dict(GUREUM_SCRIPTS[0])
+        data["cuts"] = ["엉덩이가 잠들면 무릎이 무너진다", *list(GUREUM_SCRIPTS[0]["cuts"])[1:]]
+        _, problems, _ = self._problems(data)
+        self.assertTrue(any("과장·공포" in p and "무너진다" in p for p in problems), problems)
+
+
+class SafetyCheckTests(unittest.TestCase):
+    """scripts/check_short.py 가 금지어·과장 표현을 발행 전 검사 항목으로 잡는가."""
+
+    def _check_short(self):
+        sys.path.insert(0, os.path.join(ROOT, "scripts"))
+        try:
+            import check_short
+        finally:
+            sys.path.pop(0)
+        return check_short
+
+    def test_banned_and_exaggeration_are_found_in_published_text(self):
+        check_short = self._check_short()
+        meta = {"title": "무릎이 무너진다", "quote": ["균형을 잡아요"],
+                "body_lines": [["발바닥이 찢어진다"]],
+                "hook_lines": ["무너진다", "찢어진다"], "tags": ["유엠스포츠"]}
+        banned, exaggerated = check_short.safety_findings(meta)
+        self.assertIn("균형", banned)
+        self.assertIn("무너진다", exaggerated)
+        self.assertIn("찢어진다", exaggerated)
+        self.assertIn("safety", [key for key, _label in check_short.ITEM_ORDER])
+
+    def test_clean_script_passes_safety(self):
+        check_short = self._check_short()
+        self.assertEqual(check_short.safety_findings({"title": "발목이 흔들릴 때",
+                                                      "quote": ["벽을 짚고 20초 버텨요"]}), ([], []))
+
+
 if __name__ == "__main__":
     unittest.main()

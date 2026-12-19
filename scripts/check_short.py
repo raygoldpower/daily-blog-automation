@@ -46,6 +46,16 @@ except Exception:  # noqa: BLE001  — numpy가 없는 환경에서도 ffmpeg �
 os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")   # cv2 5.0의 DNN 경고 로그 끄기
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+try:      # 금지어·과장 표현의 단일 정의(저장소 루트 content_rules.py) — 2026-12-19 연결
+    from content_rules import find_banned_words, find_exaggerations
+except Exception:  # noqa: BLE001 — 단독으로 복사해 쓰는 환경에서는 이 항목만 확인불가로 남는다
+    find_banned_words = None
+    find_exaggerations = None
+
 DEFAULT_FACE_MODEL = os.path.join(HERE, "models", "face_detection_yunet_2023mar.onnx")
 DEFAULT_CASCADE = os.path.join(HERE, "models", "haarcascade_frontalface_default.xml")
 
@@ -110,6 +120,7 @@ ITEM_ORDER = [
     ("cut_consistency", "컷 간 화면·인물"),
     ("duration_window", "길이·컷 구성"),
     ("subtitles", "자막"),
+    ("safety", "금지어·과장 표현"),
     ("repetition", "명언 반복"),
 ]
 
@@ -572,6 +583,36 @@ def script_cues(script):
         for text in _script_cue_lines(script.get(key)):
             add([text], key)
     return cues
+
+
+def script_texts(script):
+    """발행물로 나가는 텍스트 조각 — 제목·캡션·설명·훅·태그·자막(기준 v3, 2026-12-19)."""
+    if not isinstance(script, dict):
+        return []
+    values = []
+    for key in ("title", "caption", "description", "author", "context"):
+        value = script.get(key)
+        if isinstance(value, str) and value.strip():
+            values.append(value)
+    for key in ("hook_lines", "hook", "keywords", "tags"):
+        value = script.get(key)
+        if isinstance(value, (list, tuple)):
+            values.extend(str(item) for item in value if str(item).strip())
+    for key in ("quote", "screen_lines", "screen", "body_lines", "kill", "lines",
+                "beats_text", "story_lines"):
+        value = script.get(key)
+        if value:
+            values.extend(_script_cue_lines(value))
+    return values
+
+
+def safety_findings(script):
+    """대본에서 금지어·과장·공포 표현을 찾는다 → (banned, exaggeration) 목록."""
+    if (find_banned_words is None or find_exaggerations is None
+            or not isinstance(script, dict)):
+        return [], []
+    texts = script_texts(script)
+    return find_banned_words(*texts), find_exaggerations(*texts)
 
 
 def norm_text(s):
@@ -1118,6 +1159,31 @@ def build_report(args):
                                   "--subs 또는 --script를 주면 텍스트 검사를 한다."]},
         })
 
+    # 5.5) 금지어·과장 표현 (기준 v3, 2026-12-19) — 발행물 텍스트 전체에서 막는다.
+    if not script:
+        items.append({"key": "safety", "status": "SKIP",
+                      "summary": "대본 json이 없어 금지어·과장 표현 검사 불가",
+                      "segments": [], "details": {"banned": [], "exaggeration": []}})
+    elif find_banned_words is None or find_exaggerations is None:
+        items.append({"key": "safety", "status": "SKIP",
+                      "summary": "content_rules.py를 읽지 못해 금지어·과장 표현 검사 불가",
+                      "segments": [], "details": {"banned": [], "exaggeration": []}})
+    else:
+        banned_words, exaggerations = safety_findings(script)
+        if banned_words or exaggerations:
+            bits = []
+            if banned_words:
+                bits.append("금지어 " + str(len(banned_words)) + "개: " + ", ".join(banned_words))
+            if exaggerations:
+                bits.append("과장·공포 " + str(len(exaggerations)) + "개: " + ", ".join(exaggerations))
+            items.append({"key": "safety", "status": "FAIL",
+                          "summary": " · ".join(bits), "segments": [],
+                          "details": {"banned": banned_words, "exaggeration": exaggerations}})
+        else:
+            items.append({"key": "safety", "status": "PASS",
+                          "summary": "금지어 0 · 과장·공포 표현 0", "segments": [],
+                          "details": {"banned": [], "exaggeration": []}})
+
     # 6) 반복
     records, rec_src = load_recent(args.recent, opts["recent_days"],
                                    [args.script, args.subs, path])
@@ -1249,6 +1315,11 @@ def render_text(rep):
             for h in d["hits"][:5]:
                 tag = "중복" if h.get("level", "FAIL") == "FAIL" else "참고"
                 L.append(f"    - [{tag}] {h['source']} {h['date'] or ''} {'/'.join(h['reasons'])}")
+        if key == "safety":
+            for word in d.get("banned") or []:
+                L.append(f"    - 금지어: {word}")
+            for word in d.get("exaggeration") or []:
+                L.append(f"    - 과장·공포 표현: {word}")
         if key == "cut_consistency":
             groups = d.get("distinct_scene_groups") or []
             if groups:
