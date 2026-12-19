@@ -86,7 +86,7 @@ class ExaggerationTests(unittest.TestCase):
 
 
 class ContentStandardV3Tests(unittest.TestCase):
-    """기준 v3 (2026-12-19): thUMbs 축·4기둥·실물 양말 스펙·프레이밍·폴백."""
+    """기준 v3 (2026-12-19): 엄지 축·4기둥·실물 양말 스펙·프레이밍·폴백."""
 
     def test_axis_and_pillars(self):
         self.assertEqual(content_standard_v3.PILLARS, ("제품", "이론", "운동법", "팀"))
@@ -94,6 +94,27 @@ class ContentStandardV3Tests(unittest.TestCase):
         for word in ("사소한 1초 공감(POV)", "3초 체감 원리", "대화체 존댓말 구어",
                      "axis_link", "4기둥", "섞지 않는다", "지어내지 않는다"):
             self.assertIn(word, rule)
+        # 영문 브랜드 표기는 내부 참고일 뿐 — 프롬프트에도 넣지 않고 한국어로만 쓴다
+        self.assertNotRegex(rule, r"(?i)thumbs")
+        self.assertNotRegex(content_standard_v3.BRAND_AXIS, r"(?i)thumbs")
+        self.assertIn("엄지", rule)
+        self.assertIn("유엠스포츠", rule)
+
+    def test_brand_english_spelling_is_kept_internal_and_blocked_on_surface(self):
+        self.assertIn("thumbs", content_standard_v3.INTERNAL_BRAND_PHILOSOPHY.lower())
+        self.assertTrue(content_standard_v3.brand_spelling_problems("thUMbs 엄지에서 시작"))
+        self.assertTrue(content_standard_v3.brand_spelling_problems(["제목", ["자막 thumbs"]]))
+        self.assertEqual(content_standard_v3.brand_spelling_problems(
+            "엄지발가락으로 바닥을 눌러요", ["유엠스포츠"]), [])
+        self.assertTrue(make_short.script_brand_spelling(
+            {"title": "thUMbs", "body_lines": [["한 줄"]]}))
+        self.assertEqual(make_short.script_brand_spelling(
+            {"title": "엄지로 버텨요", "body_lines": [["한 줄"]]}), [])
+        for prompt in (make_short.CLAUDE_PRACTICAL_SYSTEM_PROMPT,
+                       make_short.CLAUDE_ACTION_SYSTEM_PROMPT,
+                       make_short.CLAUDE_SYSTEM_PROMPT,
+                       make_short.CLAUDE_LEAN_SYSTEM_PROMPT):
+            self.assertNotRegex(prompt, r"(?i)thumbs")
 
     def test_sock_spec_follows_the_real_photos(self):
         spec = content_standard_v3.TAVISPORTS_SOCK_SPEC

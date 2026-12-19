@@ -56,6 +56,11 @@ except Exception:  # noqa: BLE001 — 단독으로 복사해 쓰는 환경에서
     find_banned_words = None
     find_exaggerations = None
 
+try:      # 영문 브랜드 표기 비노출 검사(content_standard_v3.py) — 2026-12-19 연결
+    from content_standard_v3 import brand_spelling_problems
+except Exception:  # noqa: BLE001 — 단독으로 복사해 쓰는 환경에서는 이 항목만 확인불가로 남는다
+    brand_spelling_problems = None
+
 DEFAULT_FACE_MODEL = os.path.join(HERE, "models", "face_detection_yunet_2023mar.onnx")
 DEFAULT_CASCADE = os.path.join(HERE, "models", "haarcascade_frontalface_default.xml")
 
@@ -615,6 +620,13 @@ def safety_findings(script):
     return find_banned_words(*texts), find_exaggerations(*texts)
 
 
+def safety_brand_spelling(script):
+    """대본의 발행물 텍스트에 영문 브랜드 표기(thUMbs)가 있으면 찾는다 → 문제 목록."""
+    if brand_spelling_problems is None or not isinstance(script, dict):
+        return []
+    return brand_spelling_problems(*script_texts(script))
+
+
 def norm_text(s):
     s = re.sub(r"[\s\.,!?…·\"'“”‘’\-–—:;~()\[\]]+", "", s)
     return s.lower()
@@ -1163,26 +1175,34 @@ def build_report(args):
     if not script:
         items.append({"key": "safety", "status": "SKIP",
                       "summary": "대본 json이 없어 금지어·과장 표현 검사 불가",
-                      "segments": [], "details": {"banned": [], "exaggeration": []}})
+                      "segments": [], "details": {"banned": [], "exaggeration": [],
+                                                 "brand_spelling": []}})
     elif find_banned_words is None or find_exaggerations is None:
         items.append({"key": "safety", "status": "SKIP",
                       "summary": "content_rules.py를 읽지 못해 금지어·과장 표현 검사 불가",
-                      "segments": [], "details": {"banned": [], "exaggeration": []}})
+                      "segments": [], "details": {"banned": [], "exaggeration": [],
+                                                 "brand_spelling": []}})
     else:
         banned_words, exaggerations = safety_findings(script)
-        if banned_words or exaggerations:
+        brand_spelling = safety_brand_spelling(script)
+        if banned_words or exaggerations or brand_spelling:
             bits = []
             if banned_words:
                 bits.append("금지어 " + str(len(banned_words)) + "개: " + ", ".join(banned_words))
             if exaggerations:
                 bits.append("과장·공포 " + str(len(exaggerations)) + "개: " + ", ".join(exaggerations))
+            if brand_spelling:
+                bits.append("영문 브랜드 표기 " + str(len(brand_spelling)) + "개: "
+                            + ", ".join(brand_spelling))
             items.append({"key": "safety", "status": "FAIL",
                           "summary": " · ".join(bits), "segments": [],
-                          "details": {"banned": banned_words, "exaggeration": exaggerations}})
+                          "details": {"banned": banned_words, "exaggeration": exaggerations,
+                                      "brand_spelling": brand_spelling}})
         else:
             items.append({"key": "safety", "status": "PASS",
-                          "summary": "금지어 0 · 과장·공포 표현 0", "segments": [],
-                          "details": {"banned": [], "exaggeration": []}})
+                          "summary": "금지어 0 · 과장·공포 표현 0 · 영문 브랜드 표기 0", "segments": [],
+                          "details": {"banned": [], "exaggeration": [],
+                                      "brand_spelling": []}})
 
     # 6) 반복
     records, rec_src = load_recent(args.recent, opts["recent_days"],

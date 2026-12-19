@@ -114,7 +114,7 @@ import publish_gate
 import content_standard_v3 as content_v3
 from content_rules import (BANNED_WORDS_RULE, EXAGGERATION_RULE, banned_word_problems,
                            exaggeration_problems, find_banned_words, find_exaggerations)
-from content_standard_v3 import THUMBS_AXIS_RULE
+from content_standard_v3 import THUMBS_AXIS_RULE, brand_spelling_problems
 
 try:                      # 구름이 지정 대본 큐(2026-12-16). 없으면 AI 대본으로 그대로 간다.
     import gureum_queue
@@ -2499,6 +2499,14 @@ def script_exaggerations(source):
     return find_exaggerations(*_script_published_texts(source))
 
 
+def script_brand_spelling(source):
+    """대본에서 발행물로 나가는 텍스트에 영문 브랜드 표기(thUMbs)가 있으면 찾는다(기준 v3, 2026-12-19).
+
+    표면에는 '엄지'·'엄지발가락'·'유엠스포츠'처럼 자연스러운 한국어만 쓴다.
+    """
+    return brand_spelling_problems(*_script_published_texts(source))
+
+
 def quote_screen(quote):
     """화면 intro 컷에 올리는 명언 전문. 항목에 display 가 있으면 그 문구."""
     return _normalize_space(quote.get("display") or quote.get("ko") or "")
@@ -4685,6 +4693,10 @@ def practical_cut_check(quote):
     problems.extend(exaggeration_problems(title, cuts, hook, quote.get("keywords"),
                                           quote.get("answer"), quote.get("pose"),
                                           quote.get("muscles")))
+    # 기준 v3(2026-12-19): 영문 브랜드 표기는 내부 의미일 뿐 — 콘텐츠 표면에는 한국어로만
+    problems.extend(brand_spelling_problems(title, cuts, hook, quote.get("keywords"),
+                                            quote.get("answer"), quote.get("pose"),
+                                            quote.get("muscles")))
     return problems
 
 
@@ -4742,6 +4754,9 @@ def gureum_cut_problems(quote):
         quote.get("title"), groups, quote.get("hook_lines"), quote.get("caption_lines"),
         quote.get("keywords"), quote.get("tags")))
     problems.extend(exaggeration_problems(
+        quote.get("title"), groups, quote.get("hook_lines"), quote.get("caption_lines"),
+        quote.get("keywords"), quote.get("tags")))
+    problems.extend(brand_spelling_problems(
         quote.get("title"), groups, quote.get("hook_lines"), quote.get("caption_lines"),
         quote.get("keywords"), quote.get("tags")))
     # 기준 v3(2026-12-19): 4기둥·엄지 축 연결·컷별 프롬프트(실물 양말 스펙)
@@ -4913,6 +4928,11 @@ def ai_quote_check(quote):
         quote.get("keywords"), quote.get("answer"), quote.get("pose"),
         quote.get("muscles"), quote.get("hook_lines")))
     problems.extend(exaggeration_problems(
+        quote.get("title"), quote.get("ko"), quote.get("story"),
+        quote.get("body_lines"), quote.get("kill"), quote.get("context"),
+        quote.get("keywords"), quote.get("answer"), quote.get("pose"),
+        quote.get("muscles"), quote.get("hook_lines")))
+    problems.extend(brand_spelling_problems(
         quote.get("title"), quote.get("ko"), quote.get("story"),
         quote.get("body_lines"), quote.get("kill"), quote.get("context"),
         quote.get("keywords"), quote.get("answer"), quote.get("pose"),
@@ -5307,6 +5327,7 @@ def action_check(quote):
                         % (len(M_BEATS), len(queries)))
     problems.extend(banned_word_problems(title, cuts, hook, quote.get("keywords")))
     problems.extend(exaggeration_problems(title, cuts, hook, quote.get("keywords")))
+    problems.extend(brand_spelling_problems(title, cuts, hook, quote.get("keywords")))
     return problems
 
 
@@ -5495,6 +5516,9 @@ def lean_quote_check(quote):
         title, lines, action, quote.get("keywords"), quote.get("context"),
         quote.get("original")))
     problems.extend(exaggeration_problems(
+        title, lines, action, quote.get("keywords"), quote.get("context"),
+        quote.get("original")))
+    problems.extend(brand_spelling_problems(
         title, lines, action, quote.get("keywords"), quote.get("context"),
         quote.get("original")))
     return problems
@@ -7338,6 +7362,12 @@ def main(argv=None):
     if exaggerated:
         print("[Gate] 과장·공포 표현이 있어 이번 회차 발행을 중단합니다: "
               + ", ".join(exaggerated), flush=True)
+        return 1
+    # 기준 v3(2026-12-19): 브랜드 영문 표기는 내부 의미일 뿐 — 콘텐츠 표면에 나오면 막는다.
+    brand_spelling = script_brand_spelling(script)
+    if brand_spelling:
+        print("[Gate] 콘텐츠 표면에 영문 브랜드 표기가 있어 이번 회차 발행을 중단합니다: "
+              + ", ".join(brand_spelling), flush=True)
         return 1
     beats = beats_for(script)
     weights = beat_weights(beats, script_format(script))

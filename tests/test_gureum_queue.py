@@ -592,6 +592,12 @@ class SafetyCheckTests(unittest.TestCase):
         self.assertEqual(check_short.safety_findings({"title": "발목이 흔들릴 때",
                                                       "quote": ["벽을 짚고 20초 버텨요"]}), ([], []))
 
+    def test_brand_english_spelling_in_published_text_is_found(self):
+        check_short = self._check_short()
+        meta = {"title": "thUMbs 엄지에서 시작", "tags": ["유엠스포츠"]}
+        self.assertTrue(check_short.safety_brand_spelling(meta))
+        self.assertEqual(check_short.safety_brand_spelling({"title": "엄지로 버텨요"}), [])
+
 
 if __name__ == "__main__":
     unittest.main()

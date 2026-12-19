@@ -1,9 +1,13 @@
-"""유엠스포츠 콘텐츠 기준 v3 (2026-12-19) — thUMbs(엄지) 축 · 4기둥 · 타비스포츠 양말 실물 스펙.
+"""유엠스포츠 콘텐츠 기준 v3 (2026-12-19) — 엄지 축 · 4기둥 · 타비스포츠 양말 실물 스펙.
 
 2026-12-19 민규님(Gold) 확정 기준과, 구름이 v3 점검 보고서에 대한 피드백 3가지를 코드로 고정한다.
 이 모듈은 **프롬프트·검사기·문서가 같이 쓰는 단일 기준**이다.
 
-  1) 엄지(thUMbs) 축 & 4기둥(제품·이론·운동법·팀)
+  * 내부 브랜드 철학 참고(콘텐츠 표면 비노출): `INTERNAL_BRAND_PHILOSOPHY` — 영문 표기는 브랜드
+    의미를 풀어 둔 내부 참고일 뿐이다. 제목·자막·캡션·본문·해시태그에는 굳이 넣지 않고
+    '엄지'·'엄지발가락'·'유엠스포츠'처럼 자연스러운 한국어로만 쓴다(`brand_spelling_problems`).
+
+  1) 엄지 축 & 4기둥(제품·이론·운동법·팀)
      - 모든 영상은 4기둥 가운데 하나에 속하고, '엄지 축 연결 문장(axis_link)'을 하나 쓴다.
      - 명언 감성(위로·응원)과 얕은 운동 상식을 섞지 않는다. 모르는 운동 팁을 지어내지 않는다.
      - '사소한 1초 공감(POV) + 3초 체감 원리 + 대화체 존댓말 구어 통일'
@@ -28,9 +32,15 @@ import re
 
 STANDARD_VERSION = "v3"
 
-# 브랜드 축 (내부 기준어는 콘텐츠 표면에 쓰지 않는다 — content_rules.BANNED_WORDS 가 금지)
+# 내부 브랜드 철학 참고용 — 콘텐츠 표면(제목·자막·캡션·본문·해시태그)과 대본 생성 프롬프트에는 넣지 않는다.
+INTERNAL_BRAND_PHILOSOPHY = (
+    "thUMbs — UM(유엠스포츠) + thumbs(엄지): 발 엄지에서 시작하는 움직임. 내부 의미로만 쓴다."
+)
+
+# 브랜드 축 (내부 기준어는 콘텐츠 표면에 쓰지 않는다 — content_rules.BANNED_WORDS 가 금지,
+# 영문 브랜드 표기는 brand_spelling_problems 가 막는다)
 BRAND_AXIS = (
-    "발 엄지(thUMbs)에서 시작하는 움직임. 제품·이론·운동법·팀 4기둥으로 정보를 주며, "
+    "발 엄지에서 시작하는 움직임. 제품·이론·운동법·팀 4기둥으로 정보를 주며, "
     "모든 발행은 마케팅 목적이기도 하다."
 )
 
@@ -55,8 +65,9 @@ TARGET_SECONDS = (15, 20)
 # 이 문구 그대로 대본 생성 프롬프트에 들어간다.
 TONE_RULE = "사소한 1초 공감(POV) + 3초 체감 원리 + 대화체 존댓말 구어 통일"
 
-THUMBS_AXIS_RULE = """[thUMbs 축 기준 v3 — 4기둥]
-· 브랜드 축: 발 엄지(thUMbs)에서 시작하는 움직임. 제품·이론·운동법·팀 4기둥으로 정보를 주며, 모든 발행은 마케팅 목적이기도 하다.
+THUMBS_AXIS_RULE = """[엄지 축 기준 v3 — 4기둥]
+· 브랜드 축: 발 엄지에서 시작하는 움직임. 제품·이론·운동법·팀 4기둥으로 정보를 주며, 모든 발행은 마케팅 목적이기도 하다.
+· 표기: 브랜드 축의 영문 표기는 내부 의미일 뿐이므로 제목·자막·캡션·본문·해시태그에 쓰지 않는다. 표현이 필요하면 '엄지'·'엄지발가락'·'유엠스포츠'처럼 자연스러운 한국어로만 쓴다.
 · 모든 영상은 아래 4기둥 가운데 하나에 속하고, '엄지 축 연결 문장(axis_link)'을 하나 쓴다. 연결하지 못하면 그 기획은 버린다.
   ① 제품 — 타비스포츠 양말·보호대·인솔이 엄지 움직임을 어떻게 돕는지 (제품 pitch 는 이 기둥에서만)
   ② 이론 — 엄지-발바닥-무릎-골반으로 이어지는 몸의 원리
@@ -215,4 +226,39 @@ def pillar_problems(pillar):
     value = str(pillar or "").strip()
     if value and value not in PILLARS:
         return ["4기둥(제품·이론·운동법·팀) 가운데 하나여야 합니다: '%s'" % value]
+    return []
+
+
+# ---------------------------------------------------------------------------
+# 검사 — 콘텐츠 표면에 영문 브랜드 표기(thUMbs)가 노출됐는지
+# ---------------------------------------------------------------------------
+_BRAND_EN = re.compile(r"\bth\s*umbs?\b", re.IGNORECASE)
+
+
+def _surface_texts(value):
+    if value is None:
+        return
+    if isinstance(value, str):
+        if value:
+            yield value
+        return
+    if isinstance(value, dict):
+        for item in value.values():
+            yield from _surface_texts(item)
+        return
+    if isinstance(value, (list, tuple, set)):
+        for item in value:
+            yield from _surface_texts(item)
+        return
+    yield str(value)
+
+
+def brand_spelling_problems(*values):
+    """제목·자막·캡션·본문 등 콘텐츠 표면에 영문 브랜드 표기가 나오면 문제를 돌려준다.
+
+    브랜드 영문 표기는 내부 의미일 뿐 출력물 표면에 쓰지 않는다 —
+    '엄지'·'엄지발가락'·'유엠스포츠'처럼 자연스러운 한국어로 쓴다.
+    """
+    if any(_BRAND_EN.search(text) for text in _surface_texts(values)):
+        return ["콘텐츠 표면에 영문 브랜드 표기가 있습니다 — '엄지'·'엄지발가락'·'유엠스포츠'처럼 한국어로 쓰세요"]
     return []

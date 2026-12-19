@@ -5,11 +5,16 @@
   `content_rules.py`(금지어·과장 표현)
 - 발행 관문: `make_short.py`(대본 검사) + `scripts/check_short.py`(발행 전 검사)
 
-## 1. 엄지(thUMbs) 축과 4기둥
+## 1. 엄지 축과 4기둥
 
-브랜드 축은 **발 엄지(thUMbs)** 다. 모든 영상은 아래 4기둥 가운데 하나에 속하고,
+브랜드 축은 **발 엄지**다. 모든 영상은 아래 4기둥 가운데 하나에 속하고,
 기획서에 **엄지 축 연결 문장(`axis_link`)** 을 하나 적는다. 연결하지 못하면 그 기획은 버린다.
 (내부 기준어로 쓰는 금지어는 콘텐츠 표면에 쓰지 않는다 — `content_rules.BANNED_WORDS`)
+
+> **내부 브랜드 철학 참고(콘텐츠 표면 비노출)**: `content_standard_v3.INTERNAL_BRAND_PHILOSOPHY`
+> — 브랜드 영문 표기(thUMbs)는 브랜드 의미를 풀어 둔 내부 참고일 뿐이다. 제목·자막·캡션·본문·해시태그에는
+> 굳이 넣지 않고 '엄지'·'엄지발가락'·'유엠스포츠'처럼 자연스러운 한국어로만 쓴다
+> (`content_standard_v3.brand_spelling_problems` 가 발행물 표면의 영문 표기를 불합격으로 잡는다).
 
 | 기둥 | 내용 |
 | --- | --- |
@@ -116,7 +121,8 @@ deformed feet, extra toes, split cleat toe, twisted hands, text, watermark, cart
 
 - `make_short.py`: 대본 생성 프롬프트(M·B·A·Q)에 `THUMBS_AXIS_RULE`·`EXAGGERATION_RULE` 을 넣는다.
   `gureum_cut_problems`·`practical_cut_check`·`action_check`·`ai_quote_check`·`lean_quote_check` 가
-  금지어와 과장·공포 표현을 불합격으로 잡고, `main()` 발행 게이트에서 한 번 더 막는다(`[Gate]`).
+  금지어와 과장·공포 표현, 영문 브랜드 표기(`content_standard_v3.brand_spelling_problems`)를 불합격으로 잡고,
+  `main()` 발행 게이트에서 한 번 더 막는다(`[Gate]`).
 - `scripts/check_short.py`: 발행 전 검사에 `[7] 금지어·과장 표현` 항목을 추가했다.
-  대본 json의 제목·캡션·설명·훅·태그·자막에서 `content_rules.find_banned_words`·`find_exaggerations` 로
-  찾고, 하나라도 있으면 불합격(발행 중단)이다.
+  대본 json의 제목·캡션·설명·훅·태그·자막에서 `content_rules.find_banned_words`·`find_exaggerations`·
+  `content_standard_v3.brand_spelling_problems` 로 찾고, 하나라도 있으면 불합격(발행 중단)이다.
