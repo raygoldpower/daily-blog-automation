@@ -25,12 +25,24 @@
 
 검사기 연결
     - make_short.gureum_cut_problems: pillar 가 있으면 4기둥인지 검사, cut_prompts 의 양말 스펙 검사
+
+생성 기록 저장 규칙(2026-12-19)
+    - 앞으로 컷별 config.json / meta.json 에 prompt, negative_prompt, tool, seed 4키를 필수로 저장한다.
+      하나라도 없으면 재현 불가로 보고 발행하지 않는다(CONFIG_REQUIRED_CUT_KEYS · CONFIG_SAVE_RULE).
     - scripts/check_short.py: 금지어(content_rules.BANNED_WORDS)와 과장·공포 표현(content_rules)을 발행 전에 막는다
 """
 
 import re
 
 STANDARD_VERSION = "v3"
+
+# 컷별 config.json / meta.json 필수 저장 키 (2026-12-19 규칙) — 하나라도 없으면 재현 불가로 보고 발행하지 않는다.
+# seed 는 도구가 노출하지 않으면 "n/a" + seed_note(이유)로 적는다(피클 videos/images CLI 는 --seed 옵션 없음).
+CONFIG_REQUIRED_CUT_KEYS = ("prompt", "negative_prompt", "tool", "seed")
+CONFIG_SAVE_RULE = (
+    "컷별 config.json / meta.json 에 prompt, negative_prompt, tool, seed 4키를 필수 저장한다. "
+    "하나라도 없으면 재현 불가로 보고 발행하지 않는다(도구가 seed 를 노출하지 않으면 seed='n/a' 와 이유를 적는다)."
+)
 
 # 내부 브랜드 철학 참고용 — 콘텐츠 표면(제목·자막·캡션·본문·해시태그)과 대본 생성 프롬프트에는 넣지 않는다.
 INTERNAL_BRAND_PHILOSOPHY = (
