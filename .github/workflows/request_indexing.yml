@@ -40,12 +40,16 @@ jobs:
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
-        run: python request_indexing.py
+          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          pip install cryptography
+          python request_indexing.py
+          python refresh_queue.py
       - name: indexed_urls.json 저장
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git pull --rebase origin main || true
-          git add indexed_urls.json assets/index_run_state.json || true
+          git add indexed_urls.json assets/index_run_state.json assets/index_status.json assets/refresh_queue.json || true
           git diff --cached --quiet || git commit -m "chore: update indexed_urls [skip ci]"
           git push || true
