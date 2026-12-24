@@ -11,6 +11,7 @@ from topics_daily import DAILY_TOPICS
 
 import indexing_api
 import publish_gate
+import quality_gate
 from content_rules import BANNED_WORDS_RULE, find_banned_words
 
 # 러너(GitHub Actions)는 기본이 UTC다. 발행 날짜·시각 계산이 한국시간으로 되게 고정한다.
@@ -488,7 +489,27 @@ def published_today_kst(now=None, last_published=None):
         print("[Gate] 최근 발행 시각을 확인하지 못했습니다 - 이번 실행은 발행하지 않고 다음 실행에서 다시 확인합니다")
         return None
     today = publish_gate.now_kst(now).date()
-    return publish_gate.date_kst(last) == today
+    if publish_gate.date_kst(last) != today:
+        return False
+    # 타비 예약 글(구름이 발행, topic-id 표식 없음)이 오늘 있어도 자동 글은 나간다.
+    # 오늘 글 중 자동 글 표식이 있는 것만 '오늘 발행'으로 센다.
+    try:
+        token = get_access_token()
+        r = requests.get(
+            "https://www.googleapis.com/blogger/v3/blogs/" + BLOG_ID + "/posts",
+            headers={"Authorization": "Bearer " + token},
+            params={"maxResults": 5, "status": "live", "orderBy": "published",
+                    "fetchBodies": "true", "fields": "items(published,content)"},
+            timeout=20)
+        if r.status_code != 200:
+            return True
+        for item in r.json().get("items") or []:
+            pub = publish_gate.parse_iso_datetime(item.get("published", ""))
+            if pub and publish_gate.date_kst(pub) == today and extract_topic_id(item.get("content", "")):
+                return True
+        return False
+    except Exception:
+        return True
 
 
 def should_publish_now(now=None, force=None, scheduled=None, published_today=None,
@@ -1013,6 +1034,7 @@ def parse_generated_post(full_text, topic):
 
 def enforce_length(body, topic):
     """Keep the body in the deep 1,800~2,800 band without losing its sections."""
+    problems += quality_gate.check_final_html("<img>", title, existing_titles)
     count = body_char_count(body)
     if BODY_ACCEPT_MIN <= count <= BODY_ACCEPT_MAX:
         return body
@@ -1055,7 +1077,7 @@ def enforce_length(body, topic):
 # 그래도 남으면 그 회차는 발행하지 않는다(다음 실행에서 다시 시도한다).
 # ---------------------------------------------------------------------------
 
-def validate_post(title, body, topic):
+def validate_post(title, body, topic, existing_titles=None):
     """발행물(제목·본문·라벨)의 문제 목록. 비어 있어야 발행할 수 있다."""
     problems = []
     labels = list((topic or {}).get("labels") or [])
@@ -1148,7 +1170,7 @@ def generate_post(existing_titles=None, existing_topic_ids=None):
         body = enforce_length(body, topic)
         if len(title) > 110:
             title = title[:107].rstrip() + "..."
-        problems = validate_post(title, body, topic)
+        problems = validate_post(title, body, topic, existing_titles)
         if not problems:
             print("[Done] Title: " + title)
             print("[Done] Length: " + str(len(body)) + " chars")
@@ -1937,6 +1959,9 @@ if __name__ == "__main__":
             save_article_preview(post, images)
             print("\nDry run finished - nothing was published.")
             raise SystemExit(0)
+        if not images:
+            print("[Gate] 이미지가 없어 이번 회차 발행을 보류합니다")
+            exit(1)
         if post_to_blogger(post, images):
             # 3) remember both the published title and the seed idea
             save_used_topic(post["title"])

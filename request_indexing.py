@@ -18,6 +18,8 @@ import time
 import json
 
 import publish_gate
+import indexing_api
+from datetime import datetime, timedelta, timezone
 
 GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "")
 GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "")
@@ -162,7 +164,14 @@ def main():
     print("[완료] 총 " + str(len(all_urls)) + "개 URL 발견\n")
 
     done_urls = load_done_urls()
-    pending_urls = [u for u in all_urls if u not in done_urls]
+    try:
+        status_map = json.load(open("assets/index_status.json", encoding="utf-8"))
+    except Exception:
+        status_map = {}
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
+    pending_urls = [u for u in all_urls if u not in done_urls
+                    or (status_map.get(u, {}).get("verdict") != "PASS"
+                        and status_map.get(u, {}).get("last_checked", "") < cutoff)]
     print("[대기] 아직 상태를 조회하지 않은 URL: " + str(len(pending_urls)) + "개")
     print("[완료] 이미 조회한 URL: " + str(len(done_urls)) + "개\n")
 
@@ -193,7 +202,14 @@ def main():
             inspected += 1
             if verdict == "PASS":
                 indexed_count += 1
-            newly_done.append(url)
+            if url not in newly_done:
+                newly_done.append(url)
+            prev = status_map.get(url, {})
+            status_map[url] = {"verdict": verdict, "coverage": coverage,
+                               "last_checked": datetime.now(timezone.utc).isoformat(),
+                               "attempts": prev.get("attempts", 0) + 1}
+            if verdict != "PASS":
+                indexing_api.request_google_indexing(url, tag="[recheck]")
             print("[조회] " + str(i + 1) + "/" + str(len(batch)) + " | 색인상태: " + verdict
                   + " | " + coverage + " | " + url[-55:])
         else:
@@ -202,6 +218,9 @@ def main():
             print("[실패] " + str(i + 1) + "/" + str(len(batch)) + " | " + error_msg)
 
         save_done_urls(newly_done)
+        os.makedirs("assets", exist_ok=True)
+        json.dump(status_map, open("assets/index_status.json", "w", encoding="utf-8"),
+                  ensure_ascii=False, indent=1)
         time.sleep(1)  # API 한도 초과 방지
 
     print("\n" + "=" * 60)
