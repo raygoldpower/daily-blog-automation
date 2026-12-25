@@ -166,5 +166,11 @@
   "coverage": "Redirect error",
   "last_checked": "2026-12-24T08:39:46.007557+00:00",
   "attempts": 1
+ },
+ "https://curiousmantor.blogspot.com/2026/12/blog-post_25.html": {
+  "verdict": "NEUTRAL",
+  "coverage": "Discovered - currently not indexed",
+  "last_checked": "2026-12-25T02:19:45.996325+00:00",
+  "attempts": 1
  }
 }
