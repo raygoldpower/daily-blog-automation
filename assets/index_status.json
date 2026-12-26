@@ -172,5 +172,11 @@
   "coverage": "Discovered - currently not indexed",
   "last_checked": "2026-12-25T02:19:45.996325+00:00",
   "attempts": 1
+ },
+ "https://curiousmantor.blogspot.com/2026/12/blog-post_26.html": {
+  "verdict": "NEUTRAL",
+  "coverage": "Discovered - currently not indexed",
+  "last_checked": "2026-12-26T02:51:10.991354+00:00",
+  "attempts": 1
  }
 }
