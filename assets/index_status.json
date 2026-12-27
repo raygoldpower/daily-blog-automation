@@ -178,5 +178,11 @@
   "coverage": "Discovered - currently not indexed",
   "last_checked": "2026-12-26T02:51:10.991354+00:00",
   "attempts": 1
+ },
+ "https://curiousmantor.blogspot.com/2026/12/100cm-8.html": {
+  "verdict": "NEUTRAL",
+  "coverage": "URL is unknown to Google",
+  "last_checked": "2026-12-27T06:58:23.438763+00:00",
+  "attempts": 1
  }
 }
