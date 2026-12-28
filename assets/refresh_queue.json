@@ -1,6 +1,6 @@
 {
- "generated_at": "2026-12-27T23:38:09.030807+00:00",
- "count": 31,
+ "generated_at": "2026-12-28T05:47:53.644311+00:00",
+ "count": 32,
  "queue": [
   {
    "url": "https://curiousmantor.blogspot.com/2026/12/blog-post_24.html",
@@ -247,6 +247,14 @@
    "verdict": "NEUTRAL",
    "coverage": "URL is unknown to Google",
    "last_checked": "2026-12-27T06:58:23.438763+00:00",
+   "attempts": 1,
+   "action": "제목·도입부 갱신 후 색인 재요청"
+  },
+  {
+   "url": "https://curiousmantor.blogspot.com/2026/12/blog-post_28.html",
+   "verdict": "NEUTRAL",
+   "coverage": "Discovered - currently not indexed",
+   "last_checked": "2026-12-28T05:47:52.191544+00:00",
    "attempts": 1,
    "action": "제목·도입부 갱신 후 색인 재요청"
   }

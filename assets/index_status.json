@@ -184,5 +184,11 @@
   "coverage": "URL is unknown to Google",
   "last_checked": "2026-12-27T06:58:23.438763+00:00",
   "attempts": 1
+ },
+ "https://curiousmantor.blogspot.com/2026/12/blog-post_28.html": {
+  "verdict": "NEUTRAL",
+  "coverage": "Discovered - currently not indexed",
+  "last_checked": "2026-12-28T05:47:52.191544+00:00",
+  "attempts": 1
  }
 }
