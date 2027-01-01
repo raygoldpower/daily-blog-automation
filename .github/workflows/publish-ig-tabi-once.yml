@@ -1,0 +1,250 @@
+name: "IG @umsportskorea 타비 피드 1회 게시 (임시 · 게시 후 삭제)"
+
+# 2027-01-01 요청: @umsportskorea 에 타비 프로 스포츠 양말(검정) 앞·뒤 2장 캐러셀을
+# 기존 UMSports Reels 시스템 사용자 토큰(시크릿 IG_UMSPORTS_USER_ID / IG_UMSPORTS_ACCESS_TOKEN)으로
+# Instagram Graph API 로 한 번만 게시하는 일회용 워크플로. 웹 로그인·비밀번호·CAPTCHA 없음.
+# schedule 없음 · workflow_dispatch 수동 실행 전용. 게시 확인 후 저장소에서 삭제한다.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "게시하려면 PUBLISH 를 입력하세요 (다른 값이면 아무것도 보내지 않습니다)"
+        required: true
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ig-tabi-once
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish 2-photo carousel to @umsportskorea
+        env:
+          IG_ID: ${{ secrets.IG_UMSPORTS_USER_ID }}
+          IG_TOKEN: ${{ secrets.IG_UMSPORTS_ACCESS_TOKEN }}
+          CONFIRM: ${{ github.event.inputs.confirm }}
+          EXPECTED_IG_ID: "17841468862744233"
+          EXPECTED_USERNAME: "umsportskorea"
+          # 공개 저장소의 같은 커밋에 있는 JPEG 원본 (HTTP 200 · image/jpeg 확인 후 고정 커밋으로 박음)
+          IMAGE_FRONT: "https://raw.githubusercontent.com/raygoldpower/daily-blog-automation/c0ef5e4ab0a41e48225046be7850efa5e555bb8d/assets/ig_tabi_20270101/01_front.jpg"
+          IMAGE_BACK: "https://raw.githubusercontent.com/raygoldpower/daily-blog-automation/c0ef5e4ab0a41e48225046be7850efa5e555bb8d/assets/ig_tabi_20270101/02_back.jpg"
+          # 캡션: 정확히 3줄, 해시태그·이모지 없음 (|- 로 끝 개행 없음)
+          CAPTION: |-
+            타비 프로 스포츠 양말
+            1월중순 출시
+            사전예약 중.
+        run: |
+          python3 -m pip install --quiet requests
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+          import time
+
+          import requests
+
+          GRAPH = "https://graph.facebook.com/v23.0"
+          IG_ID = (os.environ.get("IG_ID") or "").strip()
+          TOKEN = (os.environ.get("IG_TOKEN") or "").strip()
+          EXPECTED_ID = os.environ["EXPECTED_IG_ID"].strip()
+          EXPECTED_USER = os.environ["EXPECTED_USERNAME"].strip()
+          CAPTION = os.environ["CAPTION"]
+          IMAGES = [("front", os.environ["IMAGE_FRONT"].strip()),
+                    ("back", os.environ["IMAGE_BACK"].strip())]
+
+
+          def scrub(text):
+              s = str(text)
+              if TOKEN:
+                  s = s.replace(TOKEN, "***")
+              return s
+
+
+          def log(msg):
+              print("[IG] " + scrub(msg), flush=True)
+
+
+          def die(msg):
+              print("[IG] FAILED: " + scrub(msg), flush=True)
+              sys.exit(1)
+
+
+          def call(method, path, params=None, data=None, timeout=60):
+              """Graph API 호출. 토큰은 Authorization 헤더로만 보낸다(URL·로그에 남기지 않음)."""
+              headers = {"Authorization": "Bearer " + TOKEN}
+              try:
+                  return requests.request(method, GRAPH + path, headers=headers,
+                                          params=params, data=data, timeout=timeout)
+              except requests.RequestException as exc:
+                  # 예외 문자열에는 요청 URL 이 들어갈 수 있어 형식 이름만 남긴다.
+                  raise RuntimeError("network error (%s)" % type(exc).__name__)
+
+
+          def api_json(method, path, params=None, data=None, timeout=60):
+              resp = call(method, path, params=params, data=data, timeout=timeout)
+              try:
+                  body = resp.json() or {}
+              except ValueError:
+                  body = {}
+              if resp.status_code >= 400:
+                  err = body.get("error") or {}
+                  raise RuntimeError("HTTP %d (%s) %s" % (
+                      resp.status_code, err.get("code"),
+                      err.get("message") or scrub(resp.text)[:300]))
+              return body
+
+
+          def is_transient(msg):
+              s = str(msg).lower()
+              for st in ("http 412", "http 429", "http 500", "http 502", "http 503", "http 504"):
+                  if st in s:
+                      return True
+              return any(k in s for k in ("temporary failure", "try again", "timeout", "timed out",
+                                          "processing failed", "connection reset", "network error"))
+
+
+          def create_with_retry(path, data, attempts=3):
+              """컨테이너 생성만 일시 오류에 한해 최대 3회 재시도(게시 호출은 재시도하지 않음)."""
+              last = ""
+              for i in range(attempts):
+                  try:
+                      return api_json("POST", path, data=data)
+                  except RuntimeError as exc:
+                      last = str(exc)
+                      if i + 1 >= attempts or not is_transient(last):
+                          raise
+                      wait = 5 * (i + 1)
+                      log("transient error (%s) — retry in %ds (%d/%d)" % (last[:200], wait, i + 1, attempts))
+                      time.sleep(wait)
+              raise RuntimeError(last)
+
+
+          def wait_ready(container_id, label, attempts=40, interval=5):
+              last = ""
+              for _ in range(attempts):
+                  body = api_json("GET", "/" + container_id, params={"fields": "status_code,status"})
+                  last = body.get("status_code") or ""
+                  status = body.get("status") or ""
+                  if last == "FINISHED":
+                      return body
+                  if last in ("ERROR", "EXPIRED", "PUBLISHED"):
+                      raise RuntimeError("%s container status %s %s" % (label, last, status))
+                  time.sleep(interval)
+              raise RuntimeError("%s container not FINISHED (last=%s)" % (label, last or "unknown"))
+
+
+          # 0) 사전 확인 -----------------------------------------------------------
+          if os.environ.get("CONFIRM", "").strip() != "PUBLISH":
+              die("confirm input is not PUBLISH — nothing sent.")
+          if not IG_ID or not TOKEN:
+              die("IG_UMSPORTS_USER_ID / IG_UMSPORTS_ACCESS_TOKEN secret is missing.")
+
+          # 1) 계정 신원 확인: 반드시 @umsportskorea 여야 한다 --------------------
+          me = api_json("GET", "/" + IG_ID, params={"fields": "username"})
+          username = me.get("username") or ""
+          log("account id=%s username=%s" % (IG_ID, username))
+          if IG_ID != EXPECTED_ID:
+              die("IG id %s is not the expected %s — aborting." % (IG_ID, EXPECTED_ID))
+          if username != EXPECTED_USER:
+              die("account username %r is not %r — aborting." % (username, EXPECTED_USER))
+
+          # 2) 이미지 공개 주소 확인 (HTTP 200 · image/jpeg · JPEG 매직바이트) ----
+          for label, url in IMAGES:
+              try:
+                  resp = requests.get(url, stream=True, timeout=40)
+              except requests.RequestException as exc:
+                  die("%s image network error (%s)" % (label, type(exc).__name__))
+              code = resp.status_code
+              ctype = resp.headers.get("Content-Type", "")
+              head = next(resp.iter_content(16), b"")
+              resp.close()
+              log("%s image HTTP %d %s bytes_read=%d head=%s url=%s" % (
+                  label, code, ctype, len(head), head[:4].hex(), url))
+              if code != 200 or not ctype.startswith("image/jpeg") or not head.startswith(b"\xff\xd8"):
+                  die("%s image is not a public JPEG (HTTP %d, %s)" % (label, code, ctype))
+
+          # 3) 자식 컨테이너 2개 (순서: front → back) -----------------------------
+          child_ids = []
+          for label, url in IMAGES:
+              body = create_with_retry("/%s/media" % IG_ID,
+                                       {"image_url": url, "is_carousel_item": "true"})
+              cid = str(body.get("id") or "")
+              if not cid:
+                  die("no container id for %s: %s" % (label, json.dumps(body, ensure_ascii=False)[:200]))
+              log("%s child container %s created" % (label, cid))
+              wait_ready(cid, label)
+              log("%s child container %s FINISHED" % (label, cid))
+              child_ids.append(cid)
+
+          # 4) 부모 CAROUSEL 컨테이너 (캡션 그대로) -------------------------------
+          parent = create_with_retry("/%s/media" % IG_ID,
+                                     {"media_type": "CAROUSEL",
+                                      "children": ",".join(child_ids),
+                                      "caption": CAPTION})
+          parent_id = str(parent.get("id") or "")
+          if not parent_id:
+              die("no parent container id: " + json.dumps(parent, ensure_ascii=False)[:200])
+          log("parent container %s created (children=%s)" % (parent_id, ",".join(child_ids)))
+          wait_ready(parent_id, "parent")
+          log("parent container %s FINISHED" % parent_id)
+
+          # 5) 게시 (한 번만 호출, 재시도 없음) -----------------------------------
+          try:
+              pub = api_json("POST", "/%s/media_publish" % IG_ID, data={"creation_id": parent_id})
+          except RuntimeError as exc:
+              log("media_publish error: %s" % exc)
+              try:
+                  recent = api_json("GET", "/%s/media" % IG_ID,
+                                    params={"fields": "id,permalink,media_type,timestamp", "limit": "5"})
+                  log("recent media after publish error: " + json.dumps(recent.get("data", []), ensure_ascii=False))
+              except RuntimeError as exc2:
+                  log("recent media lookup failed: %s" % exc2)
+              sys.exit(1)
+
+          media_id = str(pub.get("id") or "")
+          if not media_id:
+              die("media_publish returned no id: " + json.dumps(pub, ensure_ascii=False)[:200])
+          log("published media id=%s" % media_id)
+
+          # 6) 게시물 검증 ---------------------------------------------------------
+          v = api_json("GET", "/" + media_id,
+                       params={"fields": "id,permalink,caption,media_type,username,children{id,media_type},timestamp"})
+          children = (v.get("children") or {}).get("data") or []
+          checks = {
+              "id_matches": str(v.get("id")) == media_id,
+              "media_type_CAROUSEL_ALBUM": v.get("media_type") == "CAROUSEL_ALBUM",
+              "child_count_2": len(children) == 2,
+              "child_ids_match_in_order": [str(c.get("id")) for c in children] == child_ids,
+              "caption_exact": v.get("caption") == CAPTION,
+          }
+          username_field_present = v.get("username") is not None
+          if username_field_present:
+              checks["username_umsportskorea"] = v.get("username") == EXPECTED_USER
+          result = {
+              "media_id": media_id,
+              "permalink": v.get("permalink"),
+              "username": v.get("username") or username,
+              "username_field_present": username_field_present,
+              "username_verified_via_account_id": username == EXPECTED_USER,
+              "media_type": v.get("media_type"),
+              "children": [{"id": c.get("id"), "media_type": c.get("media_type")} for c in children],
+              "caption": v.get("caption"),
+              "caption_expected": CAPTION,
+              "timestamp": v.get("timestamp"),
+              "checks": checks,
+          }
+          print("[IG] RESULT_JSON: " + json.dumps(result, ensure_ascii=False), flush=True)
+          if all(checks.values()):
+              log("VERIFIED OK")
+          else:
+              print("[IG] FAILED: post published (id=%s) but verification checks failed: %s"
+                    % (media_id, json.dumps(checks)), flush=True)
+              sys.exit(1)
+          PY
