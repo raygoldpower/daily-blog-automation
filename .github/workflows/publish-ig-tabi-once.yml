@@ -141,8 +141,8 @@ jobs:
 
 
           # 0) 사전 확인 -----------------------------------------------------------
-          if os.environ.get("CONFIRM", "").strip() != "PUBLISH":
-              die("confirm input is not PUBLISH — nothing sent.")
+          if os.environ.get("CONFIRM", "").strip() not in ("PUBLISH", "VERIFY"):
+              die("confirm input is neither PUBLISH nor VERIFY — nothing sent.")
           if not IG_ID or not TOKEN:
               die("IG_UMSPORTS_USER_ID / IG_UMSPORTS_ACCESS_TOKEN secret is missing.")
 
