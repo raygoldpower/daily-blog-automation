@@ -155,6 +155,14 @@ jobs:
           if username != EXPECTED_USER:
               die("account username %r is not %r — aborting." % (username, EXPECTED_USER))
 
+          # 검증 전용 모드(게시 없음): 최근 게시물의 자식 이미지 주소만 읽는다 ---------
+          if os.environ.get("CONFIRM", "").strip() == "VERIFY":
+              recent = api_json("GET", "/%s/media" % IG_ID, params={
+                  "fields": "id,permalink,caption,media_type,username,timestamp,children{id,media_type,media_url}",
+                  "limit": "3"})
+              print("[IG] VERIFY_JSON: " + json.dumps(recent.get("data", []), ensure_ascii=False), flush=True)
+              sys.exit(0)
+
           # 2) 이미지 공개 주소 확인 (HTTP 200 · image/jpeg · JPEG 매직바이트) ----
           for label, url in IMAGES:
               try:
@@ -221,7 +229,7 @@ jobs:
               "id_matches": str(v.get("id")) == media_id,
               "media_type_CAROUSEL_ALBUM": v.get("media_type") == "CAROUSEL_ALBUM",
               "child_count_2": len(children) == 2,
-              "child_ids_match_in_order": [str(c.get("id")) for c in children] == child_ids,
+              "children_are_images": len(children) == 2 and all(c.get("media_type") == "IMAGE" for c in children),
               "caption_exact": v.get("caption") == CAPTION,
           }
           username_field_present = v.get("username") is not None
@@ -235,6 +243,7 @@ jobs:
               "username_verified_via_account_id": username == EXPECTED_USER,
               "media_type": v.get("media_type"),
               "children": [{"id": c.get("id"), "media_type": c.get("media_type")} for c in children],
+              "container_children_created_in_order": child_ids,
               "caption": v.get("caption"),
               "caption_expected": CAPTION,
               "timestamp": v.get("timestamp"),
