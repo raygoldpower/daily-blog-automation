@@ -1,0 +1,30 @@
+name: One-off IG stats (read only)
+
+# 2027-01-02 유엠스포츠 릴스 전략 조사용. @umsportskorea 최근 미디어·인사이트를 읽기만 한다.
+# 조사가 끝나면 이 파일과 scripts/ig_stats_once.py 는 main 에서 삭제한다.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stats:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install requests
+        run: pip install --quiet requests
+
+      - name: Read IG media + insights
+        env:
+          IG_UMSPORTS_USER_ID: ${{ secrets.IG_UMSPORTS_USER_ID }}
+          IG_UMSPORTS_ACCESS_TOKEN: ${{ secrets.IG_UMSPORTS_ACCESS_TOKEN }}
+        run: python3 -u scripts/ig_stats_once.py
